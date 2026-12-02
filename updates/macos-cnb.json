@@ -1,10 +1,10 @@
 {
-  "notes": "# RHFiles macOS 0.1.133\n\n2026-12-02\n\n## 中文\n\n1. 普通文件夹使用按文件名自然排序的第一张可见图片作封面。详情、卡片、缩略图和分栏都能显示图片预览。\n2. 自动布局按文件计算图片占比。子文件夹较多的图片目录也能自动切换到缩略图视图。\n3. 本机目录列表按批读取。脚本可以通过 `modules.list` 查询当前平台的操作和原生模块。\n\n## English\n\n1. Folders use the first visible image in natural filename order as their cover. Details, cards, thumbnails and columns all show image previews.\n2. Adaptive layout now calculates the share of images using files only. Image directories with many subfolders can switch to thumbnail view automatically.\n3. Local directory entries are read in batches. Scripts can use `modules.list` to discover actions and native modules available on the current platform.",
-  "version": "0.1.133",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.133/RHFiles-macos-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RkExSUVyQSt5eXZVQTVSTjl5VWk4bk5mdlp6RnU1MnQwcmlLSCtPL3ZTalVrLzVsQVkwbXNQZVdYTjZSMk9UUXMrcnNmUDNnS24xZFNndGhJYWtHbXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTk3NjAwCWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CllIY1RqWER5eWtPV2pOLzB6WGREbVZoS1BBS1NMVWFHSXNxOGJxcGg2YUVnZlc4ajRLZHorb0xUaTJHWUtHM1FoL3dnYnByM3ZqcC9sTWVEb2drN0RRPT0K"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1Rk9PUlAwSVgwdXljRGMxVXhyVkloSUt4ZDM3Z0o5NlNEUllQOEkycFZlcDVTZmU0aGNWRDAvY1JDbXFLZmE3WDNuQU54bnEvZ3Fpd2V5Szc5VFNUSVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjE5NjQ3CWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CjV6RGJkL2R6MFZwZG1nVUpkS0c3RjBvYndGVDhJdFZiV2UrTkJicnZjVDduaXIxUUthTE0wQ04vLzZGUDhCVlllWGh3YTd0UzgxMklmSjJJV0hBNkFBPT0K",
+      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.134/RHFiles-macos-arm64.app.tar.gz"
     }
-  }
+  },
+  "version": "0.1.134",
+  "notes": "# RHFiles macOS 0.1.134\n\n2026-12-02\n\n## 中文\n\n1. 插件内核升级到 RH Cordis 0.1.1。每次分发操作时都会取得当前可用的服务，并在调用结束时释放。\n2. 设置中的插件列表显示已加载、已停用和等待依赖的组件。\n\n## English\n\n1. Upgraded the plugin runtime to RH Cordis 0.1.1. Each dispatched operation uses the current service for the duration of its call.\n2. Plugin settings show which components are active, disabled, or waiting for dependencies."
 }
