@@ -1,10 +1,10 @@
 {
-  "notes": "# RHFiles macOS 0.1.132\n\n- 下载、验签、安装及重启共用一个原生更新窗口。关闭主窗口后仍可看到更新进度，直到新版界面就绪。\n- 更新窗口跟随当前主题和界面语言，显示实际下载进度、速度和失败原因。\n\n- A single native window shows download, verification, installation and restart. It remains visible when the main window is closed and dismisses when the new interface is ready.\n- The update window follows the application's theme and language, and displays measured download progress, speed and errors.",
+  "notes": "# RHFiles macOS 0.1.133\n\n2026-12-02\n\n## 中文\n\n1. 普通文件夹使用按文件名自然排序的第一张可见图片作封面。详情、卡片、缩略图和分栏都能显示图片预览。\n2. 自动布局按文件计算图片占比。子文件夹较多的图片目录也能自动切换到缩略图视图。\n3. 本机目录列表按批读取。脚本可以通过 `modules.list` 查询当前平台的操作和原生模块。\n\n## English\n\n1. Folders use the first visible image in natural filename order as their cover. Details, cards, thumbnails and columns all show image previews.\n2. Adaptive layout now calculates the share of images using files only. Image directories with many subfolders can switch to thumbnail view automatically.\n3. Local directory entries are read in batches. Scripts can use `modules.list` to discover actions and native modules available on the current platform.",
+  "version": "0.1.133",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.132/RHFiles-macos-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1Rk8yeXFOMmZ3QVljWnZ1TFpXRk1kN2szZThrMGw3RloyZkZ4WjJqcXpxemcwaDBORnZCNVNpOXRmK1I3QjFoZVdNVy9jazZTWGp4SG9qaGN4VStiUFF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NzI3NDk2CWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6ClV6NGk5MGYzaEprZGtGUEtocDhyZU55enhRSG9zSVUycHlmd01VR3M4UENiV1NFQVhTWHdac0Ywd3NzM1NDUDZKK3ovMVVocTZsc3NPZ2FocnNGTkJ3PT0K"
+      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.133/RHFiles-macos-arm64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RkExSUVyQSt5eXZVQTVSTjl5VWk4bk5mdlp6RnU1MnQwcmlLSCtPL3ZTalVrLzVsQVkwbXNQZVdYTjZSMk9UUXMrcnNmUDNnS24xZFNndGhJYWtHbXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTk3NjAwCWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CllIY1RqWER5eWtPV2pOLzB6WGREbVZoS1BBS1NMVWFHSXNxOGJxcGg2YUVnZlc4ajRLZHorb0xUaTJHWUtHM1FoL3dnYnByM3ZqcC9sTWVEb2drN0RRPT0K"
     }
-  },
-  "version": "0.1.132"
+  }
 }
