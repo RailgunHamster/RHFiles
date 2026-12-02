@@ -18,7 +18,7 @@ static UPDATES: OnceLock<RwLock<Arc<Generation>>> = OnceLock::new();
 pub struct Generation(Services<Factory>);
 impl Generation {
     pub fn get(&self, name: &str) -> Option<Factory> {
-        self.0.get(name).map(|lease| *lease)
+        self.0.with_named(name, |factory| *factory)
     }
     pub fn snapshot(&self, scope: &str) -> Vec<PluginInfo> {
         self.0.snapshot(scope)
@@ -151,7 +151,7 @@ pub fn mounted(name: &str) -> Option<Factory> {
         return Some(factory);
     }
     let core = mounts().read().ok()?;
-    core.get(name).map(|lease| *lease)
+    core.with_named(name, |factory| *factory)
 }
 
 pub enum Reply {

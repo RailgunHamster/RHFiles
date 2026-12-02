@@ -140,11 +140,11 @@ impl<T: 'static> Registry<T> {
     pub fn describe(&self) -> std::collections::BTreeMap<String, Vec<String>> {
         let mut modules = std::collections::BTreeMap::<_, Vec<_>>::new();
         for (operation, &(index, _)) in &self.operations {
-            let Some(provider) = self.providers.service(index) else {
+            let Some(name) = self.providers.with_service(index, |provider| provider.name.clone()) else {
                 continue;
             };
             modules
-                .entry(provider.name.clone())
+                .entry(name)
                 .or_default()
                 .push(operation.clone());
         }
@@ -169,10 +169,12 @@ impl<T: 'static> Registry<T> {
     }
 
     fn invoke(&self, (index, slot): (usize, usize), operation: &str, argument: T) -> bool {
-        let Some(lease) = self.providers.service(index) else {
-            return false;
-        };
-        let provider = lease.as_ref();
+        self.providers.with_service(index, |provider| {
+            self.invoke_provider(provider, slot, operation, argument)
+        }).unwrap_or(false)
+    }
+
+    fn invoke_provider(&self, provider: &Platform<T>, slot: usize, operation: &str, argument: T) -> bool {
         if let Some(transport) = self.transport.as_ref() {
             // A more specific plugin may delegate to the pre-existing domain ABI.
             let domain = (provider.name != provider.plugin).then_some(&provider.name);

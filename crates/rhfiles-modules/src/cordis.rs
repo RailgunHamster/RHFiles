@@ -1,7 +1,5 @@
 //! RHFiles service declarations and presentation of upstream runtime diagnostics.
-use rh_cordis::{
-    Binding, Context, Lease, Manifest, Need, Offer, Plugin, Runtime, Version, VersionReq,
-};
+use rh_cordis::{Binding, Context, Manifest, Need, Offer, Plugin, Runtime, Version, VersionReq};
 use serde::Serialize;
 use std::{collections::BTreeSet, marker::PhantomData, sync::Arc};
 
@@ -55,15 +53,14 @@ impl<S: Send + Sync + 'static, F: Fn() -> Result<S, String> + Send + Sync + 'sta
     }
     fn activate(&self, ctx: &mut Context<'_>) -> Result<(), String> {
         for need in &self.manifest.requires {
-            let lease = ctx.dependency(&need.id)?.get::<S>()?;
-            ctx.on_dispose(move || drop(lease));
+            ctx.dependency(&need.id)?.with::<S, _>(|_| Ok(()))?;
         }
         ctx.provide(&self.manifest.id, (self.create)()?)
     }
 }
 
 /// Bindings are cached by IPC slot. The upstream runtime owns the service
-/// graph, activation, dependency resolution, diagnostics and generation leases.
+/// graph, activation, dependency resolution, diagnostics and call admission.
 pub struct Services<S> {
     runtime: Runtime,
     bindings: Vec<Binding>,
@@ -131,12 +128,18 @@ impl<S: Send + Sync + 'static> Services<S> {
     pub fn contains(&self, id: &str) -> bool {
         self.runtime.state(id).is_some() || self.disabled.contains(id)
     }
-    pub fn service(&self, slot: usize) -> Option<Lease<S>> {
-        self.bindings.get(slot)?.get().ok()
+    pub fn with_service<R>(&self, slot: usize, call: impl FnOnce(&S) -> R) -> Option<R> {
+        self.bindings
+            .get(slot)?
+            .with(|provider| Ok(call(provider)))
+            .ok()
     }
-    pub fn get(&self, id: &str) -> Option<Lease<S>> {
-        self.runtime.state(id)?;
-        self.runtime.client().bind(id, VersionReq::STAR).get().ok()
+    pub fn with_named<R>(&self, id: &str, call: impl FnOnce(&S) -> R) -> Option<R> {
+        self.runtime
+            .client()
+            .bind(id, VersionReq::STAR)
+            .with(|provider| Ok(call(provider)))
+            .ok()
     }
     pub fn snapshot(&self, scope: &str) -> Vec<PluginInfo> {
         use rh_cordis::State as Upstream;

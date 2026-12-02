@@ -11,7 +11,7 @@ crate-type = ["rlib", "staticlib"]
 tauri-host = ["dep:tauri", "dep:serde_json"]
 
 [dependencies]
-rh-cordis = { git = "https://github.com/RailgunHamster/rh-cordis.git", tag = "v0.1.0" }
+rh-cordis = { git = "https://github.com/RailgunHamster/rh-cordis.git", tag = "v0.1.1" }
 libloading = "0.8"
 rhfiles-module-abi = { path="../rhfiles-module-abi" }
 rhfiles-directory-encoder = { path="../rhfiles-directory-plugin/encoder" }

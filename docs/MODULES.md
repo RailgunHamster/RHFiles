@@ -1,6 +1,6 @@
 # RHFiles 功能模块
 
-Windows、macOS 和 Android 均通过 Cargo 引用 [RH Cordis v0.1.0](https://github.com/RailgunHamster/rh-cordis/tree/v0.1.0)。桌面和 Android 的锁文件固定同一提交 `a574b9c2560917a7dfe55ea22da128978e9fcaa4`。插件由上游的 `Runtime` 挂载，依赖由 `Manifest` 声明，调用通过 `Binding` 获取对应版本的 `Lease`。RHFiles 负责将 Tauri、JNI、原生函数表和窗口资源接入这些服务，并将运行时诊断显示在设置中。
+Windows、macOS 和 Android 均通过 Cargo 引用 [RH Cordis v0.1.1](https://github.com/RailgunHamster/rh-cordis/tree/v0.1.1)。桌面和 Android 的锁文件固定同一提交 `46c747fc7c64960e043c0be09e1186cb2db5ab39`。插件由上游的 `Runtime` 挂载，依赖由 `Manifest` 声明，每次调用通过 `Binding::with` 在回调期间使用当前服务。RHFiles 负责将 Tauri、JNI、原生函数表和窗口资源接入这些服务，并将运行时诊断显示在设置中。
 
 在「设置 → Cordis 插件」或脚本接口 `plugins.list` 查看当前实例。每个条目包含 `scope`、`id`、`state` 和 `detail`。加载成功、未启用、等待注册或依赖、平台不支持、加载失败分别对应 `active`、`disabled`、`pending`、`unsupported`、`failed`。跨进程状态读取失败时返回 `unknown` 和错误原因。
 
