@@ -399,10 +399,13 @@ impl Updates {
         }
         let revision = rev.to_string();
         let owner = layout::owner(relative);
-        let replacement = if let Some(gen) = s.versions.get(rev) {
-            let service = owner.and_then(|id| gen.plugins.get(id));
+        let replacement = if let Some(gen) = s.versions.get(rev).cloned() {
             drop(s);
-            service.and_then(|service| service.get(relative).cloned())
+            owner.and_then(|id| {
+                gen.plugins
+                    .with_named(id, |overlay| overlay.get(relative).cloned())
+                    .flatten()
+            })
         } else {
             // A still-open document may request a worker or a page from an older
             // revision. Keep its signed descriptors, not every decoded generation.
