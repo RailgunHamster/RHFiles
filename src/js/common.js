@@ -337,8 +337,8 @@ Object.assign(_builtinEn, {
 });
 const I18N = { en: _builtinEn };
 const BUNDLED_I18N_FILES = [
-  { code: 'en', name: 'English', url: '/i18n/en.json' },
-  { code: 'zh', name: '\u4e2d\u6587', url: '/i18n/zh.json' },
+  { code: 'en', name: 'English', url: 'i18n/en.json' },
+  { code: 'zh', name: '\u4e2d\u6587', url: 'i18n/zh.json' },
 ];
 const I18N_FILE_TIMEOUT_MS = 2500;
 

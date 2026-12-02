@@ -7,6 +7,7 @@
 <title>RHFiles</title>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/device-groups.css">
+<link rel="stylesheet" href="css/plugin-settings.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/usage.css">
 <link rel="stylesheet" href="css/trash.css">
@@ -48,8 +49,10 @@
       <section id="tool-settings" hidden>
         <nav class="settings-nav" aria-label="设置分类" role="tablist">
           <button role="tab" data-settings-section="display">浏览与显示</button><button role="tab" data-settings-section="index">搜索索引</button><button role="tab" data-settings-section="storage">存储与权限</button><button role="tab" data-settings-section="updates">更新与网络</button><button role="tab" data-settings-section="sync" hidden>配置同步</button><button role="tab" data-settings-section="backup">配置备份</button><button role="tab" data-settings-section="about">关于与诊断</button>
+          <button role="tab" data-settings-section="plugins">Cordis 插件</button>
         </nav>
         <div class="settings-content">
+        <section data-settings-panel="plugins" role="tabpanel" hidden><h2>Cordis 插件</h2><div id="plugin-status"></div></section>
         <section data-settings-panel="display" role="tabpanel"><h2>浏览与显示</h2>
         <button id="btn-theme" class="setting-row">主题：明亮</button>
         <button id="btn-hidden" class="setting-row">显示隐藏文件：关</button>
@@ -149,6 +152,8 @@
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="js/automation-core.js"></script>
 <script src="js/directory-batch.js"></script>
+<script src="js/plugin-settings.js"></script>
+<script src="js/component-updates.js"></script>
 <script src="js/automation-android.js"></script>
 <script src="js/batch-rename.js"></script>
 <script src="js/rhvideo-entry.js"></script>

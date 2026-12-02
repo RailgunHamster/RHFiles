@@ -116,6 +116,10 @@ fn find_ev_dll() -> Option<PathBuf> {
         "Everything32.dll"
     };
 
+    if let Some(path) = rhfiles_plugin_updates::host::runtime_directory("everything")
+        .map(|dir|dir.join(dll_name)).filter(|path|path.is_file()) {
+        return Some(path);
+    }
     // 1. exe 同级目录（打包后）
     if let Some(dir) = exe_dir() {
         let bundled = dir.join(dll_name);

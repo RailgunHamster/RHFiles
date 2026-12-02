@@ -14,7 +14,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.webkit.WebViewAssetLoader
+import java.io.FileNotFoundException
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** A separate, read-only origin/process. Books never get the file-manager IPC. */
 class EbookActivity:AppCompatActivity(){
-  private val moduleSurface by lazy { FeatureSurface(1,"reader","close","other","theme","title","automation","settings","settingsFailed") }
+  private val componentAssets by lazy { SurfaceAssets(this, "ebook") }
+  private val moduleSurface by lazy { FeatureSurface(1,filesDir,"reader","close","other","theme","title","automation","settings","settingsFailed") }
   companion object {private const val DOMAIN="ebook.rhfiles.local";private var dataDirectoryReady=false
     const val CSP="default-src 'none'; script-src 'self'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob:; frame-src blob:; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'"
   }
@@ -65,7 +66,6 @@ class EbookActivity:AppCompatActivity(){
       val book=EbookSource(applicationContext,path,bookName,bookKey){closing.get()}
       synchronized(closing){if(closing.get()){book.close();error("阅读已关闭")};source=book};book
     }
-    val assets=WebViewAssetLoader.Builder().setDomain(DOMAIN).addPathHandler("/assets/",WebViewAssetLoader.AssetsPathHandler(this)).build()
     val view=WebView(this);web=view
     view.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false;javaScriptCanOpenWindowsAutomatically=false;setSupportMultipleWindows(false);mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW;useWideViewPort=true}
     view.webChromeClient=object:WebChromeClient(){override fun onConsoleMessage(message:ConsoleMessage)=true}
@@ -80,7 +80,20 @@ class EbookActivity:AppCompatActivity(){
             "/book/meta"->{val data=future.get(25,TimeUnit.SECONDS).metadata(theme).toString();jsonResponse(200,data)}
             "/book/raw"->WebResourceResponse("application/octet-stream",null,future.get(25,TimeUnit.SECONDS).raw()).apply{responseHeaders=mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff")}
             "/book/resource"->WebResourceResponse("application/octet-stream",null,future.get(25,TimeUnit.SECONDS).resource(uri.getQueryParameter("name")?:"",uri.getQueryParameter("text")=="1")).apply{responseHeaders=mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff")}
-            else->assets.shouldInterceptRequest(uri)?.apply{responseHeaders=(responseHeaders?:emptyMap())+mapOf("Content-Security-Policy" to CSP,"X-Content-Type-Options" to "nosniff")}?:response(404,"阅读资源不存在")
+            else->{
+              val urlPath = uri.path ?: return response(404,"阅读资源不存在")
+              if (!urlPath.startsWith("/assets/")) return response(404,"阅读资源不存在")
+              val name = urlPath.removePrefix("/assets/")
+              val mime = when (name.substringAfterLast('.')) {
+                "html" -> "text/html"
+                "js","mjs" -> "application/javascript"
+                "css" -> "text/css"
+                else -> "text/plain"
+              }
+              try {
+                WebResourceResponse(mime, "UTF-8", 200, "OK", mapOf("Content-Security-Policy" to CSP, "X-Content-Type-Options" to "nosniff", "Cache-Control" to "no-store"), componentAssets.open(name))
+              } catch (_:FileNotFoundException) { response(404,"阅读资源不存在") }
+            }
           }
         }catch(error:Exception){response(422,(error.cause?:error).message?:"无法读取电子书")}
       }
@@ -128,6 +141,6 @@ class EbookActivity:AppCompatActivity(){
   override fun onResume(){super.onResume();web?.onResume()}
   override fun onDestroy(){
     synchronized(closing){closing.set(true);try{source?.close()}catch(_:Exception){}}
-    worker.shutdownNow();web?.let{content.removeView(it);it.stopLoading();it.destroy()};web=null;super.onDestroy()
+    worker.shutdownNow();web?.let{content.removeView(it);it.stopLoading();it.destroy()};web=null;componentAssets.close();super.onDestroy()
   }
 }

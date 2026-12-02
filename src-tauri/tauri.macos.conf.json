@@ -16,6 +16,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "resources": {
+      "cordis-seeds/macos/": "cordis/",
       "macos-licenses/OpenSSL-LICENSE.txt": "licenses/OpenSSL-LICENSE.txt",
       "../LICENSE": "licenses/RHFiles-LICENSE.txt",
       "../NOTICE": "licenses/RHFiles-NOTICE.txt",

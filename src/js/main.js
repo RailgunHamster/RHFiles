@@ -619,6 +619,7 @@ async function refreshUpdateSettingsStatus() {
   let checked;
   try {
     const source=getUpdateSource(),proxy=getUpdateProxy();
+    if(typeof componentUpdates!=='undefined')void componentUpdates.check(false,isAutomaticUpdateInstallEnabled(),source);
     const status = await call('check_updates', {source,proxy});
     checked={source,proxy,status};
     G._updateStatus = status;
@@ -653,6 +654,7 @@ async function checkForUpdates(manual, checked) {
   try {
     const source = getUpdateSource();
     const proxy = getUpdateProxy();
+    if(typeof componentUpdates!=='undefined')void componentUpdates.check(manual,!manual&&isAutomaticUpdateInstallEnabled(),source);
     const status = checked?.source===source&&checked.proxy===proxy ? checked.status : await call('check_updates', {source, proxy});
     G._updateStatus = status;
     updateSettingsStatusText(status);

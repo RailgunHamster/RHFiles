@@ -43,7 +43,10 @@ const androidUpdates=(()=>{
     clearTimeout(pollTimer);
     if(active(status?.state))pollTimer=setTimeout(()=>load().catch(app.error),700);
   }
-  async function check(manual,reason){mutate();const current=generation,next=await api.native('update.check',{manual,reason});if(current!==generation)return;status=next;paint();schedule();}
+  async function check(manual,reason){
+    if((manual||status?.config?.autoCheck)&&typeof componentUpdates!=='undefined')void componentUpdates.check(manual,false,status?.config?.[status.config.source]);
+    mutate();const current=generation,next=await api.native('update.check',{manual,reason});if(current!==generation)return;status=next;paint();schedule();
+  }
   function values(){return Object.fromEntries([...form.elements].filter(e=>e.name).map(e=>[e.name,e.type==='checkbox'?e.checked:e.value]));}
   function showSource(){if(!form)return;const source=form.elements.source.value;$('update-github-field').hidden=source!=='github';$('update-cnb-field').hidden=source!=='cnb';$('update-proxy-field').hidden=!form.elements.proxyEnabled.checked;}
   async function build(){
@@ -65,6 +68,7 @@ const androidUpdates=(()=>{
     RHFilesUI.listen(form,'change',showSource,undefined,"android.web.js.updates.build.93ed1f3ca9a6");
     RHFilesUI.assign(form,"submit",async e=>{e.preventDefault();save.disabled=true;mutate();try{status=await api.native('update.save',values());wantInstall=false;form=null;ui.toast('更新设置已保存');await onSettings();}catch(error){app.error(error);}finally{save.disabled=false;}},"android.web.js.updates.build.8d3ac035151b");
     node.append(form);
+    const components=ui.el('section','plugin-group');node.append(components);componentUpdates.mount(components);
     const info=ui.el('p','kv');info.id='update-state';info.setAttribute('role','status');const progress=document.createElement('progress');progress.id='update-progress';progress.hidden=true;
     const pending=ui.el('section');pending.id='update-pending-notes';pending.append(ui.el('h3','','待更新版本日志'));
     const notes=ui.el('pre','update-notes');notes.id='update-notes';pending.append(notes);

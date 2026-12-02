@@ -1,0 +1,94 @@
+// A published update swaps the generation selected by new documents. Existing
+// views and their tasks continue on the generation named in document.baseURI.
+const componentUpdates = (() => {
+  const words = {
+    zh: {title:'功能插件', check:'检查插件更新', checking:'正在检查插件…', apply:'更新插件', downloading:'正在下载并校验插件…', current:'插件已是最新', applied:'插件已更新，重新打开功能窗口后生效。', available:'可更新', bundled:'随应用安装', generation:'插件版本', failed:'插件更新失败'},
+    en: {title:'Feature plugins', check:'Check plugin updates', checking:'Checking plugins…', apply:'Update plugins', downloading:'Downloading and verifying plugins…', current:'Plugins are up to date', applied:'Plugins updated. Reopen the feature window to use them.', available:'Available', bundled:'Included with the app', generation:'Plugin generation', failed:'Plugin update failed'},
+  };
+  const activation = {
+    zh: {label:'在此窗口启用新版',busy:'有文件任务正在进行，结束后可在此窗口启用新版。'},
+    en: {label:'Use new plugins in this window',busy:'Finish active file tasks before reloading this window.'},
+  };
+  let actions, language, root, offer, running, message, activeRevision, lastCheck=0, lastSource='';
+  function needsReload(){
+    const pinned = new URL(document.baseURI).pathname.match(/^\/__rhfiles_cordis\/([^/]+)\//);
+    return activeRevision && pinned && pinned[1] !== activeRevision;
+  }
+  function paint() {
+    if (!root?.isConnected) return;
+    const w=words[language()]||words.en;
+    const controls=root.ownerDocument.createElement('div');
+    controls.className='settings-actions button-row';
+    const title=document.createElement('h3');title.textContent=w.title;
+    const status=document.createElement('p');status.setAttribute('role','status');status.textContent=message||'';
+    const button=(label,fn,site)=>{
+      const b=document.createElement('button');b.type='button';b.className='dialog-btn';b.textContent=label;b.disabled=!!running;
+      RHFilesUI.listen(b,'click',()=>fn().catch(()=>{}),undefined,site);
+      controls.append(b);
+    };
+    button(w.check,()=>actions.invoke('plugins.update.check'),'plugins.update.check');
+    if(offer?.available)button(w.apply,()=>actions.invoke('plugins.update.apply',{revision:offer.revision}),'plugins.update.apply');
+    if(needsReload())button((activation[language()]||activation.en).label,()=>actions.invoke('plugins.update.activate'),'plugins.update.activate');
+    root.replaceChildren(title,status,controls);
+  }
+  function register(api,raw,options,getLanguage,canUpdate,saveWindow) {
+    actions=api;language=getLanguage;
+    const schema=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
+    api.register('plugins.update.status',()=>raw('component_status',{}),{params:schema(),risk:'read'});
+    async function request(expectedRevision=null){
+      if(running)throw new Error('Plugin update already in progress');
+      const w=words[language()]||words.en;
+      running=true;message=expectedRevision?w.downloading:w.checking;paint();
+      try{
+        if(expectedRevision && !await canUpdate()){
+          message=(language()==='zh'?'文件任务完成后可更新插件。':'Plugin updates can resume when file tasks finish.');
+          return {available:true,applied:false,deferred:true,revision:expectedRevision};
+        }
+        const {source,proxy}=await options();
+        const result=await raw('component_update',{source,proxy:proxy||null,expectedRevision});
+        lastSource=source; lastCheck=Date.now();
+        offer=result.applied?null:result;
+        if(result.applied)activeRevision=result.revision;
+        message=result.applied?w.applied:result.available?w.available+' · '+result.changed.join(', ')+' · '+Intl.NumberFormat(language(),{style:'unit',unit:'kilobyte',maximumFractionDigits:1}).format(result.downloadBytes/1000):result.unpublished?(language()==='zh'?'当前更新源尚未为此底包发布插件':'No plugin release for this build on this source'):w.current;
+        return result;
+      }catch(error){offer=null;message=w.failed+' · '+String(error?.message||error);throw error;}
+      finally{running=false;paint();}
+    }
+    api.register('plugins.update.check',()=>request(),{params:schema(),risk:'read'});
+    api.register('plugins.update.apply',p=>request(p.revision),{params:schema({revision:{type:'string',minLength:64,maxLength:64}},['revision']),risk:'write'});
+    api.register('plugins.update.activate',async()=>{
+      activeRevision=(await raw('component_status',{})).revision;
+      if(!needsReload())return {reloading:false};
+      if(!await canUpdate()){
+        message=(activation[language()]||activation.en).busy;
+        paint();
+        return {reloading:false,busy:true};
+      }
+      const url=new URL(location.href);
+      url.pathname=url.pathname.replace(/^\/__rhfiles_cordis\/(?:bundled|[0-9a-f]{64})\//,'/');
+      if(saveWindow)saveWindow();
+      setTimeout(()=>location.replace(url.href),0);
+      return {reloading:true,revision:activeRevision};
+    },{params:schema(),risk:'ui'});
+  }
+  async function mount(node){
+    root=node;if(!root||!actions)return;
+    paint();
+    try{
+      const state=await actions.invoke('plugins.update.status'),w=words[language()]||words.en;
+      activeRevision=state.revision;
+      if(!message)message=state.diagnostic|| (state.sequence?w.generation+' '+state.sequence:w.bundled);
+    }catch(error){if(!message)message=String(error?.message||error);}
+    paint();
+  }
+  async function check(manual,autoApply,source){
+    if(!actions||running)return;
+    if(!manual&&source===lastSource&&Date.now()-lastCheck<3600000)return;
+    lastSource=source;lastCheck=Date.now();
+    try{
+      const result=await actions.invoke('plugins.update.check');
+      if(result.available&&autoApply)await actions.invoke('plugins.update.apply',{revision:result.revision});
+    }catch{/* The plugin panel retains the error; shell update checks run independently. */}
+  }
+  return {register,mount,check};
+})();

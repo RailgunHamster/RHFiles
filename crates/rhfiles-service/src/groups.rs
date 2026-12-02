@@ -19,6 +19,7 @@ const DOMAIN: &[u8] = b"RHFiles-Group-v1\0";
 thread_local! { static SIGNATURE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 mod tests;
+pub mod authority;
 // Base64 public proofs must also fit the local automation API's 256 KiB
 // request budget, including JSON framing. Leave space for parameters.
 pub const MAX_PACKET: usize = 160000;
@@ -366,6 +367,9 @@ pub trait ServerGroupBackend: Send + Sync {
     fn approve(&self, group: &str, request: &Signed, invite: bool) -> Result<Packet>;
     fn require_inviter(&self, group: &str) -> Result<()>;
     fn state(&self) -> Result<serde_json::Value>;
+    /// Platforms with durable group incarnations can keep previously issued
+    /// WebDAV grants and transfer leases valid across a service code update.
+    fn durable_binding(&self, _group: &str, _peer: &str) -> Result<Option<String>> { Ok(None) }
 }
 pub struct Groups {
     data: PathBuf,
@@ -715,7 +719,9 @@ impl Groups {
             .ok_or_else(|| bad("Peer has not advertised a file service"))
     }
     pub(crate) fn compatibility_binding(&self, id: &str, peer: &str) -> Result<String> {
-        if self.backend.is_some() { return Err(Error::new("unsupported", "此平台暂不支持持久 WebDAV 兼容凭据")); }
+        if let Some(backend)=&self.backend {
+            return backend.durable_binding(id,peer)?.ok_or_else(||Error::new("unsupported", "此平台暂不支持持久 WebDAV 兼容凭据"));
+        }
         let doc = self.doc.lock().map_err(|_| bad("设备组状态不可用"))?;
         let g = doc.groups.get(id).ok_or_else(|| bad("设备组不存在"))?;
         g.member(peer)?; g.member(&self.device_id())?;
@@ -725,6 +731,7 @@ impl Groups {
     /// Opaque local read-grant generation, never an exported group key.
     pub(crate) fn transfer_binding(&self, id: &str, peer: &str) -> Result<String> {
         if let Some(backend) = &self.backend {
+            if let Some(binding)=backend.durable_binding(id,peer)? {return Ok(binding);}
             let (_, epoch) = backend.access(id, peer, true)?;
             if epoch.is_empty() || epoch.len() > 256 { return Err(bad("外部设备组会话标识无效")); }
             return Ok(format!("{:x}", Sha256::digest(format!("RHFiles-read-grant:{id}:{peer}:{epoch}").as_bytes())));
@@ -902,15 +909,19 @@ impl Groups {
         }
         let key = key_id(&c.key);
         if let Some(backend)=&self.backend { return Ok((key.clone(),backend.accept(id,packet,&key)?)); }
+        let name = self.accept_verified(id, packet, &key)?;
+        Ok((key, name))
+    }
+    fn accept_verified(&self, id: &str, packet: &Packet, key: &str) -> Result<String> {
         self.change(|doc| {
             let g = doc
                 .groups
                 .get_mut(id)
                 .ok_or_else(|| bad("本机没有加入此设备组"))?;
             g.merge(packet)?;
-            let member = g.member(&key)?;
+            let member = g.member(key)?;
             g.member(&self.device_id())?;
-            Ok((key, member.name))
+            Ok(member.name)
         })
     }
     /// Bind the TLS endpoint back to its group public key; another member

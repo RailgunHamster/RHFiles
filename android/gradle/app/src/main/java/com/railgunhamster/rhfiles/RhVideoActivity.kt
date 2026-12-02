@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
 
 /** Packaged RHFiles UI, not an embedded RHVideo website. Native I/O and Media3. */
 class RhVideoActivity:AppCompatActivity() {
-  private val moduleSurface by lazy { FeatureSurface(2,"rhvideo","rhvideo.request") }
+  private val moduleSurface by lazy { FeatureSurface(2,filesDir,"rhvideo","rhvideo.request") }
   private lateinit var web:WebView
   private val io=Executors.newFixedThreadPool(4)
   private val client by lazy{RhVideoClient.get(this)}
@@ -35,7 +35,8 @@ class RhVideoActivity:AppCompatActivity() {
   private var exportBuffer:ExportBuffer?=null
   private var presentation:RhVideoPresentation?=null
   private var sharedMedia:RhVideoSharedMedia?=null
-  private val sharedAssets by lazy{JSONObject(assets.open("rhvideo/vendor/rhvideo/frontend/manifest.json").bufferedReader().use{it.readText()}).getJSONObject("files").keys().asSequence().map{"/rhvideo/vendor/rhvideo/frontend/$it"}.toSet()+"/rhvideo/vendor/rhvideo/frontend/manifest.json"}
+  private val componentAssets by lazy { SurfaceAssets(this, "rhvideo") }
+  private val sharedAssets by lazy{JSONObject(componentAssets.open("vendor/rhvideo/frontend/manifest.json").bufferedReader().use{it.readText()}).getJSONObject("files").keys().asSequence().map{"/rhvideo/vendor/rhvideo/frontend/$it"}.toSet()+"/rhvideo/vendor/rhvideo/frontend/manifest.json"}
   private var mediaEvents:java.io.Closeable?=null
   private var closeReceipt:RhVideoCloseReceiptStore.Ticket?=null
   private val closeTraceEnabled by lazy{NativeAutomation.enabled(this)}
@@ -104,7 +105,7 @@ class RhVideoActivity:AppCompatActivity() {
             val media=client.sharedImage(path.removePrefix("/rhvideo-shared-media/"))
             WebResourceResponse(media.type.substringBefore(';'),null,200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),media.stream)
           }else if(path in sharedAssets||path in setOf("/rhvideo/rhvideo-shared.html","/rhvideo/js/rhvideo-shared-host.js")){
-            val content=assets.open(path.removePrefix("/"))
+            val content=componentAssets.open(path.removePrefix("/rhvideo/"))
             val mime=when{path.endsWith(".html")->"text/html";path.endsWith(".css")->"text/css";path.endsWith(".json")->"application/json";else->"application/javascript"}
             val bytes=if(path.endsWith("rhvideo-shared.html"))ByteArrayInputStream(content.bufferedReader().use{it.readText()}.replace("http://127.0.0.1:*","https://appassets.androidplatform.net").toByteArray(Charsets.UTF_8))else content
             WebResourceResponse(mime,"UTF-8",200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),bytes)
@@ -118,12 +119,12 @@ class RhVideoActivity:AppCompatActivity() {
 require(path in setOf("/rhvideo/rhvideo.html","/rhvideo/rhvideo-operations.json","/rhvideo/css/rhvideo.css","/rhvideo/css/rhvideo-mobile.css","/rhvideo/css/rhvideo-workbench.css","/rhvideo/css/rhvideo-native-player.css","/rhvideo/js/automation-core.js","/rhvideo/js/rhvideo-model.js","/rhvideo/js/rhvideo-playback-phase.js","/rhvideo/js/rhvideo-player-controls.js","/rhvideo/js/rhvideo-player-host.js","/rhvideo/js/rhvideo-grid-controls.js","/rhvideo/js/rhvideo-grid-host.js","/rhvideo/js/rhvideo-client.js","/rhvideo/js/rhvideo-mobile.js","/rhvideo/js/rhvideo-configuration.js","/rhvideo/js/rhvideo-exports.js","/rhvideo/js/rhvideo-duplicates.js","/rhvideo/js/rhvideo-task-priority.js","/rhvideo/js/rhvideo-task-presentation.js","/rhvideo/js/rhvideo-task-center.js","/rhvideo/js/rhvideo-rules-model.js","/rhvideo/js/rhvideo-rules.js","/rhvideo/js/rhvideo-workbench.js","/rhvideo/js/rhvideo-index.js","/rhvideo/js/rhvideo-refresh.js","/rhvideo/js/rhvideo-worker.js","/rhvideo/js/rhvideo-search.js","/rhvideo/js/rhvideo-tags.js","/rhvideo/vendor/pinyin-pro/pinyin-pro.js"))
             val mime=when{path.endsWith(".html")->"text/html";path.endsWith(".css")->"text/css";path.endsWith(".json")->"application/json";else->"application/javascript"}
             val input=if(path.endsWith(".html")){
-              val html=assets.open(path.removePrefix("/")).bufferedReader().use{it.readText()}
+              val html=componentAssets.open(path.removePrefix("/rhvideo/")).bufferedReader().use{it.readText()}
                 .replace("http://127.0.0.1:*","https://appassets.androidplatform.net")
                 .replace("</head>","<link rel=\"stylesheet\" href=\"css/rhvideo-mobile.css\"></head>")
                 .replace("<script src=\"js/automation-core.js\">","<script src=\"js/rhvideo-mobile.js\"></script><script src=\"js/automation-core.js\">")
               ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
-            }else assets.open(path.removePrefix("/"))
+            }else componentAssets.open(path.removePrefix("/rhvideo/"))
             WebResourceResponse(mime,"UTF-8",200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),input)
           }
         }catch(error:Exception){
@@ -259,6 +260,6 @@ require(path in setOf("/rhvideo/rhvideo.html","/rhvideo/rhvideo-operations.json"
     val receipt=closeReceipt;closeReceipt=null;var cleaned=false;var destroyed=false
     if(receipt!=null)closeStage("destroy-started")
     try{mediaEvents?.close();mediaEvents=null;sharedMedia?.close();sharedMedia=null;presentation?.close();presentation=null;io.shutdownNow();if(::web.isInitialized){web.stopLoading();if(receipt!=null)closeStage("web-destroy-started");web.destroy();if(receipt!=null)closeStage("web-destroyed")};cleaned=true}
-    finally{try{super.onDestroy();destroyed=true;if(receipt!=null)closeStage("super-destroyed")}finally{receipt?.finish(cleaned&&destroyed&&isFinishing&&!isChangingConfigurations);if(receipt!=null)closeStage("receipt-published")}}
+    finally{try{componentAssets.close();super.onDestroy();destroyed=true;if(receipt!=null)closeStage("super-destroyed")}finally{receipt?.finish(cleaned&&destroyed&&isFinishing&&!isChangingConfigurations);if(receipt!=null)closeStage("receipt-published")}}
   }
 }

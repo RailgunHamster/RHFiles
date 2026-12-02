@@ -2,8 +2,18 @@
 resolver = "2"
 members = [
     "crates/rhfiles-modules",
+    "crates/rhfiles-directory-plugin",
+    "crates/rhfiles-phone-server",
+    "crates/rhfiles-phone-files",
+    "crates/rhfiles-desktop-server",
+    "crates/rhfiles-desktop-vcs",
+    "crates/rhfiles-desktop-cloud",
+    "crates/rhfiles-desktop-permissions",
+    "crates/rhfiles-archive-plugin",
+    "crates/rhfiles-plugin-updates",
     "crates/rhfiles-core",
     "crates/rhfiles-transfer",
+    "crates/rhfiles-nearby-plugin",
     "crates/rhfiles-service",
     "src-tauri",
 ]

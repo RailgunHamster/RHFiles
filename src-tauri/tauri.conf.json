@@ -5,8 +5,8 @@
   "identifier": "com.rhfiles.app",
   "build": {
     "frontendDist": "../src",
-    "beforeDevCommand": "",
-    "beforeBuildCommand": ""
+    "beforeDevCommand": "node scripts/build-desktop-cordis.mjs debug",
+    "beforeBuildCommand": "node scripts/build-desktop-cordis.mjs release"
   },
   "app": {
     "withGlobalTauri": true,

@@ -3,13 +3,15 @@
 mod feature_modules;
 #[cfg(target_os = "android")]
 mod kotlin_modules;
+#[cfg(target_os = "android")]
+mod surface_assets;
 pub mod device;
 pub mod commands;
 pub mod fs_ops;
 pub mod index;
 pub mod log;
 pub mod server;
-pub mod thumbnail;
+
 #[cfg(target_os = "android")]
 mod group_service;
 #[path="../../../src-tauri/src/nearby.rs"]
@@ -68,8 +70,18 @@ pub type CommandResult<T> = Result<T, String>;
 /// registration list through `tauri::test::MockRuntime` instead of keeping a
 /// second copy of it in sync.
 pub fn build_app_generic<R: tauri::Runtime>() -> tauri::Builder<R> {
-    let modules = feature_modules::registry::<R>();
+    build_with_components(rhfiles_plugin_updates::host::new(true))
+}
+
+fn build_with_components<R: tauri::Runtime>(components: rhfiles_plugin_updates::host::Handle) -> tauri::Builder<R> {
+    let modules = std::sync::Arc::new(feature_modules::registry::<R>());
+    #[cfg(target_os = "android")]
+    let platform_plugins = kotlin_modules::plugins;
+    #[cfg(not(target_os = "android"))]
+    let platform_plugins = Vec::new;
     tauri::Builder::<R>::new()
+        .plugin(rhfiles_plugin_updates::host::plugin(components, None, "android"))
+        .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), platform_plugins))
         .manage(modules.describe())
         .manage(AppState {
             index: std::sync::Arc::new(index::IndexState::default()),
@@ -117,7 +129,10 @@ pub fn app_context() -> tauri::Context<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    build_app_generic::<tauri::Wry>()
-        .run(app_context())
+    let components = rhfiles_plugin_updates::host::new(true);
+    let mut context = app_context();
+    rhfiles_plugin_updates::host::install_assets(&mut context, components.clone());
+    build_with_components::<tauri::Wry>(components)
+        .run(context)
         .expect("error while running RHFiles for Android");
 }

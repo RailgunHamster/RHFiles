@@ -1,0 +1,7 @@
+.plugin-group { padding: 12px 16px; margin: 10px 0; background: var(--bg-card, var(--bg)); border: 1px solid var(--border, var(--line)); border-radius: 10px; }
+.plugin-group h3 { margin: 0; font-size: 1em; }
+.plugin-group h4, .plugin-group p { margin: 12px 0 4px; color: var(--text-3, var(--muted)); font-size: .88em; }
+.plugin-group ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 13em),1fr)); gap: 3px 16px; }
+.plugin-group li { display: flex; flex-direction: column; padding: 4px 0; overflow-wrap: anywhere; }
+.plugin-group li span { font-family: ui-monospace, monospace; }
+.plugin-group li small { color: var(--text-3, var(--muted)); }

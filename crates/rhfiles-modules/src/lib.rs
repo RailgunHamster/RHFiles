@@ -1,48 +1,14 @@
 //! Linked feature providers. Platform messages retain the caller's identity,
 //! resolver and thread affinity. Byte providers use the same versioned entry.
 use std::{collections::HashMap, ffi::c_void, mem::size_of};
+pub mod cordis;
 pub mod directory;
 pub mod native;
+pub mod seed;
 #[cfg(feature = "tauri-host")]
 pub mod tauri_host;
 
-pub const V1: u32 = 1;
-pub const BAD_ABI: i32 = -1;
-
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct Bytes {
-    pub data: *const u8,
-    pub len: usize,
-}
-
-impl From<&[u8]> for Bytes {
-    fn from(bytes: &[u8]) -> Self {
-        Self {
-            data: bytes.as_ptr(),
-            len: bytes.len(),
-        }
-    }
-}
-
-#[repr(C)]
-pub struct RequestV1 {
-    pub size: u32,
-    pub version: u32,
-    pub operation: Bytes,
-    pub input: Bytes,
-    pub context: *mut c_void,
-    pub write: Option<unsafe extern "C" fn(*mut c_void, Bytes) -> i32>,
-}
-
-#[repr(C)]
-pub struct ServiceV1 {
-    pub size: u32,
-    pub version: u32,
-    pub name: Bytes,
-    pub context: *const c_void,
-    pub invoke: Option<unsafe extern "C" fn(*const c_void, *const RequestV1) -> i32>,
-}
+pub use rhfiles_module_abi::{Bytes,RequestV1,ServiceV1,BAD_ABI,V1};
 
 #[repr(C)]
 struct Header {
@@ -87,12 +53,13 @@ pub unsafe extern "C" fn rhfiles_module_call_v1(
 /// Tauri/JNI state is private to that pair; external byte providers use input/write.
 struct Platform<T> {
     name: String,
+    plugin: String,
     invoke: Box<dyn Fn(usize, T) -> bool + Send + Sync>,
 }
 
 pub struct Registry<T> {
     operations: HashMap<String, (usize, usize)>,
-    providers: Vec<Platform<T>>,
+    providers: cordis::Services<std::sync::Arc<Platform<T>>>,
     transport: Option<Transport<T>>,
 }
 
@@ -105,13 +72,13 @@ impl<T> Default for Registry<T> {
     fn default() -> Self {
         Self {
             operations: HashMap::new(),
-            providers: Vec::new(),
+            providers: Default::default(),
             transport: None,
         }
     }
 }
 
-impl<T> Registry<T> {
+impl<T: 'static> Registry<T> {
     pub fn with_transport(transport: Transport<T>) -> Self {
         Self {
             transport: Some(transport),
@@ -124,13 +91,25 @@ impl<T> Registry<T> {
         operations: &[&str],
         invoke: impl Fn(usize, T) -> bool + Send + Sync + 'static,
     ) {
-        if operations.is_empty() {
-            return;
-        }
-        assert!(
-            !self.providers.iter().any(|provider| provider.name == name),
-            "duplicate module {name}"
-        );
+        self.register_plugin(cordis::Descriptor::new(name), operations, invoke);
+    }
+
+    pub fn register_plugin(
+        &mut self,
+        descriptor: cordis::Descriptor<'_>,
+        operations: &[&str],
+        invoke: impl Fn(usize, T) -> bool + Send + Sync + 'static,
+    ) {
+        self.register_domain(descriptor.id, descriptor, operations, invoke);
+    }
+
+    pub fn register_domain(
+        &mut self,
+        domain: &str,
+        mut descriptor: cordis::Descriptor<'_>,
+        operations: &[&str],
+        invoke: impl Fn(usize, T) -> bool + Send + Sync + 'static,
+    ) {
         let mut unique = std::collections::HashSet::new();
         for &operation in operations {
             assert!(
@@ -140,21 +119,32 @@ impl<T> Registry<T> {
                 "duplicate operation {operation}"
             );
         }
-        for (slot, &operation) in operations.iter().enumerate() {
-            self.operations
-                .insert(operation.to_owned(), (self.providers.len(), slot));
-        }
-        self.providers.push(Platform {
-            name: name.to_owned(),
+        descriptor.supported &= !operations.is_empty();
+        let provider = std::sync::Arc::new(Platform {
+            name: domain.to_owned(),
+            plugin: descriptor.id.to_owned(),
             invoke: Box::new(invoke),
         });
+        let index = self
+            .providers
+            .register(descriptor, provider).expect("invalid RHFiles IPC plugin declaration");
+        for (slot, &operation) in operations.iter().enumerate() {
+            self.operations.insert(operation.to_owned(), (index, slot));
+        }
+    }
+
+    pub fn plugins(&self, scope: &str) -> Vec<cordis::PluginInfo> {
+        self.providers.snapshot(scope)
     }
 
     pub fn describe(&self) -> std::collections::BTreeMap<String, Vec<String>> {
         let mut modules = std::collections::BTreeMap::<_, Vec<_>>::new();
         for (operation, &(index, _)) in &self.operations {
+            let Some(provider) = self.providers.service(index) else {
+                continue;
+            };
             modules
-                .entry(self.providers[index].name.clone())
+                .entry(provider.name.clone())
                 .or_default()
                 .push(operation.clone());
         }
@@ -179,17 +169,25 @@ impl<T> Registry<T> {
     }
 
     fn invoke(&self, (index, slot): (usize, usize), operation: &str, argument: T) -> bool {
-        let provider = &self.providers[index];
-        if let Some((transport, factory)) = self.transport.as_ref().and_then(|transport| {
-            native::mounted(&provider.name).map(|factory| (transport, factory))
-        }) {
-            let reply = match (transport.input)(&argument) {
-                Ok(input) => native::call(factory, operation, &input),
-                Err(error) => Some(native::Reply::Error(error)),
-            };
-            if let Some(reply) = reply {
-                (transport.complete)(argument, reply);
-                return true;
+        let Some(lease) = self.providers.service(index) else {
+            return false;
+        };
+        let provider = lease.as_ref();
+        if let Some(transport) = self.transport.as_ref() {
+            // A more specific plugin may delegate to the pre-existing domain ABI.
+            let domain = (provider.name != provider.plugin).then_some(&provider.name);
+            for factory in std::iter::once(&provider.plugin)
+                .chain(domain)
+                .filter_map(|id| native::mounted(id))
+            {
+                let reply = match (transport.input)(&argument) {
+                    Ok(input) => unsafe { native::call(factory, operation, &input) },
+                    Err(error) => Some(native::Reply::Error(error)),
+                };
+                if let Some(reply) = reply {
+                    (transport.complete)(argument, reply);
+                    return true;
+                }
             }
         }
         let service = ServiceV1 {
@@ -248,9 +246,12 @@ unsafe extern "C" fn invoke_platform<T>(ctx: *const c_void, request: *const Requ
 /// from the same declaration, including per-operation build conditions.
 #[macro_export]
 macro_rules! tauri_modules {
-    ($registry:ident; $( $name:literal => [ $( $(#[$meta:meta])* $($segment:ident)::+ ),* $(,)? ] ),* $(,)?) => {{
+    ($registry:ident; $( $name:literal $(in $domain:literal)? $(requires [$($dependency:literal),*])? => [ $( $(#[$meta:meta])* $($segment:ident)::+ ),* $(,)? ] ),* $(,)?) => {{
         $(
-            $registry.register($name, &[$(
+            $registry.register_domain($crate::tauri_modules!(@domain $name $(, $domain)?), $crate::cordis::Descriptor {
+                $( requires: &[$($dependency),*], )?
+                ..$crate::cordis::Descriptor::new($name)
+            }, &[$(
                 $(#[$meta])* $crate::command_name!($($segment)::+)
             ),*], |_, message| {
                 let handle: fn(tauri::ipc::Invoke<_>) -> bool =
@@ -259,6 +260,8 @@ macro_rules! tauri_modules {
             });
         )*
     }};
+    (@domain $name:literal) => { $name };
+    (@domain $name:literal, $domain:literal) => { $domain };
 }
 
 #[doc(hidden)]

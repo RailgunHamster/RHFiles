@@ -17,7 +17,9 @@ Set-Content $configPath $patched -NoNewline
 
 try {
     if ($Release) {
-        cargo build --release --manifest-path src-tauri/Cargo.toml
+        node scripts/build-desktop-cordis.mjs release
+        if ($LASTEXITCODE -ne 0) {throw "Cordis build failed"}
+        cargo build --release -p rhfiles-tauri
         if (-not $NoMsi) {
             cargo tauri build --bundles msi
             Write-Host "MSI: target\release\bundle\msi\RHFiles_${devVer}_x64_zh-CN.msi" -ForegroundColor Green
@@ -26,7 +28,9 @@ try {
         }
     } else {
         Write-Host "Building debug..." -ForegroundColor Gray
-        cargo build --manifest-path src-tauri/Cargo.toml
+        node scripts/build-desktop-cordis.mjs debug
+        if ($LASTEXITCODE -ne 0) {throw "Cordis build failed"}
+        cargo build -p rhfiles-tauri
         Write-Host "EXE: target\debug\rhfiles.exe" -ForegroundColor Green
     }
 } finally {

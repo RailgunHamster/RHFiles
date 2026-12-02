@@ -14,6 +14,9 @@ pub fn registry<R: tauri::Runtime>() -> Registry<tauri::ipc::Invoke<R>> {
         "application" => [
             crate::app::app_info,
             crate::feature_modules::module_catalog,
+            rhfiles_modules::tauri_host::plugin_catalog,
+            rhfiles_plugin_updates::host::component_status,
+            rhfiles_plugin_updates::host::component_update,
         ],
         "device-groups" => [
             crate::commands::device_group_qr,
@@ -29,13 +32,13 @@ pub fn registry<R: tauri::Runtime>() -> Registry<tauri::ipc::Invoke<R>> {
         "files" => [
             crate::commands::list_dir,
             crate::commands::list_dir_batch,
-            crate::fs_ops::create_directory,
-            crate::fs_ops::create_file,
-            crate::fs_ops::rename_entry,
+            crate::commands::create_directory,
+            crate::commands::create_file,
+            crate::commands::rename_entry,
             crate::commands::delete_entries,
             crate::commands::copy_entries,
             crate::commands::move_entries,
-            crate::fs_ops::entry_exists,
+            crate::commands::entry_exists,
             crate::commands::file_hash,
         ],
         "index" => [

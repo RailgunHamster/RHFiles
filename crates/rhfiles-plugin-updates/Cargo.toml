@@ -1,0 +1,29 @@
+[package]
+name = "rhfiles-plugin-updates"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[features]
+host = ["dep:tauri", "dep:reqwest", "dep:tokio", "dep:rhfiles-modules", "dep:libloading"]
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+minisign-verify = "0.2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tauri = { version = "=2.11.6", default-features = false, optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
+rhfiles-modules = { path = "../rhfiles-modules", optional = true }
+libloading = {version="0.8",optional=true}
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+serde_json = "1"
+sha2 = "0.10"

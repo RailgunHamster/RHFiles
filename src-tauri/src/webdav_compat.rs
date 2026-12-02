@@ -125,7 +125,7 @@ fn certificate(config: &Config) -> Result<(PathBuf, PathBuf), String> {
     )?;
     Ok((cert, key))
 }
-pub fn restore(service: &rhfiles_service::Service) -> Result<(), String> {
+pub fn restore(service: &crate::server_component::Service) -> Result<(), String> {
     let value = config()?;
     if value.enabled {
         let (cert, key) = certificate(&value)?;
@@ -139,7 +139,7 @@ pub fn settings() -> Result<serde_json::Value, String> {
     serde_json::to_value(config()?).map_err(|e| e.to_string())
 }
 pub fn action(
-    service: &rhfiles_service::Service,
+    service: &crate::server_component::Service,
     action: &str,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
@@ -173,7 +173,7 @@ pub fn action(
                 .enable_webdav_compatibility(&value.domain, value.port, &cert, &key)
                 .map_err(|e| e.to_string())?;
             if let Err(e) = save(&value) {
-                service.disable_webdav_compatibility();
+                service.disable_webdav_compatibility()?;
                 return Err(e);
             }
             Ok(result)
@@ -182,7 +182,7 @@ pub fn action(
             let mut value = config()?;
             value.enabled = false;
             save(&value)?;
-            service.disable_webdav_compatibility();
+            service.disable_webdav_compatibility()?;
             Ok(serde_json::json!({"enabled":false}))
         }
         "credentials" | "revoke" => {

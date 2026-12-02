@@ -19,6 +19,18 @@ the repository-wide Latest version. README provides separate platform download
 entries. The Android feed mirrored on Windows Latest exists only for older
 Android clients; it must not replace or alter `releases.win.json`.
 
+### Cordis 插件发布
+
+`scripts/publish-cordis.ps1` 按平台为已发布底包制作功能更新。传入底包构建时的 Git 提交 `-BaseCommit`、要发布的 `-Commit`、递增的 `-Sequence`，以及本地输出目录 `-Directory`。生成物按平台、底包版本和资源指纹隔离。目录使用现有的本地 Tauri 签名密钥签名，并按客户端内置的公钥重新验证。
+
+先在本地生成、测试更新包。需要发布时，分别使用 `-Provider CNB -Publish` 和 `-Provider GitHub -Publish`。脚本向对应仓库的 `cordis-updates` 分支一次性提交目录和内容寻址的包。重发同一代需使用同一份清单。回退某个功能时，发布序号更高、内容已恢复的插件集。底包接口、原生实现和插件宿主自身变更继续走各平台安装包发布流程。
+
+独立原生插件从同一发布提交按目标 ABI 编译。目录编码器的构建命令为 `cargo build --locked --release -p rhfiles-directory-plugin --target <triple>`。将产物按 `native-<架构>-directory.<扩展名>` 命名，例如 `native-x64-directory.dll`、`native-arm64-directory.dylib`、`native-arm64-directory.so`。将该平台完整的原生插件集放进 `-NativePluginDirectory` 指定的目录。需要 Apple 代码签名的产物先完成平台签名，再打包。客户端按 CPU 架构选择包。同一平台可共用清单，手机只拉取自己的 ABI。
+
+桌面文件服务和版本控制分别使用 `rhfiles-desktop-server` 和 `rhfiles-desktop-vcs` 生成库，对应插件 ID 为 `desktop-file-server` 和 `desktop-vcs`。手机共享服务的插件 ID 为 `phone-file-server`。工具运行库通过 `-RuntimeDirectory` 提供完整的 `<arch>/<engine>/` 目录，发布器按块生成包，客户端校验并重建可执行目录。
+
+Android 主界面的操作插件取自同一提交的 Kotlin 构建。运行 `node scripts/build-android-managed.mjs <Kotlin类目录> <DEX输出目录> [功能组]`，然后将输出目录交给 `-ManagedPluginDirectory`。首次生成包时应使用与底包一致的 Gradle 变体。发布器检查本次变更涉及的功能组，并检查清单包含已发布的其他原生和 DEX 插件。
+
 保留已有标签。GitHub **Latest** 留给 Windows，避免旧版桌面更新地址失效；
 Android 发布不得抢占它。Android 客户端读取自己的清单，不比较桌面版本号。
 Windows Latest 中的 Android 清单/附件只是兼容旧手机版，不能混入 Windows 更新清单。

@@ -560,6 +560,7 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 fn directory() -> Option<PathBuf> {
     let mut candidates = Vec::new();
+    candidates.extend(rhfiles_plugin_updates::host::runtime_directory("vlc"));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             candidates.push(parent.join("vlc"));

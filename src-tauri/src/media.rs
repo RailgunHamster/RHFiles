@@ -122,6 +122,10 @@ fn resolve_ffmpeg(
     }
 
     let mut candidates = Vec::<(&'static str, PathBuf)>::new();
+    #[cfg(windows)]
+    if let Some(dir) = rhfiles_plugin_updates::host::runtime_directory("ffmpeg") {
+        candidates.push(("bundled",dir.join("ffmpeg.exe")));
+    }
     #[cfg(target_os = "macos")]
     if let Some(path)=crate::macos::executable("ffmpeg") { candidates.push(("path",path)); }
     if let Ok(resource_dir) = app.path().resource_dir() {

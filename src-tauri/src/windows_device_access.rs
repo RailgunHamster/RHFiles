@@ -170,7 +170,7 @@ pub(crate) async fn resolve(path: &DevicePath) -> Result<String, String> {
 }
 async fn resolve_inner(path: &DevicePath, trace: &mut Trace) -> Result<String, String> {
     trace.next("windows.component");
-    if crate::lan_service::lan_service_webdav_compatibility()["webClient"]["state"]
+    if crate::lan_service::lan_service_webdav_compatibility()?["webClient"]["state"]
         == "not_installed"
     {
         return Err("[windows_component_missing] 本机 Windows 未安装 WebClient/WebDAV Redirector；RHFiles 文件操作可直接使用设备协议，调用系统程序则需要此 Windows 组件。未自动安装或重启".into());

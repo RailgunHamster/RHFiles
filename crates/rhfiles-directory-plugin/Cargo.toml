@@ -1,0 +1,12 @@
+[package]
+name = "rhfiles-directory-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rhfiles-module-abi = { path = "../rhfiles-module-abi" }
+rhfiles-directory-encoder = { path = "encoder" }

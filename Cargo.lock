@@ -4975,6 +4975,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 
 [[package]]
+name = "rh-cordis"
+version = "0.1.0"
+source = "git+https://github.com/RailgunHamster/rh-cordis.git?tag=v0.1.0#a574b9c2560917a7dfe55ea22da128978e9fcaa4"
+dependencies = [
+ "semver",
+ "serde",
+]
+
+[[package]]
+name = "rhfiles-archive-plugin"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+ "zip 2.4.2",
+]
+
+[[package]]
 name = "rhfiles-core"
 version = "0.1.0"
 dependencies = [
@@ -4996,11 +5016,130 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhfiles-desktop-cloud"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+ "winreg",
+]
+
+[[package]]
+name = "rhfiles-desktop-permissions"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rhfiles-module-abi",
+ "rhfiles-modules",
+ "rhfiles-service",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-vcs"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-core",
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "winreg",
+]
+
+[[package]]
+name = "rhfiles-directory-encoder"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+]
+
+[[package]]
+name = "rhfiles-directory-plugin"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-directory-encoder",
+ "rhfiles-module-abi",
+]
+
+[[package]]
+name = "rhfiles-module-abi"
+version = "0.1.0"
+
+[[package]]
 name = "rhfiles-modules"
 version = "0.1.0"
 dependencies = [
+ "libloading 0.8.9",
+ "rh-cordis",
+ "rhfiles-directory-encoder",
+ "rhfiles-module-abi",
+ "serde",
  "serde_json",
  "tauri",
+]
+
+[[package]]
+name = "rhfiles-nearby-plugin"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "rhfiles-transfer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-phone-files"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-phone-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jni",
+ "rhfiles-module-abi",
+ "rhfiles-service",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-plugin-updates"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "libc",
+ "libloading 0.8.9",
+ "minisign-verify",
+ "reqwest 0.12.28",
+ "rhfiles-modules",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5063,9 +5202,10 @@ dependencies = [
  "regex",
  "reqwest 0.12.28",
  "rhfiles-core",
+ "rhfiles-module-abi",
  "rhfiles-modules",
+ "rhfiles-plugin-updates",
  "rhfiles-service",
- "rhfiles-transfer",
  "ring",
  "rusqlite",
  "semver",

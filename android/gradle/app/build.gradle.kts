@@ -67,6 +67,7 @@ require(rhVideoSurfaceMode == null || (providers.gradleProperty("rhfilesRhVideoP
 }
 
 android {
+    sourceSets.getByName("main").java.srcDir(rootProject.file("../../../../android/managed"))
     // Native view tests must inflate the real Media3/app resources, rather
     // than passing against a resource-less Robolectric environment.
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -81,6 +82,9 @@ android {
     if (providers.gradleProperty("rhfilesPhoneServerProbe").isPresent) {
         testBuildType = "release"
         defaultConfig { testInstrumentationRunner = "com.railgunhamster.rhfiles.PhoneServerInstrumentation" }
+    }
+    if (providers.gradleProperty("rhfilesCordisProbe").isPresent) {
+        defaultConfig { testInstrumentationRunner = "com.railgunhamster.rhfiles.CordisInstrumentation" }
     }
     compileSdk = 36
     namespace = "com.railgunhamster.rhfiles"
@@ -159,6 +163,24 @@ rust {
 
 androidComponents.onVariants { variant ->
     variant.instrumentation.transformClassesWith(RpcAndroidExceptions::class.java,InstrumentationScope.ALL){}
+}
+
+// Tauri already orders each selected ABI's Rust build before Gradle merges
+// JNI libraries. Package each component beside the shell for offline use.
+val cordisTargets = mapOf("Arm64" to "aarch64", "Arm" to "armv7", "X86" to "i686", "X86_64" to "x86_64")
+for (profile in listOf("debug", "release")) {
+    val output = layout.buildDirectory.dir("cordisJni/$profile")
+    android.sourceSets.getByName(profile).jniLibs.srcDir(output)
+    for ((arch, rustTarget) in cordisTargets) {
+        tasks.matching { it.name == "rustBuild" + arch + profile.replaceFirstChar { c -> c.uppercase() } }.configureEach {
+            doLast {
+                val ndk = System.getenv("NDK_HOME") ?: System.getenv("ANDROID_NDK_HOME") ?: android.ndkDirectory.absolutePath
+                project.exec {
+                    commandLine("node", rootProject.file("../../../../scripts/build-android-cordis.mjs"), rustTarget, output.get().asFile, ndk)
+                }
+            }
+        }
+    }
 }
 
 dependencies {

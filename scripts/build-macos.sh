@@ -24,6 +24,15 @@ app=target/release/bundle/macos/RHFiles.app
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 binary="$app/Contents/MacOS/$executable"
 test -x "$binary"
+node --input-type=module - "$app" <<'NODE'
+import fs from 'node:fs';
+import path from 'node:path';
+const catalog=JSON.parse(fs.readFileSync('crates/cordis-components.json','utf8'));
+for (const entry of catalog.filter(e => e.platforms.includes('macos'))) {
+  const dll=path.join(process.argv[2],'Contents/Resources/cordis','lib'+entry.crate.replaceAll('-','_')+'.dylib');
+  if (!fs.statSync(dll).size) throw Error('Empty Cordis component: '+entry.id);
+}
+NODE
 codesign --verify --deep --strict target/release/bundle/macos/RHFiles.app
 # A build can link successfully on CI but fail to launch on a clean Mac.
 if otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/|@executable_path/|@loader_path/|@rpath/)' ; then

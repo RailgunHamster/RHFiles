@@ -26,7 +26,7 @@ impl Drop for RequestActivity {
 /// again. A successful updater retains this reservation until process exit.
 pub struct UpdateReservation { _slots: OwnedSemaphorePermit }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct UpdateActivity { pub active_requests:usize, pub quiet_remaining_ms:u64 }
 impl Activity {

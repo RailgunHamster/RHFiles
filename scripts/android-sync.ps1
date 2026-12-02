@@ -161,18 +161,14 @@ foreach($relative in @('manifest.json')+@($sharedManifest.files.PSObject.Propert
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target)|Out-Null
     Sync-File -Source (Join-Path $sharedRoot $relative) -Target $target
 }
-foreach($relative in @('rhvideo-shared.html','js/rhvideo-shared-host.js')){
-    $target=Join-Path $rhvideoAssets $relative
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target)|Out-Null
-    Sync-File -Source (Join-Path $repoRoot ('src/'+$relative)) -Target $target
-}
-foreach($relative in @('rhvideo.html','rhvideo-operations.json','css/rhvideo.css','css/rhvideo-workbench.css','css/rhvideo-native-player.css','js/automation-core.js','js/rhvideo-model.js','js/rhvideo-playback-phase.js','js/rhvideo-player-controls.js','js/rhvideo-player-host.js','js/rhvideo-grid-controls.js','js/rhvideo-grid-host.js','js/rhvideo-client.js','js/rhvideo-configuration.js','js/rhvideo-exports.js','js/rhvideo-duplicates.js','js/rhvideo-task-priority.js','js/rhvideo-task-presentation.js','js/rhvideo-task-center.js','js/rhvideo-rules-model.js','js/rhvideo-rules.js','js/rhvideo-workbench.js','js/rhvideo-index.js','js/rhvideo-refresh.js','js/rhvideo-worker.js','js/rhvideo-search.js','js/rhvideo-tags.js','vendor/pinyin-pro/pinyin-pro.js','vendor/pinyin-pro/LICENSE','vendor/pinyin-pro/PROVENANCE.txt','vendor/rhvideo/LICENSE')){
-    $destination=Join-Path $rhvideoAssets $relative
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-    Sync-File -Source (Join-Path $repoRoot ('src/'+$relative)) -Target $destination
-}
-foreach($relative in @('css/rhvideo-mobile.css','js/rhvideo-mobile.js')){
-    Sync-File -Source (Join-Path $repoRoot ('android/web/'+$relative)) -Target (Join-Path $rhvideoAssets $relative)
+$surfaceFiles=Get-Content -LiteralPath (Join-Path $repoRoot 'android/surface-assets.json') -Raw | ConvertFrom-Json
+foreach ($kind in @('desktop','mobile')) {
+    $sourceRoot=if ($kind -eq 'desktop') {'src'} else {'android/web'}
+    foreach ($relative in $surfaceFiles.$kind) {
+        $destination=Join-Path $rhvideoAssets $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+        Sync-File -Source (Join-Path $repoRoot "$sourceRoot/$relative") -Target $destination
+    }
 }
 Sync-File -Source (Join-Path $repoRoot 'src\js\nearby-ui.js') -Target (Join-Path $repoRoot 'android\web\js\nearby-ui.js')
 Sync-File -Source (Join-Path $repoRoot 'src\js\device-groups-ui.js') -Target (Join-Path $repoRoot 'android\web\js\device-groups-ui.js')
@@ -181,6 +177,9 @@ Sync-File -Source (Join-Path $repoRoot 'src\js\image-strip.js') -Target (Join-Pa
 Sync-File -Source (Join-Path $repoRoot 'src\css\device-groups.css') -Target (Join-Path $repoRoot 'android\web\css\device-groups.css')
 Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Join-Path $repoRoot 'android\web\js\automation-core.js')
 Sync-File -Source (Join-Path $repoRoot 'src\js\directory-batch.js') -Target (Join-Path $repoRoot 'android\web\js\directory-batch.js')
+Sync-File -Source (Join-Path $repoRoot 'src\js\plugin-settings.js') -Target (Join-Path $repoRoot 'android\web\js\plugin-settings.js')
+Sync-File -Source (Join-Path $repoRoot 'src\js\component-updates.js') -Target (Join-Path $repoRoot 'android\web\js\component-updates.js')
+Sync-File -Source (Join-Path $repoRoot 'src\css\plugin-settings.css') -Target (Join-Path $repoRoot 'android\web\css\plugin-settings.css')
 Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Join-Path $repoRoot 'android\reader\automation-core.js')
 # Include the unmodified project license and source attribution in every APK.
 Sync-File -Source (Join-Path $repoRoot 'LICENSE') -Target (Join-Path $repoRoot 'android\web\LICENSE.txt')

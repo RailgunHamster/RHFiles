@@ -64,7 +64,10 @@ jobs:
       - name: Real filesystem, recovery, archive and persistence tests
         run: cargo test --workspace --locked
       - name: Build isolated test application
-        run: cargo build -p rhfiles-tauri --locked
+        run: |
+          node scripts/build-desktop-cordis.mjs debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build -p rhfiles-tauri --locked
       - name: External updater transition readiness, lifecycle, themes and failures
         shell: pwsh
         run: ./scripts/testing/update-splash-check.ps1

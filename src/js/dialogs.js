@@ -147,10 +147,12 @@ const SETTINGS_SECTIONS = Object.freeze([
   ['shortcuts', 'settings.categoryShortcuts'],
   ['data', 'settings.categoryData'],
   ['sync', 'settings.categorySync'],
+  ['plugins', 'settings.categoryPlugins'],
 ]);
 
 function settingsSectionIcon(id) {
   const paths = {
+    plugins: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
     general: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.7v1.4M8 12.9v1.4M1.7 8h1.4M12.9 8h1.4M3.55 3.55l1 1M11.45 11.45l1 1M12.45 3.55l-1 1M4.55 11.45l-1 1"/>',
     appearance: '<path d="M8 2a6 6 0 1 0 0 12c1.1 0 1.5-.7 1.1-1.5-.4-.7.1-1.5 1-1.5h1.4A2.5 2.5 0 0 0 14 8.5 6.5 6.5 0 0 0 8 2z"/><circle cx="5" cy="6" r=".6"/><circle cx="8" cy="4.8" r=".6"/><circle cx="11" cy="6.3" r=".6"/>',
     files: '<path d="M1.8 4.5h5l1.6 1.7h5.8v6.6H1.8V4.5z"/><path d="M1.8 4.5V3.2h4.4l1.3 1.3"/>',
@@ -187,6 +189,7 @@ function switchSettingsSection(sectionId, persist = true) {
   });
   const content = document.getElementById('settings-content');
   if (content) content.scrollTop = 0;
+  if (sectionId === 'plugins') pluginSettings.show(document.getElementById('plugin-status'), _lang);
   const resetShortcutsButton = document.getElementById('settings-reset-shortcuts-footer');
   if (resetShortcutsButton) resetShortcutsButton.hidden = sectionId !== 'shortcuts';
   if (persist) localStorage.setItem('rhfiles-settings-section', sectionId);
@@ -473,15 +476,17 @@ function openSettings() {
     settingsPage('preview', 'settings.categoryPreview', 'settings.categoryPreviewDesc', preview) +
     settingsPage('search', 'settings.categorySearch', 'settings.categorySearchDesc', search) +
     settingsPage('integration', 'settings.categoryIntegration', 'settings.categoryIntegrationDesc', '<div id="shell-default-settings"></div>'+integration) +
-    settingsPage('updates', 'settings.categoryUpdates', 'settings.categoryUpdatesDesc', updates) +
+    settingsPage('updates', 'settings.categoryUpdates', 'settings.categoryUpdatesDesc', updates + '<section class="settings-card" id="component-updates"></section>') +
     settingsPage('lan', 'settings.categoryLan', 'settings.categoryLanDesc',
       '<div class="settings-card"><div class="settings-card-title">'+t('settings.deviceDownloads')+'</div>'+
       '<div class="settings-row"><label for="settings-download-streams">'+t('settings.downloadStreams')+'</label><select id="settings-download-streams" data-api-action="devices.downloadSettings" onchange="RHFilesAPI.invoke(\'devices.downloadSettings\',{parallelism:Number(this.value),rateMiB:Number(G.settings.deviceDownloadRateMiB)||0})">'+[1,2,3,4].map(n=>'<option value="'+n+'"'+(deviceDownloadOptions().parallelism===n?' selected':'')+'>'+n+'</option>').join('')+'</select></div>'+
       '<div class="settings-row"><label for="settings-download-rate">'+t('settings.downloadRate')+'</label><input id="settings-download-rate" type="number" min="0" max="1000" step="0.5" value="'+(deviceDownloadOptions().bytesPerSecond/1048576)+'" data-api-action="devices.downloadSettings" onchange="if(this.checkValidity())RHFilesAPI.invoke(\'devices.downloadSettings\',{parallelism:deviceDownloadOptions().parallelism,rateMiB:Number(this.value)})"></div><p class="settings-card-description">'+t('settings.downloadHelp')+'</p></div><div id="lan-service-settings"></div>') +
     settingsPage('shortcuts', 'settings.categoryShortcuts', 'settings.categoryShortcutsDesc', shortcuts) +
     settingsPage('data', 'settings.categoryData', 'settings.categoryDataDesc', data) +
-    settingsPage('sync', 'settings.categorySync', 'settings.categorySyncDesc', '<div id="desktop-config-sync"></div>');
+    settingsPage('sync', 'settings.categorySync', 'settings.categorySyncDesc', '<div id="desktop-config-sync"></div>') +
+    settingsPage('plugins', 'settings.categoryPlugins', 'settings.categoryPluginsDesc', '<div id="plugin-status"></div>');
   desktopConfigSync.mount(document.getElementById('desktop-config-sync'));
+  componentUpdates.mount(document.getElementById('component-updates'));
   shellDefaults.mount(document.getElementById('shell-default-settings'));
   if(typeof desktopMediaViewer!=='undefined')desktopMediaViewer.bind();
   dlg.style.display = "flex";

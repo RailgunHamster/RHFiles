@@ -1013,8 +1013,9 @@
     catch{button.hidden=help.hidden=true;}
   }
   function setSettingsSection(section){
-    settingsSection=['display','index','storage','updates','sync','backup','about'].includes(section)?section:'display';
+    settingsSection=['display','index','storage','updates','sync','backup','about','plugins'].includes(section)?section:'display';
     if(state.route.tool==='settings')state.route.section=settingsSection;
+    if(settingsSection==='plugins')pluginSettings.show($('plugin-status'),'zh');
     for(const panel of document.querySelectorAll('[data-settings-panel]'))panel.hidden=panel.dataset.settingsPanel!==settingsSection;
     for(const tab of document.querySelectorAll('[data-settings-section]')){const active=tab.dataset.settingsSection===settingsSection;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;tab.classList.toggle('active',active);}
     rememberNavigation();

@@ -2,7 +2,6 @@ mod feature_modules;
 mod archive;
 mod automation_receipts;
 mod clipboard;
-#[cfg_attr(target_os = "macos", path = "macos/cloud.rs")]
 mod cloud;
 mod db;
 mod config_sync;
@@ -17,6 +16,7 @@ mod network_locations;
 mod native_drag;
 mod nearby;
 mod lan_service;
+mod server_component;
 mod device_groups;
 mod device_fs;
 mod device_transfer;
@@ -47,7 +47,6 @@ mod rhvideo_diagnostics;
 #[cfg(all(windows,any(debug_assertions,feature="rhvideo-host-trace")))]
 mod rhvideo_trace;
 mod search;
-#[cfg_attr(target_os = "macos", path = "macos/permissions.rs")]
 mod shell;
 pub mod shell_defaults;
 mod system;
@@ -64,8 +63,6 @@ mod update_package;
 #[cfg(target_os = "macos")]
 mod macos;
 mod vcs;
-#[cfg(windows)]
-mod tortoise;
 mod window;
 #[cfg(test)]
 mod test_support;
@@ -102,8 +99,12 @@ pub fn run() {
         }
         eprintln!("RHFiles: WebView2 DevTools port enabled (RHFILES_CDP_PORT)");
     }
-    let modules = feature_modules::registry();
+    let modules = std::sync::Arc::new(feature_modules::registry());
+    let components = rhfiles_plugin_updates::host::new(false);
+    rhfiles_plugin_updates::host::install_assets(&mut context, components.clone());
     tauri::Builder::default()
+        .plugin(rhfiles_plugin_updates::host::plugin(components, Some(profile.data_directory.clone()), std::env::consts::OS))
+        .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), Vec::new))
         .manage(modules.describe())
         .manage(CancelFlag(Mutex::new(CancelState::default())))
         .manage(tray::TrayMenuState::default())

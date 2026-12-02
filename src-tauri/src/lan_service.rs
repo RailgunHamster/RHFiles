@@ -1,5 +1,6 @@
 //! Local-only administration. Network clients cannot change roots or grants.
-use rhfiles_service::{Service, ShareConfig};
+use crate::server_component::Service;
+use rhfiles_service::ShareConfig;
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
@@ -9,21 +10,21 @@ use std::{
 static SERVICE: OnceLock<Mutex<Option<Service>>> = OnceLock::new();
 static STARTUP_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static UPDATING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
-pub(crate) struct UpdateReservation { _service:Option<rhfiles_service::UpdateReservation> }
+pub(crate) struct UpdateReservation { _service:Option<crate::server_component::Reservation> }
 impl Drop for UpdateReservation {fn drop(&mut self){UPDATING.store(false,std::sync::atomic::Ordering::Release);}}
 pub(crate) fn reserve_update(quiet:std::time::Duration)->Result<UpdateReservation,String>{
     let service=slot().lock().map_err(|_|"服务状态不可用")?;
     if UPDATING.load(std::sync::atomic::Ordering::Acquire){return Err("[update_busy] 服务正在更新".into());}
-    let reservation=service.as_ref().map(|s|s.reserve_update(quiet)).transpose().map_err(|e|format!("[{}] {}",e.code,e.message))?;
+    let reservation=service.as_ref().map(|s|s.reserve_update(quiet)).transpose()?;
     UPDATING.store(true,std::sync::atomic::Ordering::Release);
     Ok(UpdateReservation{_service:reservation})
 }
 pub(crate) fn update_activity(quiet:std::time::Duration)->Result<rhfiles_service::UpdateActivity,String>{
-    Ok(slot().lock().map_err(|_|"服务状态不可用")?.as_ref().map(|s|s.update_activity(quiet)).unwrap_or(rhfiles_service::UpdateActivity{active_requests:0,quiet_remaining_ms:0}))
+    Ok(slot().lock().map_err(|_|"服务状态不可用")?.as_ref().map(|s|s.update_activity(quiet)).transpose()?.unwrap_or(rhfiles_service::UpdateActivity{active_requests:0,quiet_remaining_ms:0}))
 }
 
 #[tauri::command]
-pub fn lan_service_webdav_compatibility()->serde_json::Value{
+pub fn lan_service_webdav_compatibility()->Result<serde_json::Value,String>{
     #[cfg(windows)]
     let client=unsafe{
         use windows::Win32::System::Services::*;
@@ -43,12 +44,13 @@ pub fn lan_service_webdav_compatibility()->serde_json::Value{
     };
     #[cfg(not(windows))]
     let client=serde_json::json!({"state":"not_windows"});
-    let gateway=slot().lock().ok().and_then(|v|v.as_ref().and_then(|s|s.status().webdav_compatibility));
-    let failures=slot().lock().ok().and_then(|v|v.as_ref().map(|s|s.webdav_diagnostics())).unwrap_or_default();
-    serde_json::json!({"windowsExplorerDirect":gateway.is_some(),"gateway":gateway,"authentication":"device-group-bound-compatibility",
+    let service=slot().lock().map_err(|_| "服务状态不可用")?;
+    let gateway=service.as_ref().map(Service::status).transpose()?.and_then(|s|s.webdav_compatibility);
+    let failures=service.as_ref().map(Service::webdav_diagnostics).transpose()?.unwrap_or_default();
+    Ok(serde_json::json!({"windowsExplorerDirect":gateway.is_some(),"gateway":gateway,"authentication":"device-group-bound-compatibility",
         "webClient":client,"recentFailures":failures,"reasonCodes":if gateway.is_some(){vec![]}else{vec!["enable_trusted_webdav_gateway"]},
         "supportsDeviceGroupRevocation":true,"standalonePairing":false,"changedSystemSettings":false,
-        "reference":"https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector"})
+        "reference":"https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector"}))
 }
 #[tauri::command]
 pub async fn lan_service_webdav(action:String,args:serde_json::Value)->Result<serde_json::Value,String>{
@@ -81,7 +83,7 @@ pub(crate) fn advertise_groups() -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn is_running() -> bool {
-    slot().lock().ok().is_some_and(|service| service.as_ref().is_some_and(|s| s.status().running))
+    slot().lock().ok().is_some_and(|service| service.is_some())
 }
 pub(crate) fn group_invitation(id: &str, can_invite: bool) -> Result<serde_json::Value, String> {
     slot()
@@ -143,7 +145,7 @@ fn save_config(path: &Path, config: &Config) -> Result<(), String> {
 fn start(mut config: Config) -> Result<rhfiles_service::Status, String> {
     let mut service = slot().lock().map_err(|_| "服务状态不可用")?;
     if UPDATING.load(std::sync::atomic::Ordering::Acquire){return Err("[update_busy] 请等待更新完成后启动文件服务".into());}
-    if service.as_ref().is_some_and(|s| s.status().running) {
+    if service.is_some() {
         return Err("请先停止文件服务，再更改共享或端口".into());
     }
     service.take();
@@ -152,18 +154,11 @@ fn start(mut config: Config) -> Result<rhfiles_service::Status, String> {
     // a listener must not overwrite a concurrent autosave or old clients' defaults.
     let saved = read_config(&directory)?;
     config.auto_start = saved.auto_start;
-    let running = Service::start_grouped(
-        &directory,
-        config.shares.clone(),
-        ([0, 0, 0, 0], config.port).into(),
-        &[crate::profile::user_root()?],
-        groups()?,
-    )
-    .map_err(|e| e.to_string())?;
+    let (running,_) = Service::start(&directory, &config.shares, config.port, &[crate::profile::user_root()?])?;
     save_config(&directory, &config)?;
     *STARTUP_ERROR.lock().map_err(|_|"服务状态不可用")?=None;
     if let Err(error)=crate::webdav_compat::restore(&running){*STARTUP_ERROR.lock().map_err(|_|"服务状态不可用")?=Some(format!("WebDAV 兼容入口恢复失败；设备组服务不受影响：{error}"));}
-    let status = running.status();
+    let status = running.status()?;
     *service = Some(running);
     drop(service);
     crate::device_groups::publish_service_records();
@@ -179,7 +174,7 @@ pub(crate) fn restore_if_enabled() {
                 .lock()
                 .map_err(|_| "服务状态不可用")?
                 .as_ref()
-                .is_some_and(|s| s.status().running)
+                .is_some()
         {
             start(config)?;
         }
@@ -198,7 +193,7 @@ pub async fn lan_service_state() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let config=read_config(&directory()?)?;
         let startup_error=STARTUP_ERROR.lock().map_err(|_|"服务状态不可用")?.clone();
-        let status=slot().lock().map_err(|_|"服务状态不可用")?.as_ref().map(Service::status);
+        let status=slot().lock().map_err(|_|"服务状态不可用")?.as_ref().map(Service::status).transpose()?;
         Ok(serde_json::json!({"config":config,"webdavConfig":crate::webdav_compat::settings()?,
             "startup":{"supported":crate::lan_startup::supported(),"loginEnabled":crate::lan_startup::entry()?.is_some()},
             "startupError":startup_error,"status":status}))

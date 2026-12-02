@@ -1,0 +1,18 @@
+[package]
+name = "rhfiles-desktop-vcs"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rhfiles-module-abi = { path = "../rhfiles-module-abi" }
+rhfiles-core = { path = "../rhfiles-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+tempfile = "3"
+winreg = "0.55"

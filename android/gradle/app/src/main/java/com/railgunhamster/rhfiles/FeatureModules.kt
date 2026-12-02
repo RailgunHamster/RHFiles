@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal typealias ModuleReply = (Any?, String?) -> Unit
-private typealias Operation = (String, JSONObject, ModuleReply) -> Unit
+internal typealias ModuleOperation = (String, JSONObject, ModuleReply) -> Unit
 
 @Keep
 internal class FeatureInvocation(
@@ -28,16 +28,16 @@ internal class FeatureInvocation(
 @Keep
 internal object FeatureBridge {
     init { System.loadLibrary("rhfiles_android_lib") }
-    external fun bind(scope: Int, catalog: String)
+    external fun bind(scope: Int, catalog: String, filesDir: String)
     external fun invoke(scope: Int, name: String, target: FeatureInvocation): Boolean
 }
 
 /** Dedicated activities accept only their original surface and origin. They can
  * start without MainActivity and never receive its file/permission operations. */
-internal class FeatureSurface(private val scope: Int, name: String, vararg actions: String) {
+internal class FeatureSurface(private val scope: Int, filesDir: java.io.File, name: String, vararg actions: String) {
     init {
         val table = JSONArray().put(JSONArray().put(name).put(JSONArray(actions.toList())))
-        FeatureBridge.bind(scope, table.toString())
+        FeatureBridge.bind(scope, table.toString(), filesDir.absolutePath)
     }
     fun handle(action: String, args: JSONObject, reply: ModuleReply, run: () -> Unit) =
         FeatureBridge.invoke(scope, action, FeatureInvocation(args, reply) { run() })
@@ -47,16 +47,28 @@ internal class FeatureSurface(private val scope: Int, name: String, vararg actio
  * a call-scoped callback cross JNI, including for SAF pickers and stream handles. */
 internal class FeatureModules {
     private val groups = linkedMapOf<String, MutableList<String>>()
-    private val handlers = mutableListOf<Operation>()
+    private val handlers = mutableListOf<ModuleOperation>()
     private var sealed = false
 
     inner class Module internal constructor(private val names: MutableList<String>) {
         fun action(vararg operations: String, handler: (String, JSONObject) -> Any?) =
             deferred(*operations) { command, args, reply -> reply(handler(command, args), null) }
 
-        fun deferred(vararg operations: String, handler: Operation) {
+        fun deferred(vararg operations: String, handler: ModuleOperation) {
             check(!sealed && groups.values.last() === names)
             operations.forEach { names.add(it); handlers.add(handler) }
+        }
+    }
+
+    internal fun operations(group: String): Map<String, ModuleOperation> {
+        check(groups.size == 1)
+        return groups.getValue(group).zip(handlers).toMap()
+    }
+
+    fun managed(activity: MainActivity, group: String, seed: Class<out ManagedFeature>) {
+        val service = ManagedFeatures(activity, group, seed)
+        module(group).deferred(*service.names.toTypedArray()) { name, args, reply ->
+            service.resolve(name)(name, args, reply)
         }
     }
 
@@ -71,10 +83,10 @@ internal class FeatureModules {
         groups.forEach { (name, operations) -> put(name, JSONArray(operations)) }
     }
 
-    fun bind() {
+    fun bind(filesDir: java.io.File) {
         val ordered = JSONArray()
         groups.forEach { (name, ops) -> ordered.put(JSONArray().put(name).put(JSONArray(ops))) }
-        FeatureBridge.bind(0, ordered.toString())
+        FeatureBridge.bind(0, ordered.toString(), filesDir.absolutePath)
         sealed = true
     }
 

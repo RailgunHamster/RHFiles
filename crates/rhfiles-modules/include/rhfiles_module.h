@@ -39,7 +39,21 @@ int32_t rhfiles_module_call_v1(const RhServiceV1 *, const RhRequestV1 *);
  * writing output or performing any side effect. HANDLED returns JSON, BINARY
  * returns bytes, ERROR returns a UTF-8 message. */
 typedef int32_t (*RhFactory)(RhServiceV1 *, size_t capacity);
+typedef struct { RhBytes config; RhFactory authority; } RhDesktopServiceStart;
+typedef struct { void *env, *config, *authority; } RhAndroidServiceStart;
+/* Borrowed only for this invocation, including synchronous calls on workers. */
+typedef struct {
+    RhBytes arguments, tool;
+    const void *context;
+    int32_t (*cancelled)(const void *);
+    int32_t (*progress)(const void *, RhBytes);
+} RhTaskV1;
 int32_t rhfiles_module_register_v1(RhFactory);
+
+/* Export this symbol from an independently distributed first-party library.
+ * A v1 factory has no side effects and returns a table whose name exactly
+ * matches the signed module's service ID. All pointers have process lifetime. */
+int32_t rhfiles_plugin_factory_v1(RhServiceV1 *out, size_t capacity);
 
 /* directory.encode input. The six lengths partition UTF-8 text in row order:
  * name, path, extension/category, size label, modified label, created label. */
@@ -55,6 +69,11 @@ typedef struct {
     size_t count;
     RhBytes text, metadata;
 } RhDirectoryViewV1;
+typedef struct {
+    RhBytes arguments;
+    int32_t (*encode)(const RhDirectoryViewV1 *, const RhRequestV1 *);
+    void (*log)(uint32_t level, RhBytes scope, RhBytes message);
+} RhPhoneFilesV1;
 int32_t rhfiles_directory_service_v1(RhServiceV1 *out, size_t capacity);
 #ifdef __cplusplus
 }

@@ -14,6 +14,9 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
         "application" => [
             crate::profile::get_instance_profile,
             crate::feature_modules::module_catalog,
+            rhfiles_modules::tauri_host::plugin_catalog,
+            rhfiles_plugin_updates::host::component_status,
+            rhfiles_plugin_updates::host::component_update,
         ],
         "archive" => [
             crate::archive::list_archive,
@@ -70,7 +73,7 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             #[cfg(target_os = "macos")]
             crate::macos::read_macos_file_clipboard,
         ],
-        "device-files" => [
+        "device-files" requires ["device-groups"] => [
             crate::device_fs::device_fs,
             crate::device_transfer::device_transfer,
         ],
@@ -297,10 +300,6 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::vcs::git_log,
             crate::vcs::vcs_workspace_info,
             crate::vcs::open_in_verso,
-            #[cfg(windows)]
-            crate::tortoise::tortoise_actions,
-            #[cfg(windows)]
-            crate::tortoise::tortoise_open,
             crate::vcs::svn_status,
             crate::vcs::svn_info,
             crate::vcs::svn_update,
@@ -311,6 +310,12 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::vcs::svn_checkout,
             crate::vcs::svn_cleanup,
             crate::vcs::svn_resolve,
+        ],
+        "tortoise" in "vcs" requires ["vcs"] => [
+            #[cfg(windows)]
+            crate::vcs::tortoise_actions,
+            #[cfg(windows)]
+            crate::vcs::tortoise_open,
         ],
         "window" => [
             crate::window::toggle_pip,
@@ -326,4 +331,32 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
         ],
     }
     modules
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn cordis_platform_state_agrees_with_shipping_vcs_commands() {
+        use rhfiles_modules::cordis::State;
+        let registry = super::registry();
+        let plugins = registry.plugins("app");
+        let tortoise = plugins.iter().find(|p| p.id == "tortoise").unwrap();
+        assert_eq!(
+            tortoise.state,
+            if cfg!(windows) {
+                State::Active
+            } else {
+                State::Unsupported
+            }
+        );
+        assert_eq!(
+            registry.describe()["vcs"]
+                .iter()
+                .any(|name| name == "tortoise_open"),
+            cfg!(windows)
+        );
+        assert!(plugins
+            .iter()
+            .any(|p| p.id == "device-files" && p.state == State::Active));
+    }
 }

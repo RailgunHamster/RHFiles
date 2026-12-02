@@ -1,0 +1,41 @@
+{
+  "desktop": [
+    "rhvideo-shared.html",
+    "js/rhvideo-shared-host.js",
+    "rhvideo.html",
+    "rhvideo-operations.json",
+    "css/rhvideo.css",
+    "css/rhvideo-workbench.css",
+    "css/rhvideo-native-player.css",
+    "js/automation-core.js",
+    "js/rhvideo-model.js",
+    "js/rhvideo-playback-phase.js",
+    "js/rhvideo-player-controls.js",
+    "js/rhvideo-player-host.js",
+    "js/rhvideo-grid-controls.js",
+    "js/rhvideo-grid-host.js",
+    "js/rhvideo-client.js",
+    "js/rhvideo-configuration.js",
+    "js/rhvideo-exports.js",
+    "js/rhvideo-duplicates.js",
+    "js/rhvideo-task-priority.js",
+    "js/rhvideo-task-presentation.js",
+    "js/rhvideo-task-center.js",
+    "js/rhvideo-rules-model.js",
+    "js/rhvideo-rules.js",
+    "js/rhvideo-workbench.js",
+    "js/rhvideo-index.js",
+    "js/rhvideo-refresh.js",
+    "js/rhvideo-worker.js",
+    "js/rhvideo-search.js",
+    "js/rhvideo-tags.js",
+    "vendor/pinyin-pro/pinyin-pro.js",
+    "vendor/pinyin-pro/LICENSE",
+    "vendor/pinyin-pro/PROVENANCE.txt",
+    "vendor/rhvideo/LICENSE"
+  ],
+  "mobile": [
+    "css/rhvideo-mobile.css",
+    "js/rhvideo-mobile.js"
+  ]
+}

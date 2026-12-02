@@ -235,7 +235,7 @@ test("invalid media IDs and excessive paging cannot reach media resolution", asy
     await assert.rejects(c.query({ kind: "video", ...p }));
 });
 test("both clients package every worker dependency and the same operation manifest", () => {
-  const sync = fs.readFileSync("scripts/android-sync.ps1", "utf8"),
+  const sync = JSON.parse(fs.readFileSync("android/surface-assets.json", "utf8")).desktop,
     activity = fs.readFileSync(
       "android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoActivity.kt",
       "utf8",
@@ -346,7 +346,7 @@ test("Android native grid actions reach both the UI-thread gate and native dispa
   for (const command of ["state", "control"]) {
     const name = "automation.grid." + command;
     assert.equal(
-      source.split('"' + name + '"').length - 1,
+      (source + fs.readFileSync('android/managed/automation/CordisAutomation.kt','utf8')).split('"' + name + '"').length - 1,
       2,
       "gate + dispatch: " + name,
     );

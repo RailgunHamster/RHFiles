@@ -37,21 +37,42 @@
   }
   function result(value){if(value===undefined)return null;if(value&&typeof value==='object'&&typeof value.nodeType==='number')return {uiChanged:true};try{return json(value);}catch{fail('INVALID_RESULT','Action did not return serializable JSON');}}
   const errorOf=e=>({code:typeof e?.code==='string'?e.code:'ACTION_FAILED',message:String(e?.message||e),...(e?.details===undefined?{}:{details:redact(e.details)})});
+  // Each WebView owns its UI services. A registration lease belongs to that
+  // window and that mount, so a stale disposer cannot remove a later provider.
+  class WindowPluginHost {
+    constructor(){this.plugins=new Map();}
+    service(id){return this.plugins.get(id)?.commands;}
+    publish(name,id,action){
+      let plugin=this.plugins.get(name);
+      if(!plugin){plugin={commands:null};this.plugins.set(name,plugin);}
+      const commands=plugin.commands??=new Map();
+      if(commands.has(id))fail('DUPLICATE_ACTION','Action already registered: '+id);
+      commands.set(id,action);
+      return ()=>{
+        if(plugin.commands!==commands||commands.get(id)!==action)return;
+        commands.delete(id);
+        if(!commands.size)plugin.commands=null;
+      };
+    }
+    catalog(){
+      return Object.fromEntries([...this.plugins].filter(([,p])=>p.commands).map(([id,p])=>[id,[...p.commands.keys()].sort()]));
+    }
+    snapshot(){
+      return [...this.plugins].map(([id,p])=>({scope:'window',id,state:p.commands?'active':'pending',detail:[]}));
+    }
+  }
   function create({instanceId=uuid(),now=Date.now,maxRuns=128,maxActive=32,lookupRun=null,readTransport=null}={}){
-    const modules=new Map(),runs=new Map(),keys=new Map(),states=new Map();let sequence=0,completionSequence=0,activeRun=null;
+    const modules=new WindowPluginHost(),runs=new Map(),keys=new Map(),states=new Map();let sequence=0,completionSequence=0,activeRun=null;
     const namespace=id=>typeof id==='string'?id.split('.',1)[0]:'';
-    const lookupAction=id=>modules.get(namespace(id))?.get(id);
+    const lookupAction=id=>modules.service(namespace(id))?.get(id);
     function register(id,handler,description={}){
       if(!/^[a-zA-Z][a-zA-Z0-9_.-]{0,199}$/.test(id)||typeof handler!=='function')fail('INVALID_ACTION','Invalid action registration');
       const name=namespace(id);
-      if(!modules.has(name))modules.set(name,new Map());
-      const commands=modules.get(name);
-      if(commands.has(id))fail('DUPLICATE_ACTION','Action already registered: '+id);
       const spec={id,description:description.description||id,risk:description.risk||'ui',params:description.params||{type:'object',properties:{},additionalProperties:false},...description};
-      const owner={handler,spec};commands.set(id,owner);return()=>{if(commands.get(id)===owner){commands.delete(id);if(!commands.size)modules.delete(name);}};
+      return modules.publish(name,id,{handler,spec});
     }
     function describe(id){const command=lookupAction(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);return json(command.spec);}
-    function moduleCatalog(){return Object.fromEntries([...modules].map(([name,commands])=>[name,[...commands.keys()].sort()]));}
+    function moduleCatalog(){return modules.catalog();}
     function list(){return Object.values(moduleCatalog()).flat().sort().map(describe);}
     function checked(id,params){const command=lookupAction(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);const copy=json(params);if(JSON.stringify(copy).length>262144)fail('INVALID_PARAMS','Action request exceeds 256 KiB');validate(copy,command.spec.params);return {command,copy};}
     function execute(command,copy,context=activeRun){const previous=activeRun;activeRun=context;try{return command.handler(copy,context);}finally{activeRun=previous;}}
@@ -108,7 +129,7 @@
         return {jsonrpc:'2.0',id,result:value};
       }catch(error){const detail=errorOf(error),codes={INVALID_REQUEST:-32600,METHOD_NOT_FOUND:-32601,INVALID_PARAMS:-32602};return {jsonrpc:'2.0',id,error:{code:codes[detail.code]??-32000,message:detail.message,data:{code:detail.code,...(detail.details===undefined?{}:{details:detail.details})}}};}
     }
-    return {version:VERSION,instanceId,register,list,describe,moduleCatalog,invoke,run,status,lookup,wait,provideRunLookup,provideRunTransport,provideState,snapshot,rpc};
+    return {version:VERSION,instanceId,register,list,describe,moduleCatalog,windowPlugins:()=>modules.snapshot(),invoke,run,status,lookup,wait,provideRunLookup,provideRunTransport,provideState,snapshot,rpc};
   }
 
   function surface(document,registry){

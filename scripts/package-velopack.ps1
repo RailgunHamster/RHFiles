@@ -77,10 +77,12 @@ if (-not $vpk) {
     throw "Velopack CLI was not found. Install it with: dotnet tool install --global vpk --version 1.2.0"
 }
 
+$cordisSeeds = @(Get-Content -Raw (Join-Path $repoRoot 'crates/cordis-components.json') | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.platforms -contains 'windows' })
+$seedBuildArgs = @($cordisSeeds | ForEach-Object { '--package'; $_.crate })
 if (-not $SkipBuild) {
     Push-Location $repoRoot
     try {
-        cargo build --release --locked --package rhfiles-tauri
+        cargo build --release --locked --package rhfiles-tauri @seedBuildArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -106,6 +108,12 @@ Reset-WorkspaceDirectory $stageDirectory "Velopack staging directory"
 Reset-WorkspaceDirectory $OutputDirectory "Velopack output directory"
 
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stageDirectory "RHFiles.exe")
+$cordisRuntime=Join-Path $stageDirectory 'cordis'
+[void][IO.Directory]::CreateDirectory($cordisRuntime)
+foreach ($seed in $cordisSeeds) {
+    $library = $seed.crate.Replace('-','_') + '.dll'
+    Copy-Item -LiteralPath (Join-Path $repoRoot "target/release/$library") -Destination $cordisRuntime
+}
 Copy-Item -LiteralPath $libVlc.Directory -Destination (Join-Path $stageDirectory 'vlc') -Recurse
 Assert-RHFilesLibVlcBundle (Join-Path $stageDirectory 'vlc')
 Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $stageDirectory "RHFiles-LICENSE.txt")

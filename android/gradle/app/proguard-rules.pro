@@ -23,3 +23,9 @@
 # The opt-in codec diagnostic must report the actual implementation, not an
 # invented mode label. Retain only its class name, never private members.
 -keepnames class androidx.media3.exoplayer.mediacodec.SynchronousMediaCodecAdapter
+
+# Signed Activity plugins call the same APK-side Kotlin/Android bridge as the
+# offline seed. Preserve this cross-loader ABI in the optimized release.
+-keep class com.railgunhamster.rhfiles.** { *; }
+-keep class kotlin.** { *; }
+-keep interface kotlin.** { *; }

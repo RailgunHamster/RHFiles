@@ -294,6 +294,8 @@
   "settings.downloadHelp": "Defaults to 2 streams, up to 4; at most 2 segmented downloads run in this app. Segments are bound to the source version and verified with SHA-256. Older peers use continuous streaming. Changes apply to new tasks.",
   "settings.proxyAddress": "Proxy address",
   "settings.categorySync": "Settings sync",
+  "settings.categoryPlugins": "Cordis plugins",
+  "settings.categoryPluginsDesc": "View plugin status for this application and window.",
   "settings.categorySyncDesc": "Sync portable settings between Windows and Android over WebDAV.",
   "favorites.rename": "Rename favorite",
   "favorites.displayName": "Display name",

@@ -294,6 +294,8 @@
   "settings.downloadHelp": "默认 2 路，最多 4 路；全应用同时最多 2 个分段下载任务。分段绑定源文件版本并校验 SHA-256，旧版设备使用连续流式下载。配置对新任务生效。",
   "settings.proxyAddress": "代理地址",
   "settings.categorySync": "配置同步",
+  "settings.categoryPlugins": "Cordis 插件",
+  "settings.categoryPluginsDesc": "查看当前应用和窗口使用的插件及加载状态。",
   "settings.categorySyncDesc": "使用 WebDAV 在 Windows 与 Android 间同步共享配置。",
   "favorites.rename": "重命名收藏",
   "favorites.displayName": "显示名称",

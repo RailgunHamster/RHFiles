@@ -221,7 +221,7 @@ pub struct TreeEntry {
     pub is_dot: bool,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, serde::Deserialize, Clone)]
 pub struct ArchiveEntry {
     pub name: String,
     pub path: String,
@@ -277,15 +277,6 @@ pub struct RecentItem {
     pub last_accessed: String,
 }
 
-#[derive(Serialize, Clone)]
-pub struct CloudProvider {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    pub icon_dll: String,
-    pub icon_index: i32,
-}
-
 #[derive(Serialize)]
 pub struct I18nFileInfo {
     pub code: String,
@@ -335,63 +326,4 @@ pub fn format_size(bytes: u64) -> String {
     } else {
         format!("{:.1} GB", b / (1024.0 * 1024.0 * 1024.0))
     }
-}
-
-pub fn expand_env_var(s: &str) -> String {
-    let s = s.replace(
-        "%USERPROFILE%",
-        &std::env::var("USERPROFILE").unwrap_or_default(),
-    );
-    let s = s.replace(
-        "%LOCALAPPDATA%",
-        &std::env::var("LOCALAPPDATA").unwrap_or_default(),
-    );
-    let s = s.replace("%APPDATA%", &std::env::var("APPDATA").unwrap_or_default());
-    let s = s.replace(
-        "%SystemRoot%",
-        &std::env::var("SystemRoot").unwrap_or_default(),
-    );
-    let s = s.replace("%windir%", &std::env::var("windir").unwrap_or_default());
-    s.replace(
-        "%ProgramFiles%",
-        &std::env::var("ProgramFiles").unwrap_or_default(),
-    )
-}
-
-pub fn parse_icon_resource(resource: &str) -> (String, i32) {
-    if resource.is_empty() {
-        return (String::new(), 0);
-    }
-    if let Some(idx) = resource.rfind(',') {
-        let dll = &resource[..idx];
-        let index: i32 = resource[idx + 1..].trim().parse().unwrap_or(0);
-        (expand_env_var(dll), index)
-    } else {
-        (expand_env_var(resource), 0)
-    }
-}
-
-pub fn resolve_display_name(resource: &str) -> String {
-    if resource.contains("OneDrive") {
-        return "OneDrive".to_string();
-    }
-    if resource.contains("Google") {
-        return "Google Drive".to_string();
-    }
-    if resource.contains("Dropbox") {
-        return "Dropbox".to_string();
-    }
-    if resource.starts_with('@') {
-        let path = resource.trim_start_matches('@');
-        let dll = if let Some(idx) = path.rfind(",-") {
-            &path[..idx]
-        } else {
-            path
-        };
-        let expanded = expand_env_var(dll);
-        if let Some(name) = std::path::Path::new(&expanded).file_stem() {
-            return name.to_string_lossy().into_owned();
-        }
-    }
-    resource.to_string()
 }

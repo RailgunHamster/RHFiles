@@ -1,5 +1,19 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
 const {create}=createRequire(import.meta.url)('../../src/js/automation-core.js');
+test('window plugin status follows command ownership and stays scoped to its window',()=>{
+ const first=create(),second=create();
+ const removeRead=first.register('files.read',()=>1),removeWrite=first.register('files.write',()=>1);
+ assert.deepEqual(second.windowPlugins(),[]);
+ removeRead();
+ assert.equal(first.windowPlugins()[0].state,'active');
+ removeWrite();
+ assert.equal(first.windowPlugins()[0].state,'pending');
+ const release=first.register('files.read',()=>2);
+ removeRead();
+ assert.deepEqual(first.moduleCatalog(),{files:['files.read']});
+ assert.equal(first.windowPlugins()[0].state,'active');
+ release();
+});
 test('a retired action disposer cannot unregister a new owner of the same action',async()=>{
  const api=create(),handler=()=>({value:2}),old=api.register('generated.action',handler);old();const current=api.register('generated.action',handler);old();assert.deepEqual(await api.invoke('generated.action'),{value:2});current();await assert.rejects(api.invoke('generated.action'),{code:'ACTION_NOT_FOUND'});
 });

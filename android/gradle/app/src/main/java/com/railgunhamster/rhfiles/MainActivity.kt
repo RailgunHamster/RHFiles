@@ -1,23 +1,16 @@
 package com.railgunhamster.rhfiles
 
-import android.Manifest
-import android.app.usage.StorageStatsManager
-import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.res.Configuration
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.*
-import android.os.storage.StorageManager
 import android.provider.Settings
 import android.provider.MediaStore
-import android.provider.DocumentsContract
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
@@ -29,7 +22,6 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.Executors
 
 /** Only the trusted main frame gets this bridge. I/O never runs on Android's UI thread. */
@@ -37,40 +29,40 @@ class MainActivity : TauriActivity() {
   private val connectionControl=Executors.newSingleThreadExecutor()
   private val io=Executors.newFixedThreadPool(3)
   private val mediaIo=Executors.newFixedThreadPool(2)
-  private val storage by lazy {NativeStorage(applicationContext)}
-  private val pdfReads by lazy {PdfReadSession(storage)}
-  private val updates by lazy {AppUpdates.get(this)}
+  internal val storage by lazy {NativeStorage(applicationContext)}
+  internal val pdfReads by lazy {PdfReadSession(storage)}
+  internal val updates by lazy {AppUpdates.get(this)}
   private val thumbnailDelegate=lazy {MediaThumbnails(storage)}
-  private val thumbnails by thumbnailDelegate
-  private val appIcons by lazy {AppIcons(applicationContext)}
-  private val remoteImages by lazy {RemoteImages(storage.remote)}
-  private val adaptiveWindow by lazy {AdaptiveWindow(this){appWebView}}
-  private val lanDiscovery by lazy {LanDiscovery(applicationContext)}
+  internal val thumbnails by thumbnailDelegate
+  internal val appIcons by lazy {AppIcons(applicationContext)}
+  internal val remoteImages by lazy {RemoteImages(storage.remote)}
+  internal val adaptiveWindow by lazy {AdaptiveWindow(this){appWebView}}
+  internal val lanDiscovery by lazy {LanDiscovery(applicationContext)}
   private var pendingUpdateInstall:Boolean
     get()=getSharedPreferences("updates-v1",Context.MODE_PRIVATE).getBoolean("pendingInstall",false)
     set(value){getSharedPreferences("updates-v1",Context.MODE_PRIVATE).edit().putBoolean("pendingInstall",value).commit()}
-  private var picker:((Any?,String?)->Unit)?=null
-  private var scanResult:((Any?,String?)->Unit)?=null
-  private var shared=JSONArray()
-  private var appWebView:WebView?=null
-  private var restoreNavigation=false
-  private val fileServerLaunchLock=Any()
-  private var fileServerLaunchHandled=false
-  @Volatile private var fileServerLaunchError:String?=null
-  private val paneTouch=PaneTouchRelay()
-  private val settingsLock=Any()
-  private val sharedConfig by lazy {ConfigSync(applicationContext,storage.remote,settingsLock)}
-  private val backup by lazy {SettingsBackup(applicationContext,storage.remote){updates.validateBackup(it)}}
-  private val backupUi by lazy {SettingsBackupUi(this,io,backup,{updates.config()}){payload,currentWeb->synchronized(settingsLock){
+  internal var picker:((Any?,String?)->Unit)?=null
+  internal var scanResult:((Any?,String?)->Unit)?=null
+  internal var shared=JSONArray()
+  internal var appWebView:WebView?=null
+  internal var restoreNavigation=false
+  internal val fileServerLaunchLock=Any()
+  internal var fileServerLaunchHandled=false
+  @Volatile internal var fileServerLaunchError:String?=null
+  internal val paneTouch=PaneTouchRelay()
+  internal val settingsLock=Any()
+  internal val sharedConfig by lazy {ConfigSync(applicationContext,storage.remote,settingsLock)}
+  internal val backup by lazy {SettingsBackup(applicationContext,storage.remote){updates.validateBackup(it)}}
+  internal val backupUi by lazy {SettingsBackupUi(this,io,backup,{updates.config()}){payload,currentWeb->synchronized(settingsLock){
     UsageAnalysis.requireConnectionsIdle()
     val jobs=FileTasks.list(this);require((0 until jobs.length()).none{jobs.getJSONObject(it).optString("state") in listOf("queued","scanning","running","paused")}){"请先结束当前文件任务再导入配置"}
     sharedConfig.invalidate()
     updates.restoreSettings{val result=backup.apply(payload,currentWeb);RemoteStorage.discardReadSessions();result}
   }}}
   private var watching=false
-  private val mainHandler=Handler(Looper.getMainLooper())
-  private val changed=Runnable {appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-storage-changed'))",null)}
-  private fun locationsChanged(){mainHandler.post{appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-locations-changed'))",null)}}
+  internal val mainHandler=Handler(Looper.getMainLooper())
+  internal val changed=Runnable {appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-storage-changed'))",null)}
+  internal fun locationsChanged(){mainHandler.post{appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-locations-changed'))",null)}}
   private val storageReceiver=object:BroadcastReceiver(){override fun onReceive(context:Context?,intent:Intent?){mainHandler.removeCallbacks(changed);mainHandler.postDelayed(changed,400)}}
   private val mediaObserver=object:android.database.ContentObserver(mainHandler){override fun onChange(selfChange:Boolean){mainHandler.removeCallbacks(changed);mainHandler.postDelayed(changed,800)}}
   private val backNavigation by lazy {
@@ -115,7 +107,7 @@ class MainActivity : TauriActivity() {
       mainHandler.post {if(!io.isShutdown)io.execute {try{installUpdate()}catch(e:Exception){runOnUiThread{android.widget.Toast.makeText(this,e.message ?: "安装更新失败",android.widget.Toast.LENGTH_LONG).show()}}}}
     }
   }
-  private fun installUpdate():String = try {
+  internal fun installUpdate():String = try {
     val file=updates.installFile()
     onUi {
       if(Build.VERSION.SDK_INT>=26 && !packageManager.canRequestPackageInstalls()) {
@@ -131,7 +123,7 @@ class MainActivity : TauriActivity() {
       }
     }
   }catch(e:Exception){updates.installationFailed(e);throw e}
-  private fun <T> onUi(block:()->T):T {
+  internal fun <T> onUi(block:()->T):T {
     if(Looper.myLooper()==Looper.getMainLooper())return block()
     val task=java.util.concurrent.FutureTask<T>{block()};runOnUiThread(task);return task.get()
   }
@@ -145,7 +137,7 @@ class MainActivity : TauriActivity() {
     shared=JSONArray(uris.distinct().filter{it.scheme=="content"}.take(1000).map{it.toString()})
   }
   private var systemFullscreen=false
-  private fun setSystemFullscreen(enabled:Boolean) {
+  internal fun setSystemFullscreen(enabled:Boolean) {
     systemFullscreen=enabled
     WindowCompat.getInsetsController(window,window.decorView).apply {
       systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -153,7 +145,7 @@ class MainActivity : TauriActivity() {
     }
     appWebView?.post{adaptiveWindow.publish()}
   }
-  @Suppress("DEPRECATION") private fun setSystemTheme(dark:Boolean) {
+  @Suppress("DEPRECATION") internal fun setSystemTheme(dark:Boolean) {
     val color=if(dark) Color.rgb(23,29,41) else Color.rgb(244,247,252)
     window.statusBarColor=color;window.navigationBarColor=color
     WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
@@ -187,7 +179,7 @@ class MainActivity : TauriActivity() {
       }
     }
   }
-  @Suppress("DEPRECATION") private fun pick(tree:Boolean,respond:(Any?,String?)->Unit) {
+  @Suppress("DEPRECATION") internal fun pick(tree:Boolean,respond:(Any?,String?)->Unit) {
     require(picker==null&&!backupUi.busy){"已有系统选择器打开"};picker=respond
     val intent=Intent(if(tree) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT).apply {
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -211,9 +203,9 @@ class MainActivity : TauriActivity() {
   private fun shareUri(path:String):Uri = if(storage.isDocument(path)) storage.docUri(path) else {
     val f=storage.local(path);require(f.isFile && f.canRead()){"文件不可读取"};FileProvider.getUriForFile(this,"$packageName.fileprovider",f)
   }
-  private fun fileServerState()=DeviceFileServer.state().put("autoStartError",fileServerLaunchError?:JSONObject.NULL)
+  internal fun fileServerState()=DeviceFileServer.state().put("autoStartError",fileServerLaunchError?:JSONObject.NULL)
 
-  private fun startFileServerOnLaunch(args:JSONObject)=synchronized(fileServerLaunchLock){
+  internal fun startFileServerOnLaunch(args:JSONObject)=synchronized(fileServerLaunchLock){
     if(!fileServerLaunchHandled&&(args.optJSONArray("roots")?.length()?:0)>0){
       fileServerLaunchHandled=true
       try{
@@ -224,38 +216,38 @@ class MainActivity : TauriActivity() {
     }
     fileServerState()
   }
-  private val nativeModules: FeatureModules by lazy {
+  internal val nativeModules: FeatureModules by lazy {
     val registry=FeatureModules()
-    registerTransfers(registry.module("transfers"))
-    registerFileServer(registry.module("file-server"))
-    registerRhvideo(registry.module("rhvideo"))
-    registerDeviceGroups(registry.module("device-groups"))
-    registerAutomation(registry.module("automation"))
-    registerNearby(registry.module("nearby"))
-    registerApplication(registry.module("application"))
-    registerStorageAnalysis(registry.module("storage-analysis"))
-    registerConfigSync(registry.module("config-sync"))
-    registerWindow(registry.module("window"))
-    registerPreferences(registry.module("preferences"))
-    registerDocuments(registry.module("documents"))
-    registerPdf(registry.module("pdf"))
-    registerMedia(registry.module("media"))
-    registerUpdates(registry.module("updates"))
-    registerPermissions(registry.module("permissions"))
-    registerStorage(registry.module("storage"))
-    registerFiles(registry.module("files"))
-    registerNetwork(registry.module("network"))
-    registerScanner(registry.module("scanner"))
-    registerApplications(registry.module("applications"))
-    registerIntents(registry.module("intents"))
-    registerTasks(registry.module("tasks"))
-    registerTrash(registry.module("trash"))
-    registerArchive(registry.module("archive"))
-    registry.bind()
+    registry.managed(this, "transfers", CordisTransfers::class.java)
+    registry.managed(this, "file-server", CordisFileServer::class.java)
+    registry.managed(this, "rhvideo", CordisRhvideo::class.java)
+    registry.managed(this, "device-groups", CordisDeviceGroups::class.java)
+    registry.managed(this, "automation", CordisAutomation::class.java)
+    registry.managed(this, "nearby", CordisNearby::class.java)
+    registry.managed(this, "application", CordisApplication::class.java)
+    registry.managed(this, "storage-analysis", CordisStorageAnalysis::class.java)
+    registry.managed(this, "config-sync", CordisConfigSync::class.java)
+    registry.managed(this, "window", CordisWindow::class.java)
+    registry.managed(this, "preferences", CordisPreferences::class.java)
+    registry.managed(this, "documents", CordisDocuments::class.java)
+    registry.managed(this, "pdf", CordisPdf::class.java)
+    registry.managed(this, "media", CordisMedia::class.java)
+    registry.managed(this, "updates", CordisUpdates::class.java)
+    registry.managed(this, "permissions", CordisPermissions::class.java)
+    registry.managed(this, "storage", CordisStorage::class.java)
+    registry.managed(this, "files", CordisFiles::class.java)
+    registry.managed(this, "network", CordisNetwork::class.java)
+    registry.managed(this, "scanner", CordisScanner::class.java)
+    registry.managed(this, "applications", CordisApplications::class.java)
+    registry.managed(this, "intents", CordisIntents::class.java)
+    registry.managed(this, "tasks", CordisTasks::class.java)
+    registry.managed(this, "trash", CordisTrash::class.java)
+    registry.managed(this, "archive", CordisArchive::class.java)
+    registry.bind(filesDir)
     registry
   }
 
-  private fun openOrShare(command:String,args:JSONObject):Any = run {
+  internal fun openOrShare(command:String,args:JSONObject):Any = run {
     val paths=args.optJSONArray("paths") ?: JSONArray().put(args.getString("path"))
       require(paths.length() in 1..1000){"分享数量无效"}
       val uris=ArrayList<Uri>((0 until paths.length()).map{shareUri(paths.getString(it))})
@@ -271,441 +263,5 @@ class MainActivity : TauriActivity() {
       intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       intent.clipData=ClipData.newRawUri("RHFiles",uris.first()).also{c->uris.drop(1).forEach{c.addItem(ClipData.Item(it))}}
       onUi{startActivity(if(!share&&mime=="application/vnd.android.package-archive")intent else Intent.createChooser(intent,if(share) "分享文件" else "打开方式"))};true
-  }
-
-  private fun registerTransfers(m: FeatureModules.Module) {
-    m.action("transfer.settings") { _, _ ->
-      DeviceTransferSettings.read(this)
-    }
-    m.action("transfer.configure") { _, args ->
-      synchronized(settingsLock){DeviceTransferSettings.save(this,args)}
-    }
-  }
-
-  private fun registerFileServer(m: FeatureModules.Module) {
-    m.action("fileServer.state") { _, _ ->
-      fileServerState()
-    }
-    m.action("fileServer.validateShare") { _, args ->
-      DeviceFileServer.validateShare(storage,args)
-    }
-    m.action("fileServer.startOnLaunch") { _, args ->
-      startFileServerOnLaunch(args)
-    }
-    m.action("fileServer.start","fileServer.stop") { command, args ->
-      synchronized(fileServerLaunchLock){
-      fileServerLaunchHandled=true
-      fileServerLaunchError=null
-      if(command=="fileServer.start")DeviceFileServer.start(this,args)else DeviceFileServer.stop(this)
-    }
-    }
-    m.action("fileServer.requested") { _, _ ->
-      onUi{val requested=intent?.action=="com.railgunhamster.rhfiles.FILE_SERVER";if(requested)intent.action=Intent.ACTION_MAIN;requested}
-    }
-  }
-
-  private fun registerRhvideo(m: FeatureModules.Module) {
-    m.action("rhvideo.open") { _, args ->
-      onUi{startActivity(Intent(this,RhVideoActivity::class.java).putExtra("rhvideoSharedFrontend",args.optBoolean("shared",false)));JSONObject().put("opened",true)}
-    }
-  }
-
-  private fun registerDeviceGroups(m: FeatureModules.Module) {
-    m.action("groups.connect","groups.diagnostics","groups.cancel","groups.refresh") { command, args ->
-      DeviceGroups.run(command.removePrefix("groups."),args,storage.remote)
-    }
-    m.action("groups.state","groups.create","groups.request","groups.approve","groups.join","groups.export","groups.remove","groups.restore","groups.forget","groups.configure","groups.setAlias") { command, args ->
-      synchronized(settingsLock){require(!sharedConfig.busy){"请等待配置同步完成"};DeviceGroups.run(command.removePrefix("groups."),args,storage.remote).also{if(command in listOf("groups.create","groups.join","groups.restore","groups.configure"))DeviceFileServer.membershipChanged();locationsChanged()}}
-    }
-  }
-
-  private fun registerAutomation(m: FeatureModules.Module) {
-    m.action("automation.status") { _, _ ->
-      onUi{NativeAutomation.status(this)}
-    }
-    m.action("automation.enable") { _, args ->
-      onUi{NativeAutomation.setEnabled(this,args.getBoolean("enabled"))}
-    }
-    m.action("automation.qa.localClock") { command, args ->
-      onUi{NativeAutomation.dispatch(this,command,args)}
-    }
-    m.action("automation.receipt") { _, args ->
-      check(NativeAutomation.enabled(this)){"请先开启 ADB 自动化"};RhVideoCloseReceipts.read(args)?:JSONObject.NULL
-    }
-    m.action("automation.ui.list","automation.ui.invoke","automation.ui.set","automation.ui.scroll","automation.back","automation.media.state","automation.media.control","automation.grid.state","automation.grid.control") { command, args ->
-      onUi{NativeAutomation.dispatch(this,command,args)}
-    }
-  }
-
-  private fun registerNearby(m: FeatureModules.Module) {
-    m.action("nearby.keepAlive") { _, args ->
-      onUi{
-      val intent=Intent(this,NearbyService::class.java)
-      if(args.optBoolean("enabled")){
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)
-        androidx.core.content.ContextCompat.startForegroundService(this,intent)
-      }else stopService(intent)
-      true
-    }
-    }
-  }
-
-  private fun registerApplication(m: FeatureModules.Module) {
-    m.action("capabilities") { _, _ ->
-      JSONObject().put("version",3).put("automation",true).put("nativeBack",true).put("appUpdates",true).put("nativePlayback",true).put("nativeThumbnails",true).put("adaptiveLayout",true).put("restoreNavigation",restoreNavigation).put("nativeEbooks",true).put("dualPane",true).put("nearby",true).put("paneTouch",true).put("configBackup",true).put("configSync",true).put("storageAnalysis",true).put("deviceTransfers",true).put("windowFullscreen",true)
-    }
-    m.action("runtime.modules") { _, _ -> nativeModules.catalog() }
-  }
-
-  private fun registerStorageAnalysis(m: FeatureModules.Module) {
-    m.action("analysis.start") { _, args ->
-      synchronized(settingsLock){require(!sharedConfig.isApplying()){"正在应用同步配置，请稍后再分析"};UsageAnalysis.get(this).start(args.getString("root"),args.optString("owner","first"))}
-    }
-    m.action("analysis.latest") { _, args ->
-      UsageAnalysis.get(this).latest(args.optString("owner","first"),args.getString("root"))
-    }
-    m.action("analysis.status") { _, args ->
-      UsageAnalysis.get(this).status(args.getString("id"))
-    }
-    m.action("analysis.page") { _, args ->
-      UsageAnalysis.get(this).page(args)
-    }
-    m.action("analysis.cancel") { _, args ->
-      UsageAnalysis.get(this).cancel(args.getString("id"))
-    }
-  }
-
-  private fun registerConfigSync(m: FeatureModules.Module) {
-    m.action("sync.status") { _, _ ->
-      sharedConfig.status()
-    }
-    m.action("sync.save") { _, args ->
-      sharedConfig.save(args).also{mainHandler.post{appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-sync-changed'))",null)}}
-    }
-    m.action("sync.run") { _, args ->
-      require(backup.pending()==null){"请先完成配置导入"};sharedConfig.run(args.getJSONObject("web"),args.optBoolean("manual"),args.optString("token"),args.optString("choice"))
-    }
-    m.action("sync.apply") { _, args ->
-      synchronized(settingsLock){
-      UsageAnalysis.requireConnectionsIdle()
-      val jobs=FileTasks.list(this);require((0 until jobs.length()).none{jobs.getJSONObject(it).optString("state") in listOf("queued","scanning","running","paused")}){"请先结束文件任务，再应用同步配置"}
-      sharedConfig.apply(args.getString("id"),args.getJSONObject("web")).also{locationsChanged()}
-    }
-    }
-    m.action("sync.ack") { _, args ->
-      sharedConfig.acknowledge(args.getString("id"))
-    }
-    m.action("sync.rollback") { _, _ ->
-      sharedConfig.recover()?:JSONObject.NULL
-    }
-    m.action("sync.rollbackWeb") { _, _ ->
-      sharedConfig.rollbackWeb()?:JSONObject.NULL
-    }
-    m.action("sync.rollbackAck") { _, _ ->
-      sharedConfig.clearRollback();true
-    }
-  }
-
-  private fun registerWindow(m: FeatureModules.Module) {
-    m.action("panes.touch") { _, args ->
-      paneTouch.enabled=args.optBoolean("enabled");true
-    }
-    m.action("window.layout") { _, _ ->
-      onUi{adaptiveWindow.current()}
-    }
-    m.action("window.fullscreen") { _, args ->
-      setSystemFullscreen(args.optBoolean("enabled"));true
-    }
-    m.action("theme") { _, args ->
-      setSystemTheme(args.optBoolean("dark"));true
-    }
-  }
-
-  private fun registerPreferences(m: FeatureModules.Module) {
-    m.action("config.pending") { _, _ ->
-      backup.pending() ?: JSONObject.NULL
-    }
-    m.action("config.ack") { _, args ->
-      backup.acknowledge(args.getString("id"));true
-    }
-    m.action("config.rollback") { _, _ ->
-      synchronized(settingsLock){updates.restoreSettings{backup.recover()};true}
-    }
-    m.deferred("config.export.pick","config.import.pick") { command, args, reply ->
-      require(picker==null){"已有系统选择器打开"}
-      backupUi.begin(command=="config.export.pick",args.optJSONObject("web")?:JSONObject(),reply)
-    }
-  }
-
-  private fun registerDocuments(m: FeatureModules.Module) {
-    m.action("ebook.open") { _, args ->
-      val path=args.getString("path");val requestedName=args.getString("name")
-      require(EbookSource.supported(requestedName)){"不支持的电子书格式"}
-      val (openPath,openName,openKey)=if(storage.isRemote(path)){
-        val (cached,displayName,bookKey)=EbookSource.prepareRemote(this,storage,path,requestedName)
-        Triple(cached.path,displayName,bookKey)
-      }else{
-        if(storage.isDocument(path))storage.docUri(path)else require(storage.local(path).let{it.isFile&&it.canRead()}){"电子书不存在或无法读取"}
-        Triple(path,requestedName,null)
-      }
-      onUi{startActivity(Intent(this,EbookActivity::class.java).putExtra("path",openPath).putExtra("name",openName).apply{if(openKey!=null)putExtra("key",openKey)}.putExtra("theme",args.optString("theme","light")));true}
-    }
-    m.action("text.read") { _, args ->
-      val result=SafeFiles.readText(storage.local(args.getString("path")))
-      JSONObject().put("text",result.first).put("revision",result.second)
-    }
-    m.action("text.preview") { _, args ->
-      TextPreview.preview(storage,args.getString("path"),args.getString("requestId"),args.optInt("maxBytes",256*1024))
-    }
-    m.action("text.preview.cancel") { _, args ->
-      TextPreview.cancel(args.getString("requestId"))
-    }
-    m.action("text.save") { _, args ->
-      SafeFiles.saveText(storage.local(args.getString("path")),args.getString("text"),args.getString("revision"));true
-    }
-  }
-
-  private fun registerPdf(m: FeatureModules.Module) {
-    m.action("pdf.open") { _, args ->
-      pdfReads.open(args.getString("path"))
-    }
-    m.action("pdf.read") { _, args ->
-      pdfReads.read(args.getString("id"),args.getLong("offset"),args.getInt("length"))
-    }
-    m.action("pdf.close") { _, args ->
-      pdfReads.release(args.getString("id"))
-    }
-  }
-
-  private fun registerMedia(m: FeatureModules.Module) {
-    m.action("media.thumbnail") { _, args ->
-      thumbnails.read(args.getString("path"),args.optInt("maxEdge",160))
-    }
-    m.action("media.image") { _, args ->
-      remoteImages.read(args.getString("path"),args.optInt("maxEdge",1920))
-    }
-    m.action("image.wallpaper") { _, args ->
-      val uri=ImageWallpaper.prepare(this,storage,args.getString("path"))
-      onUi{try{startActivity(ImageWallpaper.intent(this,uri))}catch(_:android.content.ActivityNotFoundException){error("当前系统没有可用的壁纸设置界面，请用系统图库设置")};true}
-    }
-    m.action("media.play") { _, args ->
-      val path=args.getString("path")
-      if(storage.isRemote(path))require(!storage.remote.stat(path).isDir){"不是媒体文件"}
-      else if(storage.isDocument(path))storage.docUri(path)else require(storage.local(path).let{it.isFile && it.canRead()}){"媒体文件不存在或无法读取"}
-      val queue=PlaybackQueue.parse(args).filter{item->try{if(storage.isDocument(item.path))storage.docUri(item.path)else if(!storage.isRemote(item.path))storage.local(item.path);true}catch(_:Exception){false}}
-      onUi{startActivity(Intent(this,PlaybackActivity::class.java).putExtra("path",path).putExtra("name",args.optString("name")).putExtra("kind",args.optString("kind","video")).putExtra("queue",PlaybackQueue.json(queue)))};true
-    }
-    m.action("media.library") { _, args ->
-      media(args)
-    }
-  }
-
-  private fun registerUpdates(m: FeatureModules.Module) {
-    m.action("update.status") { _, _ ->
-      updates.status()
-    }
-    m.action("update.save") { _, args ->
-      synchronized(settingsLock){updates.save(args)}
-    }
-    m.action("update.check") { _, args ->
-      updates.check(args.optBoolean("manual"),args.optString("reason","manual"))
-    }
-    m.action("update.download") { _, _ ->
-      onUi{updates.download()}
-    }
-    m.action("update.cancel") { _, _ ->
-      updates.cancel()
-    }
-    m.action("update.install") { _, _ ->
-      installUpdate()
-    }
-  }
-
-  private fun registerPermissions(m: FeatureModules.Module) {
-    m.action("permission") { _, _ ->
-      if(Build.VERSION.SDK_INT>=30) Environment.isExternalStorageManager() else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED
-    }
-    m.action("settings") { _, _ ->
-      if(Build.VERSION.SDK_INT<30)requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE),10)
-      else try{startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:$packageName")))}catch(_:android.content.ActivityNotFoundException){startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
-      true
-    }
-    m.action("usage.settings") { _, _ ->
-      startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));true
-    }
-  }
-
-  private fun registerStorage(m: FeatureModules.Module) {
-    m.action("roots") { _, _ ->
-      storage.roots()
-    }
-    m.action("tree.forget") { _, args ->
-      val uri=storage.docUri(args.getString("path"));val tree=DocumentsContract.getTreeDocumentId(uri)
-      contentResolver.persistedUriPermissions.filter{DocumentsContract.isTreeUri(it.uri) && it.uri.authority==uri.authority && DocumentsContract.getTreeDocumentId(it.uri)==tree}.forEach{
-        contentResolver.releasePersistableUriPermission(it.uri,(if(it.isReadPermission)Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if(it.isWritePermission)Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0))
-      };true
-    }
-    m.deferred("tree.pick","document.pick") { command, _, reply -> pick(command=="tree.pick",reply) }
-  }
-
-  private fun registerFiles(m: FeatureModules.Module) {
-    m.action("list") { _, args ->
-      val path=args.getString("path");val entries=storage.list(path)
-      JSONObject().put("path",path).put("entries",JSONArray(entries.map{it.json()})).put("truncated",entries.size>=50000)
-    }
-    m.action("create") { _, args ->
-      storage.create(args.getString("parent"),args.getString("name"),args.optBoolean("directory"))
-    }
-    m.action("rename") { _, args ->
-      storage.rename(args.getString("path"),args.getString("name"))
-    }
-    m.action("cache.install") { _, args ->
-      openOrShare("open",JSONObject().put("path",OpenCache.output(this,FileTasks.status(this,args.getString("jobId")))))
-    }
-  }
-
-  private fun registerNetwork(m: FeatureModules.Module) {
-    m.action("connections") { _, _ ->
-      storage.remote.connections()
-    }
-    m.action("connection.retired") { _, _ ->
-      storage.remote.retiredConnections()
-    }
-    m.action("connection.get") { _, args ->
-      storage.remote.editable(args.getString("id"))
-    }
-    m.action("lan.start") { _, args ->
-      lanDiscovery.start(args.optString("protocol","smb"))
-    }
-    m.action("lan.state") { _, args ->
-      lanDiscovery.state(args.getString("id"))
-    }
-    m.action("lan.stop") { _, args ->
-      lanDiscovery.stop(args.getString("id"));true
-    }
-    m.action("ftp.status") { _, _ ->
-      FtpAccess.status()
-    }
-    m.action("ftp.start") { _, args ->
-      if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)onUi{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)}
-      FtpAccess.start(applicationContext,args)
-    }
-    m.action("ftp.stop") { _, _ ->
-      FtpAccess.stop()
-    }
-    m.action("connection.save") { _, args ->
-      synchronized(settingsLock){require(args.optString("type")!="rhfiles"){"RHFiles 只支持设备组，请在设备组中添加"};require(!sharedConfig.busy){"请等待配置同步完成"};if(args.optString("id").isNotBlank()){UsageAnalysis.requireConnectionsIdle(args.getString("id"));RemoteStorage.requireIdle(FileTasks.list(this),args.getString("id"))};storage.remote.save(args).also{locationsChanged()}}
-    }
-    m.action("connection.delete") { _, args ->
-      synchronized(settingsLock){require(!sharedConfig.busy){"请等待配置同步完成"};UsageAnalysis.requireConnectionsIdle(args.getString("id"));RemoteStorage.requireIdle(FileTasks.list(this),args.getString("id"));storage.remote.remove(args.getString("id"));locationsChanged();true}
-    }
-  }
-
-  private fun registerScanner(m: FeatureModules.Module) {
-    m.action("qr.inspect") { _, args ->
-      QrContents.describe(args.getString("uri"))
-    }
-    m.deferred("groups.scan","qr.scan") { _, _, reply ->
-      require(scanResult==null){"扫码窗口已打开"}
-      scanResult=reply
-      try { startActivityForResult(Intent(this,QrScanActivity::class.java),103) } catch(e:Exception) { scanResult=null; throw e }
-    }
-  }
-
-  private fun registerApplications(m: FeatureModules.Module) {
-    m.action("app.icon") { _, args ->
-      appIcons.read(args.getString("package"),args.optInt("maxEdge",64))
-    }
-    m.action("apps") { _, _ ->
-      apps()
-    }
-    m.action("app.action") { _, args ->
-      val pkg=args.getString("package");packageManager.getApplicationInfo(pkg,0)
-      onUi {when(args.getString("action")) {
-        "launch" -> startActivity(packageManager.getLaunchIntentForPackage(pkg) ?: error("此应用没有可启动界面"))
-        "uninstall" -> startActivity(Intent(Intent.ACTION_DELETE,Uri.parse("package:$pkg")))
-        "settings" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$pkg")))
-        else -> error("未知应用操作")
-      }};true
-    }
-  }
-
-  private fun registerIntents(m: FeatureModules.Module) {
-    m.action("open","share") { command, args ->
-      openOrShare(command,args)
-    }
-    m.action("shares") { _, _ ->
-      JSONArray(shared.toString())
-    }
-    m.action("shares.clear") { _, _ ->
-      shared=JSONArray();true
-    }
-  }
-
-  private fun registerTasks(m: FeatureModules.Module) {
-    m.action("job.start") { _, args ->
-      if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-        onUi{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)}
-      synchronized(settingsLock){require(!sharedConfig.isApplying()){"正在应用同步配置，请稍后再启动文件任务"};FileTasks.start(this,args.getString("op"),args.getJSONObject("args"))}
-    }
-    m.action("jobs") { _, _ ->
-      FileTasks.list(this)
-    }
-    m.action("job.status") { _, args ->
-      FileTasks.status(this,args.getString("id"))
-    }
-    m.action("job.control") { _, args ->
-      FileTasks.control(this,args.getString("id"),args.getString("action"));true
-    }
-  }
-
-  private fun registerTrash(m: FeatureModules.Module) {
-    m.action("delete.policy") { _, args ->
-      val paths=args.getJSONArray("paths");DeletePolicy.describe(storage,(0 until paths.length()).map{paths.getString(it)})
-    }
-    m.action("trash.list") { _, _ ->
-      Trash.list(this)
-    }
-  }
-
-  private fun registerArchive(m: FeatureModules.Module) {
-    m.action("archive.list") { _, args ->
-      JSONArray(Archives.list(storage.local(args.getString("path"))).map{JSONObject().put("name",it.name).put("size",it.size).put("isDir",it.directory)})
-    }
-  }
-
-  @Suppress("DEPRECATION") private fun apps():JSONArray {
-    val array=JSONArray();val ops=getSystemService(APP_OPS_SERVICE) as AppOpsManager
-    val usage=ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),packageName)==AppOpsManager.MODE_ALLOWED
-    packageManager.getInstalledApplications(0).forEach{app->
-      val info=packageManager.getPackageInfo(app.packageName,0)
-      val apkBytes=(listOf(app.sourceDir)+ (app.splitSourceDirs?.toList() ?: emptyList())).sumOf{File(it).length()}
-      val item=JSONObject().put("package",app.packageName).put("name",app.loadLabel(packageManager).toString())
-        .put("version",info.versionName ?: "").put("system",app.flags and ApplicationInfo.FLAG_SYSTEM != 0).put("apkBytes",apkBytes)
-        .put("split",app.splitSourceDirs?.isNotEmpty()==true).put("updatedMs",info.lastUpdateTime)
-      if(usage && Build.VERSION.SDK_INT>=26)try{
-        val stats=getSystemService(StorageStatsManager::class.java).queryStatsForPackage(StorageManager.UUID_DEFAULT,app.packageName,android.os.Process.myUserHandle())
-        item.put("appBytes",stats.appBytes).put("dataBytes",stats.dataBytes).put("cacheBytes",stats.cacheBytes)
-      }catch(_:Exception){}
-      array.put(item)
-    };return array
-  }
-  private fun media(args:JSONObject):JSONObject {
-    val category=args.getString("category");val folder=args.optString("folder");val albums=args.optBoolean("albums");val groups=linkedMapOf<String,JSONObject>()
-    require(category in listOf("image","video","audio"))
-    val type=when(category){"image"->MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE;"audio"->MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO;else->MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}
-    val entries=JSONArray();var total=0;var bytes=0L
-    contentResolver.query(MediaStore.Files.getContentUri("external"),arrayOf(MediaStore.MediaColumns.DATA,MediaStore.MediaColumns.DISPLAY_NAME,MediaStore.MediaColumns.SIZE,MediaStore.MediaColumns.DATE_MODIFIED),
-      "${MediaStore.Files.FileColumns.MEDIA_TYPE}=?",arrayOf(type.toString()),"${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use{cursor->
-      while(cursor.moveToNext()){
-        val path=cursor.getString(0) ?: continue;if(!args.optBoolean("showHidden")&&path.split('/').any{it.startsWith('.')})continue
-        val parent=File(path).parent?:continue;if(folder.isNotBlank()&&parent!=folder)continue
-        val size=cursor.getLong(2);total++;bytes+=size
-        val entry=NativeEntry(path,cursor.getString(1),false,size,cursor.getLong(3)*1000).json()
-        if(albums){val group=groups[parent];if(group!=null){group.put("count",group.getInt("count")+1);group.put("size",group.getLong("size")+size)}else groups[parent]=NativeEntry(parent,File(parent).name,true,size,cursor.getLong(3)*1000).json().put("libraryAlbum",true).put("count",1).put("cover",entry)}
-        else if(entries.length()<2000)entries.put(entry)
-      }
-    };val result=if(albums)JSONArray(groups.values.take(2000))else entries
-    return JSONObject().put("entries",result).put("total",if(albums)groups.size else total).put("totalBytes",bytes).put("truncated",if(albums)groups.size>2000 else total>2000)
   }
 }

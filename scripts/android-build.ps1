@@ -123,8 +123,17 @@ foreach ($candidate in $candidates) {
     # when the RHFiles runtime was not built for it. Refuse such startup-crash
     # packages before copying anything into the release output directory.
     $apkEntries = & $aapt list $candidate.Path
-    if ($LASTEXITCODE -ne 0 -or $apkEntries -cnotcontains "lib/$abi/librhfiles_android_lib.so") {
-        $failures += "$($candidate.Kind): missing RHFiles native runtime for $abi"
+    $listFailed = $LASTEXITCODE -ne 0
+    $mandatory = @("lib/$abi/librhfiles_android_lib.so")
+    $providers = Get-Content -Raw (Join-Path $PSScriptRoot '../crates/cordis-components.json') | ConvertFrom-Json
+    foreach ($provider in $providers) {
+        if ($provider.platforms -contains 'android') {
+            $mandatory += "lib/$abi/lib$($provider.crate.Replace('-', '_')).so"
+        }
+    }
+    $missing = @($mandatory | Where-Object { $apkEntries -cnotcontains $_ })
+    if ($listFailed -or $missing.Count -gt 0) {
+        $failures += "$($candidate.Kind): incomplete native components for $abi ($($missing -join ', '))"
         continue
     }
     $certs = (& $apksigner.FullName verify --print-certs $candidate.Path 2>&1) -join "`n"

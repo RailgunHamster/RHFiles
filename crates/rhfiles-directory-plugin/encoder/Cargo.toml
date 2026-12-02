@@ -1,0 +1,8 @@
+[package]
+name = "rhfiles-directory-encoder"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+rhfiles-module-abi = { path = "../../rhfiles-module-abi" }

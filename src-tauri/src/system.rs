@@ -11,6 +11,10 @@ use std::os::windows::process::CommandExt;
 const PREVIEW_SNIFF_BYTES: u64 = 16 * 1024;
 
 fn find_dust_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(dir) = rhfiles_plugin_updates::host::runtime_directory("dust") {
+        return Some(dir.join("dust.exe"));
+    }
     #[cfg(target_os = "macos")]
     return crate::macos::executable("dust");
     let mut candidates = Vec::new();

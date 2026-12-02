@@ -73,6 +73,15 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
+fn cordis_plugin_catalog_reads_the_active_command_and_data_services() {
+    let result = invoke("plugin_catalog", serde_json::json!({})).unwrap();
+    let rows = result.as_array().unwrap();
+    for (scope, id) in [("app", "files"), ("native", "directory.encode")] {
+        assert!(rows.iter().any(|p| p["scope"] == scope && p["id"] == id && p["state"] == "active"));
+    }
+}
+
+#[test]
 fn list_dir_returns_a_payload_the_frontend_can_use() {
     let root = fixture("list");
     let value = invoke(

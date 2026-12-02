@@ -216,11 +216,8 @@ fn available_actions(paths: &[String]) -> Vec<Menu> {
         .collect()
 }
 
-#[tauri::command]
-pub async fn tortoise_actions(paths: Vec<String>) -> Result<Vec<Menu>, String> {
-    tauri::async_runtime::spawn_blocking(move || available_actions(&paths))
-        .await
-        .map_err(|e| e.to_string())
+pub fn tortoise_actions(paths: Vec<String>) -> Result<Vec<Menu>, String> {
+    Ok(available_actions(&paths))
 }
 
 // Tortoise reads one UTF-16LE path per LF, without a BOM. A path file also avoids
@@ -248,15 +245,12 @@ fn path_option(option: &str, path: &OsStr) -> std::ffi::OsString {
     arg
 }
 
-#[tauri::command]
-pub async fn tortoise_open(
+pub fn tortoise_open(
     client: Client,
     action: String,
     paths: Vec<String>,
 ) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || launch(client, action, paths))
-        .await
-        .map_err(|e| e.to_string())?
+    launch(client,action,paths)
 }
 
 fn launch(client: Client, action: String, paths: Vec<String>) -> Result<u32, String> {

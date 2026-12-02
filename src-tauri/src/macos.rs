@@ -69,6 +69,9 @@ pub fn executable(name: &str) -> Option<PathBuf> {
 }
 
 pub fn archive_tool() -> Option<PathBuf> {
+    if let Some(root) = rhfiles_plugin_updates::host::runtime_directory("sevenzip") {
+        return Some(root.join("7zz"));
+    }
     if let Ok(executable) = std::env::current_exe() {
         if let Some(contents) = executable.parent().and_then(Path::parent) {
             let bundled = contents.join("Resources/7zip/7zz");

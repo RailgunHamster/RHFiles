@@ -1,15 +1,103 @@
 //! Mount a linked native implementation in an existing feature slot. A module
 //! may implement only some operations and leave the others with the platform.
-use crate::{rhfiles_module_call_v1, Bytes, RequestV1, ServiceV1, BAD_ABI, V1};
+use crate::{
+    cordis::{Descriptor, PluginInfo, Services},
+    rhfiles_module_call_v1, Bytes, RequestV1, ServiceV1, BAD_ABI, V1,
+};
 use std::{
-    collections::HashMap,
     ffi::c_void,
     mem::size_of,
-    sync::{OnceLock, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 
-type Factory = unsafe extern "C" fn(*mut ServiceV1, usize) -> i32;
-static MOUNTS: OnceLock<RwLock<HashMap<String, Factory>>> = OnceLock::new();
+pub type Factory = unsafe extern "C" fn(*mut ServiceV1, usize) -> i32;
+static MOUNTS: OnceLock<RwLock<Services<Factory>>> = OnceLock::new();
+static UPDATES: OnceLock<RwLock<Arc<Generation>>> = OnceLock::new();
+
+#[derive(Default)]
+pub struct Generation(Services<Factory>);
+impl Generation {
+    pub fn get(&self, name: &str) -> Option<Factory> {
+        self.0.get(name).map(|lease| *lease)
+    }
+    pub fn snapshot(&self, scope: &str) -> Vec<PluginInfo> {
+        self.0.snapshot(scope)
+    }
+}
+
+/// # Safety
+/// Factories must have passed ABI validation and remain callable until process
+/// exit, including after replacement. V1 providers may have background users.
+pub unsafe fn prepare_generation(
+    factories: &[(String, Factory)],
+) -> Result<Arc<Generation>, String> {
+    let mut next = Services::default();
+    for (id, factory) in factories {
+        let factory = *factory;
+        next.register(Descriptor::new(id), factory)?;
+    }
+    Ok(Arc::new(Generation(next)))
+}
+
+pub fn activate_generation(next: Arc<Generation>) {
+    *UPDATES
+        .get_or_init(Default::default)
+        .write()
+        .expect("native plugin generation") = next;
+}
+
+/// # Safety
+/// A signed plugin factory must obey the C ABI and return valid borrowed views.
+pub unsafe fn identifies(factory: Factory, id: &str) -> bool {
+    let Some(service) = table(factory) else {
+        return false;
+    };
+    !service.name.data.is_null()
+        && service.name.len == id.len()
+        && std::slice::from_raw_parts(service.name.data, service.name.len) == id.as_bytes()
+}
+
+fn mounts() -> &'static RwLock<Services<Factory>> {
+    MOUNTS.get_or_init(|| {
+        let mut core = Services::default();
+        core.register(
+            Descriptor::new("directory.encode"),
+            crate::directory::rhfiles_directory_service_v1 as Factory,
+        )
+        .expect("built-in directory encoder");
+        RwLock::new(core)
+    })
+}
+
+pub fn plugins() -> Vec<PluginInfo> {
+    let mut rows = mounts()
+        .read()
+        .expect("native plugin host")
+        .snapshot("native");
+    if let Some(updates) = UPDATES.get().and_then(|lock| lock.read().ok()) {
+        for row in updates.snapshot("native") {
+            rows.retain(|p| p.id != row.id);
+            rows.push(row);
+        }
+    }
+    let seeds: &[&str] = include!(concat!(env!("OUT_DIR"), "/native-seeds.rs"));
+    for id in seeds {
+        if !rows.iter().any(|row| &row.id == id) {
+            let state = if mounted(id).is_some() {
+                crate::cordis::State::Active
+            } else {
+                crate::cordis::State::Pending
+            };
+            rows.push(PluginInfo {
+                scope: "native".into(),
+                id: (*id).into(),
+                state,
+                detail: vec![],
+            });
+        }
+    }
+    rows
+}
 
 pub(crate) fn table(factory: Factory) -> Option<ServiceV1> {
     let mut service = ServiceV1 {
@@ -50,18 +138,20 @@ pub unsafe extern "C" fn rhfiles_module_register_v1(factory: Option<Factory>) ->
         return BAD_ABI;
     }
     let name = String::from_utf8_lossy(bytes);
-    let Ok(mut mounts) = MOUNTS.get_or_init(Default::default).write() else {
+    let Ok(mut mounts) = mounts().write() else {
         return BAD_ABI;
     };
-    if mounts.contains_key(name.as_ref()) {
-        return BAD_ABI;
-    }
-    mounts.insert(name.into_owned(), factory);
-    1
+    mounts
+        .register(Descriptor::new(&name), factory)
+        .map_or(BAD_ABI, |_| 1)
 }
 
-pub(crate) fn mounted(name: &str) -> Option<Factory> {
-    MOUNTS.get()?.read().ok()?.get(name).copied()
+pub fn mounted(name: &str) -> Option<Factory> {
+    if let Some(factory) = UPDATES.get().and_then(|lock| lock.read().ok()?.get(name)) {
+        return Some(factory);
+    }
+    let core = mounts().read().ok()?;
+    core.get(name).map(|lease| *lease)
 }
 
 pub enum Reply {
@@ -70,7 +160,31 @@ pub enum Reply {
     Error(String),
 }
 
-pub(crate) fn call(factory: Factory, operation: &str, input: &[u8]) -> Option<Reply> {
+/// Invoke a private, host-selected service with a borrowed C record. Callers
+/// keep the factory for the lifetime of any running service instance.
+///
+/// # Safety
+/// The selected provider must accept this particular C record. All fields,
+/// including any referenced platform handles, must be valid for this call.
+pub unsafe fn call_record<T>(factory: Factory, operation: &str, input: &T) -> Option<Reply> {
+    call_view(
+        factory,
+        operation,
+        Bytes {
+            data: std::ptr::from_ref(input).cast(),
+            len: size_of::<T>(),
+        },
+    )
+}
+
+/// # Safety
+/// The factory must implement V1 and accept untrusted bytes for this operation.
+/// Pointer-bearing records are only valid through the typed call_record path.
+pub unsafe fn call(factory: Factory, operation: &str, input: &[u8]) -> Option<Reply> {
+    call_view(factory, operation, input.into())
+}
+
+fn call_view(factory: Factory, operation: &str, input: Bytes) -> Option<Reply> {
     let Some(service) = table(factory) else {
         return Some(Reply::Error("Incompatible module".into()));
     };
@@ -79,7 +193,7 @@ pub(crate) fn call(factory: Factory, operation: &str, input: &[u8]) -> Option<Re
         size: size_of::<RequestV1>() as u32,
         version: V1,
         operation: operation.as_bytes().into(),
-        input: input.into(),
+        input,
         context: std::ptr::from_mut(&mut output).cast(),
         write: Some(write),
     };
