@@ -80,7 +80,8 @@ const RHFilesPdfReader=(()=>{
     try{
       modules ||= import('../vendor/pdfjs/pdf.mjs').then(async lib=>({lib,ui:await import('../vendor/pdfjs/pdf_viewer.mjs')}));
       const {lib,ui}=await modules;if(closed)return view;
-      lib.GlobalWorkerOptions.workerSrc=new URL('../vendor/pdfjs/pdf.worker.mjs',document.baseURI).href;
+      const assetBase=new URL('vendor/pdfjs/',document.baseURI);
+      lib.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.mjs',assetBase).href;
       bus=new ui.EventBus();links=new ui.PDFLinkService({eventBus:bus});links.externalLinkEnabled=false;
       const findController=new ui.PDFFindController({eventBus:bus,linkService:links});
       viewer=new ui.PDFViewer({container:scroll,viewer:pages,eventBus:bus,linkService:links,findController,annotationMode:lib.AnnotationMode.ENABLE,enableScripting:false,enablePermissions:true,enableAutoLinking:false,maxCanvasPixels:options.mobile?2621440:8388608,maxCanvasDim:8192,abortSignal:signal});links.setViewer(viewer);
@@ -88,7 +89,7 @@ const RHFilesPdfReader=(()=>{
       bus.on('pagerendered',e=>{if(e.error)fail(e.error);});
       bus.on('pagesinit',()=>{viewer.currentScaleValue='page-width';paint();});
       const source=await options.source();if(closed){void options.release?.();return view;}
-      const config={...source,cMapUrl:new URL('vendor/pdfjs/cmaps/',document.baseURI).href,cMapPacked:true,standardFontDataUrl:new URL('vendor/pdfjs/standard_fonts/',document.baseURI).href,wasmUrl:new URL('vendor/pdfjs/wasm/',document.baseURI).href,iccUrl:new URL('vendor/pdfjs/iccs/',document.baseURI).href,disableAutoFetch:true,disableStream:true,rangeChunkSize:512*1024,enableXfa:false,isEvalSupported:false,isImageDecoderSupported:false,maxImageSize:33554432};
+      const config={...source,cMapUrl:new URL('cmaps/',assetBase).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',assetBase).href,wasmUrl:new URL('wasm/',assetBase).href,iccUrl:new URL('iccs/',assetBase).href,disableAutoFetch:true,disableStream:true,rangeChunkSize:512*1024,enableXfa:false,isEvalSupported:false,isImageDecoderSupported:false,maxImageSize:33554432};
       if(source.readRange){
         delete config.readRange;let queue=Promise.resolve(),aborted=false;
         class Range extends lib.PDFDataRangeTransport{

@@ -6,7 +6,14 @@ test('owned PDF reader: actual local, SMB and group files, search, save and revo
   assert(fs.existsSync('test-artifacts/pdf-reader-fixtures/normal.pdf'),'Generate synthetic PDF fixtures first');
   app=await launchApp();const main=(name,args={})=>app.evaluate(`RHFilesAPI.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`),native=(command,args)=>app.evaluate(`__TAURI__.core.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`);
   await app.evaluate("G.settings.autoUpdateEnabled=false;setLang('zh');true");const root=path.join(app.directory,'PDF 测试');fs.mkdirSync(root);const source=path.join(root,'中文文档.pdf');fs.copyFileSync('test-artifacts/pdf-reader-fixtures/normal.pdf',source);fs.copyFileSync('test-artifacts/pdf-reader-fixtures/encrypted.pdf',path.join(root,'locked.pdf'));
-  const open=async file=>{await main('pdf.reader.open',{path:file});const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(row=>new URL(row.url).pathname==='/pdf-viewer.html'),'PDF window');if(!page){page=await cdpSession(target,30000);pages.push(page);}await until(()=>page.evaluate(`RHFilesAPI.snapshot().state.application?.ready && RHFilesPdfReader.state().path === ${JSON.stringify(file)}`),'PDF ready',30000);await until(()=>page.evaluate('document.querySelector(".textLayer")?.textContent.includes("needle")'),'actual PDF text layer',30000);};
+  const open=async file=>{
+    await main('pdf.reader.open',{path:file});
+    const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(row=>new URL(row.url).pathname==='/pdf-viewer.html'),'PDF window');
+    if(!page){page=await cdpSession(target,30000);pages.push(page);}
+    await until(()=>page.evaluate(`RHFilesAPI.snapshot().state.application?.ready && RHFilesPdfReader.state().path === ${JSON.stringify(file)}`),'PDF ready',30000);
+    const result=await until(()=>page.evaluate('RHFilesPdfReader.state().error || document.querySelector(".textLayer")?.textContent.includes("needle")'),'actual PDF text layer',30000);
+    assert.equal(result,true,`Rendering ${file}: ${result}`);
+  };
   const call=(name,args={})=>page.evaluate(`RHFilesAPI.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`);
   await main('navigation.open',{path:root});await app.evaluate(`openFileHandler(${JSON.stringify(source)})`);await open(source);assert.equal((await call('pdf.reader.state')).pageCount,3);assert.match(await page.evaluate('document.querySelector(".textLayer").textContent'),/中文阅读测试/);
   const w=await page.evaluate('__TAURI__.window.getCurrentWindow().isMaximized()');assert.equal(w,true);const old=await page.evaluate('__TAURI__.core.invoke("pdf_viewer_request",{action:"state",args:{}})');
