@@ -8,10 +8,9 @@ test('New folder translates default name, scrolls into view in a long list, and 
   const app = await launchApp({emulateFocus:true});
   t.after(() => app.close());
 
-  // Populate 60 A..Z folders so a Chinese or "New Folder" directory sorts far
-  // below the initial virtualized viewport.
+  // Numeric prefixes sort before either localized name on every host locale.
   for (let i = 0; i < 60; i++) {
-    fs.mkdirSync(path.join(app.directory, `a-dir-${String(i).padStart(2, '0')}`));
+    fs.mkdirSync(path.join(app.directory, `${String(i + 1).padStart(2, '0')}-dir`));
   }
 
   await app.evaluate(`(async()=>{
@@ -30,6 +29,7 @@ test('New folder translates default name, scrolls into view in a long list, and 
     const list = document.getElementById('file-list');
     const listRect = list.getBoundingClientRect();
     const inputRect = input.getBoundingClientRect();
+    if (inputRect.top < listRect.top - 2 || inputRect.bottom > listRect.bottom + 2) return null;
     return {
       value: input.value,
       focused: document.activeElement === input,

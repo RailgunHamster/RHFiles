@@ -82,6 +82,9 @@ test('desktop group protocol browses real shared files in ordinary tabs with bou
     assert.equal(range.status,206);assert.equal(range.bytes,7);assert.match(range.range,/^bytes 0-6\//);
     const denied=await b.evaluate('fetch('+JSON.stringify(cap.replace('127.0.0.1','localhost'))+').then(r=>r.status)');assert.equal(denied,403,'loopback Host is validated');
     const reads=value=>value.filter(r=>r.trigger==='file.list').map(r=>r.startedAt);
+    // Visible folder covers may still be reading their first image. Start the
+    // no-polling observation once those user-triggered reads have completed.
+    await until(()=>b.evaluate('(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);return _thumbnailPending.size===0 && _thumbnailWorkers===0;})()'),'visible thumbnails settled');
     const before=reads(await invoke(b,'groups.diagnostics'));await new Promise(r=>setTimeout(r,4500));assert.deepEqual(reads(await invoke(b,'groups.diagnostics')),before,'Idle remote tabs cannot start periodic network reads');
     assert(await b.evaluate("document.getElementById('breadcrumb').textContent.includes('Fixture host')"));
     await b.screenshot('device-browser-normal-tab');
