@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import {serveDirectoryFixture} from '../../../scripts/testing/android-directory-fixture.mjs';
 const require = createRequire(import.meta.url);
 let pw;
 for (const name of [process.env.PLAYWRIGHT_MODULE,'playwright','playwright-core','C:/Users/Administrator/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright'].filter(Boolean)) {
@@ -18,6 +19,7 @@ const cache=path.join(process.env.LOCALAPPDATA || '', 'ms-playwright');
 if(!executablePath&&fs.existsSync(cache))executablePath=fs.readdirSync(cache).filter(n=>n.startsWith('chromium-')).sort().reverse().map(n=>path.join(cache,n,'chrome-win64','chrome.exe')).find(p=>fs.existsSync(p));
 const bundledHistory=Array.from({length:25},(_,i)=>'0.1.'+(25-i)).map(v=>'# RHFiles Android '+v+'\n\n1. 中文更新记录 '+v+'\n2. Offline history\n').join('\n');
 const server=http.createServer((req,res)=>{
+  if(serveDirectoryFixture(new URL(req.url,'http://localhost').pathname,web,res))return;
   const target=path.resolve(web,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
   if(target!==web&&!target.startsWith(web+path.sep))return res.writeHead(403).end();
   if(req.url==='/favicon.ico')return res.writeHead(204).end();
