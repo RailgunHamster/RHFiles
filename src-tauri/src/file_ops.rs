@@ -561,6 +561,20 @@ pub(crate) fn list_dir_direct(path: String) -> Result<Vec<FileInfo>, String> {
 }
 
 #[tauri::command(async)]
+pub fn list_dir_batch(path: String) -> Result<tauri::ipc::Response, String> {
+    use rhfiles_modules::directory::{Batch, Row};
+    let mut batch = Batch::default();
+    for file in list_dir(path)? {
+        let flags = u32::from(file.is_dir) | u32::from(file.is_hidden) << 1 |
+            u32::from(file.is_system) << 2 | u32::from(file.is_dot) << 3;
+        let row = Row { flags, mode: u32::MAX, size: file.size, modified_ms: file.modified_ts,
+            created_ms: file.created_ts, folder_size: file.folder_size.unwrap_or(u64::MAX), ..Row::default() };
+        batch.push(row, [&file.name, &file.path, &file.extension, &file.size_display, &file.modified, &file.created])?;
+    }
+    Ok(tauri::ipc::Response::new(batch.finish(&[])?))
+}
+
+#[tauri::command(async)]
 pub fn get_drives() -> Result<Vec<DriveInfoSer>, String> {
     let drives = enumerator::get_drives().map_err(|e| e.to_string())?;
     Ok(drives

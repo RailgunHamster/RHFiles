@@ -33,7 +33,7 @@
     function pump(){while(active<limit&&queue.length){const job=queue.shift();job.targets=job.targets.filter(t=>t.alive());if(!job.targets.length){pending.delete(job.key);continue;}active++;
       Promise.resolve().then(()=>read(job.entry)).then(result=>{if(job.generation!==generation)return;const value=typeof result==='string'?result:result?.dataUrl;remember(job.key,value||'');for(const target of job.targets)if(target.alive()&&value)target.apply(value);},()=>{if(job.generation===generation)remember(job.key,'');}).finally(()=>{if(pending.get(job.key)===job)pending.delete(job.key);active--;pump();});
     }}
-    function request(entry,apply,alive){const key=[entry.path,entry.modifiedMs,entry.size].join(':');const hit=cache.get(key);
+    function request(entry,apply,alive){const key=[entry.path,entry.modifiedMs,entry.size,entry.coverShowHidden,entry.coverEpoch].join(':');const hit=cache.get(key);
       if(hit&&(hit.value||now()-hit.at<60000)){cache.delete(key);cache.set(key,hit);if(hit.value)apply(hit.value);return;}
       const target={apply,alive};const existing=pending.get(key);if(existing){existing.targets.push(target);return;}
       const job={key,entry,targets:[target],generation};pending.set(key,job);queue.push(job);queueMicrotask(pump);

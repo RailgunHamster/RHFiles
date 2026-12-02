@@ -120,6 +120,15 @@
 .file-row.card-item.selected { border-color:var(--accent); background:var(--select-bg); }
 .big-icon-slot { width:48px; height:48px; display:flex; align-items:center; justify-content:center; flex:0 0 48px; }
 .card-icon-slot { width:64px; height:64px; flex-basis:64px; }
+.row-icon > .thumb-img, .card-icon-slot > .thumb-img, .column-item-icon > .thumb-img {
+  width:100%; height:100%; object-fit:contain;
+}
+.folder-cover-slot:has(> .thumb-img) { position:relative; }
+.folder-cover-slot:has(> .thumb-img)::after {
+  content:""; position:absolute; bottom:2%; right:2%; width:32%; height:27%;
+  background:#e9b54e; border-radius:2px; outline:1px solid var(--bg);
+  clip-path:polygon(0 0,40% 0,52% 22%,100% 22%,100% 100%,0 100%);
+}
 .large-file-icon, .system-icon-host { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
 .large-file-icon svg, .system-icon-host svg, .system-icon-host img { width:100%; height:100%; object-fit:contain; }
 .system-icon-host.loading { opacity:.55; }

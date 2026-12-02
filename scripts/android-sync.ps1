@@ -180,6 +180,8 @@ Sync-File -Source (Join-Path $repoRoot 'src\js\release-history.js') -Target (Joi
 Sync-File -Source (Join-Path $repoRoot 'src\js\image-strip.js') -Target (Join-Path $repoRoot 'android\web\js\image-strip.js')
 Sync-File -Source (Join-Path $repoRoot 'src\css\device-groups.css') -Target (Join-Path $repoRoot 'android\web\css\device-groups.css')
 Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Join-Path $repoRoot 'android\web\js\automation-core.js')
+Sync-File -Source (Join-Path $repoRoot 'src\js\directory-batch.js') -Target (Join-Path $repoRoot 'android\web\js\directory-batch.js')
+Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Join-Path $repoRoot 'android\reader\automation-core.js')
 # Include the unmodified project license and source attribution in every APK.
 Sync-File -Source (Join-Path $repoRoot 'LICENSE') -Target (Join-Path $repoRoot 'android\web\LICENSE.txt')
 Sync-File -Source (Join-Path $repoRoot 'NOTICE') -Target (Join-Path $repoRoot 'android\web\NOTICE.txt')

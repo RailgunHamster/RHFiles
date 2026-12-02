@@ -1293,8 +1293,8 @@ function detectAdaptiveLayout(entries) {
         if (e.is_dir) dirs++;
         else if (['png','jpg','jpeg','gif','bmp','webp','svg','ico','tiff','avif','heic'].includes((e.extension||'').toLowerCase())) images++;
     }
-    const total = entries.length;
-    if (images / total >= 0.8) return 'thumbnails';
+    const files = entries.length - dirs;
+    if (files > 0 && images / files >= 0.8) return 'thumbnails';
     return null;
 }
 

@@ -16,6 +16,24 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
 pub async fn list_dir(path: String) -> Result<fs_ops::DirListing, String> {
     blocking(move || fs_ops::list_dir(path)).await
 }
+
+#[tauri::command]
+pub async fn list_dir_batch(path: String) -> Result<tauri::ipc::Response, String> {
+    use rhfiles_modules::directory::{Batch, Row};
+    blocking(move || {
+        let mut listing = fs_ops::list_dir(path)?;
+        let mut batch = Batch::default();
+        for file in std::mem::take(&mut listing.entries) {
+            let flags = u32::from(file.is_dir) | u32::from(file.hidden) << 1 | u32::from(file.is_symlink) << 4;
+            let row = Row { flags, mode: file.mode.unwrap_or(u32::MAX), size: file.size,
+                modified_ms: file.modified_ms.and_then(|ms| ms.try_into().ok()).unwrap_or(i64::MIN),
+                created_ms: i64::MIN, folder_size: u64::MAX, ..Row::default() };
+            batch.push(row, [&file.name, &file.path, file.kind, "", "", ""])?;
+        }
+        let metadata = serde_json::to_vec(&listing).map_err(|err| err.to_string())?;
+        Ok(tauri::ipc::Response::new(batch.finish(&metadata)?))
+    }).await
+}
 #[tauri::command]
 pub async fn copy_entries(sources: Vec<String>, destination: String) -> Result<fs_ops::TransferReport, String> {
     blocking(move || fs_ops::copy_entries(sources, destination)).await

@@ -38,16 +38,22 @@
   function result(value){if(value===undefined)return null;if(value&&typeof value==='object'&&typeof value.nodeType==='number')return {uiChanged:true};try{return json(value);}catch{fail('INVALID_RESULT','Action did not return serializable JSON');}}
   const errorOf=e=>({code:typeof e?.code==='string'?e.code:'ACTION_FAILED',message:String(e?.message||e),...(e?.details===undefined?{}:{details:redact(e.details)})});
   function create({instanceId=uuid(),now=Date.now,maxRuns=128,maxActive=32,lookupRun=null,readTransport=null}={}){
-    const commands=new Map(),runs=new Map(),keys=new Map(),states=new Map();let sequence=0,completionSequence=0,activeRun=null;
+    const modules=new Map(),runs=new Map(),keys=new Map(),states=new Map();let sequence=0,completionSequence=0,activeRun=null;
+    const namespace=id=>typeof id==='string'?id.split('.',1)[0]:'';
+    const lookupAction=id=>modules.get(namespace(id))?.get(id);
     function register(id,handler,description={}){
       if(!/^[a-zA-Z][a-zA-Z0-9_.-]{0,199}$/.test(id)||typeof handler!=='function')fail('INVALID_ACTION','Invalid action registration');
+      const name=namespace(id);
+      if(!modules.has(name))modules.set(name,new Map());
+      const commands=modules.get(name);
       if(commands.has(id))fail('DUPLICATE_ACTION','Action already registered: '+id);
       const spec={id,description:description.description||id,risk:description.risk||'ui',params:description.params||{type:'object',properties:{},additionalProperties:false},...description};
-      const owner={handler,spec};commands.set(id,owner);return()=>{if(commands.get(id)===owner)commands.delete(id);};
+      const owner={handler,spec};commands.set(id,owner);return()=>{if(commands.get(id)===owner){commands.delete(id);if(!commands.size)modules.delete(name);}};
     }
-    function describe(id){const command=commands.get(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);return json(command.spec);}
-    function list(){return [...commands.keys()].sort().map(describe);}
-    function checked(id,params){const command=commands.get(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);const copy=json(params);if(JSON.stringify(copy).length>262144)fail('INVALID_PARAMS','Action request exceeds 256 KiB');validate(copy,command.spec.params);return {command,copy};}
+    function describe(id){const command=lookupAction(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);return json(command.spec);}
+    function moduleCatalog(){return Object.fromEntries([...modules].map(([name,commands])=>[name,[...commands.keys()].sort()]));}
+    function list(){return Object.values(moduleCatalog()).flat().sort().map(describe);}
+    function checked(id,params){const command=lookupAction(id);if(!command)fail('ACTION_NOT_FOUND','Unknown action: '+id);const copy=json(params);if(JSON.stringify(copy).length>262144)fail('INVALID_PARAMS','Action request exceeds 256 KiB');validate(copy,command.spec.params);return {command,copy};}
     function execute(command,copy,context=activeRun){const previous=activeRun;activeRun=context;try{return command.handler(copy,context);}finally{activeRun=previous;}}
     async function invoke(id,params={}){const {command,copy}=checked(id,params);return result(await execute(command,copy));}
     function summary(run){return {id:run.id,action:run.action,state:run.state,startedAt:run.startedAt,finishedAt:run.finishedAt,...(run.error?{error:run.error}:{}),...(run.state==='succeeded'?{result:run.result}:{})};}
@@ -102,7 +108,7 @@
         return {jsonrpc:'2.0',id,result:value};
       }catch(error){const detail=errorOf(error),codes={INVALID_REQUEST:-32600,METHOD_NOT_FOUND:-32601,INVALID_PARAMS:-32602};return {jsonrpc:'2.0',id,error:{code:codes[detail.code]??-32000,message:detail.message,data:{code:detail.code,...(detail.details===undefined?{}:{details:detail.details})}}};}
     }
-    return {version:VERSION,instanceId,register,list,describe,invoke,run,status,lookup,wait,provideRunLookup,provideRunTransport,provideState,snapshot,rpc};
+    return {version:VERSION,instanceId,register,list,describe,moduleCatalog,invoke,run,status,lookup,wait,provideRunLookup,provideRunTransport,provideState,snapshot,rpc};
   }
 
   function surface(document,registry){

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/rhfiles-modules",
     "crates/rhfiles-core",
     "crates/rhfiles-transfer",
     "crates/rhfiles-service",

@@ -79,7 +79,7 @@ test('native close completion follows actual cleanup and destruction; queries st
   assert.match(destroy,/receipt\?\.finish\(cleaned&&destroyed&&isFinishing&&!isChangingConfigurations\)/);
   const main=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/MainActivity.kt');
   const ui=main.match(/val uiCommands=setOf\(([^\n]+)\)/)?.[1];assert(ui);assert(!ui.includes('automation.receipt'));
-  assert.match(main,/"automation.receipt" -> \{check\(NativeAutomation\.enabled\(this\)\)/);
+  assert.match(main,/m\.action\("automation.receipt"\) \{ _, args ->\s*check\(NativeAutomation\.enabled\(this\)\)/);
   assert.match(activity,/action=="automation.receipt"[^]*?RhVideoCloseReceipts\.read\(args\)[^]*?return@execute[^]*?client\.validateContext/);
   assert.match(client,/api\.provideRunLookup\(query=>mobile\?window\.RHVideoNative\.request\('automation.receipt',query\)/);
   const probe=read('android/gradle/app/src/androidTest/java/com/railgunhamster/rhfiles/RhVideoInstrumentation.java');

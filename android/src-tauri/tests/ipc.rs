@@ -369,3 +369,24 @@ fn unknown_commands_are_rejected() {
         .expect_err("an unregistered command must not resolve");
     assert!(!error.is_null(), "expected an error payload, got {error}");
 }
+
+#[test]
+fn linked_module_answers_over_the_shipping_command_handler() {
+    use rhfiles_modules::{native::rhfiles_module_register_v1, RequestV1, ServiceV1, V1};
+    use std::{ffi::c_void,mem::size_of};
+    unsafe extern "C" fn answer(_: *const c_void, request: *const RequestV1) -> i32 {
+        let request = &*request;
+        let payload = std::slice::from_raw_parts(request.input.data, request.input.len);
+        if payload != br#"{"moduleProbe":true}"# { return 0 }
+        request.write.unwrap()(request.context, br#"{"from":"registered provider"}"#.as_slice().into())
+    }
+    unsafe extern "C" fn make(out: *mut ServiceV1, size: usize) -> i32 {
+        if size < size_of::<ServiceV1>() { return -1 }
+        out.write(ServiceV1 {size:size_of::<ServiceV1>() as u32,version:V1,
+            name:b"application".as_slice().into(),context:std::ptr::null(),invoke:Some(answer)});
+        1
+    }
+    assert_eq!(unsafe { rhfiles_module_register_v1(Some(make)) },1);
+    assert_eq!(invoke("app_info",serde_json::json!({"moduleProbe":true})).unwrap()["from"],"registered provider");
+    assert!(invoke("app_info",serde_json::json!({})).unwrap()["version"].is_string());
+}

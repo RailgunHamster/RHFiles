@@ -1,3 +1,4 @@
+mod feature_modules;
 mod archive;
 mod automation_receipts;
 mod clipboard;
@@ -101,7 +102,9 @@ pub fn run() {
         }
         eprintln!("RHFiles: WebView2 DevTools port enabled (RHFILES_CDP_PORT)");
     }
+    let modules = feature_modules::registry();
     tauri::Builder::default()
+        .manage(modules.describe())
         .manage(CancelFlag(Mutex::new(CancelState::default())))
         .manage(tray::TrayMenuState::default())
         .plugin(tauri_plugin_shell::init())
@@ -206,156 +209,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            native_drag::native_drag_start,
-            native_drag::native_drag_cache,
-            native_drag::native_drag_cache_list,
-            #[cfg(all(windows,debug_assertions))]
-            native_drag::qa::native_drag_test_target,
-            #[cfg(all(windows,debug_assertions))]
-            native_drag::qa::native_drag_test_drops,
-            shell_defaults::shell_defaults_state,
-            shell_defaults::shell_defaults_save,
-            shell_defaults::shell_defaults_request,
-            network_locations::network_location,
-            automation_receipts::automation_receipt,
-            automation_receipts::automation_receipt_transport,
-            rhvideo::rhvideo_open,
-            rhvideo::rhvideo_request,
-            file_viewer::file_viewer_request,
-            pdf_viewer::pdf_viewer_request,
-            save_dialog::save_dialog_request,
-            lan_service::lan_service_state,
-            lan_service::lan_service_webdav_compatibility,
-            lan_service::lan_service_webdav,
-            lan_service::lan_service_start,
-            lan_service::lan_service_stop,
-            lan_service::lan_service_startup,
-            lan_service::lan_service_drives,
-            device_groups::device_groups,
-            nearby::nearby_start,nearby::nearby_stop,nearby::nearby_status,nearby::nearby_probe,nearby::nearby_send,nearby::nearby_accept,nearby::nearby_cancel,
-            device_fs::device_fs,
-            device_transfer::device_transfer,
-            #[cfg(target_os = "macos")]
-            macos::connect_macos_share,
-            #[cfg(target_os = "macos")]
-            macos::read_macos_file_clipboard,
-            profile::get_instance_profile,
-            file_ops::list_dir, file_ops::get_drives, file_ops::parent_path,
-            file_ops::delete_file, file_ops::delete_files, file_ops::delete_files_permanently, file_ops::restore_recycled_files,
-            recycle::recycle_bin_list, recycle::recycle_bin_prepare_delete, recycle::recycle_bin_discard_plan, recycle::recycle_bin_restore, recycle::recycle_bin_delete, recycle::recycle_bin_open_system,
-            file_ops::rename_file, file_ops::inspect_rename_target, file_ops::new_folder,
-            file_ops::copy_path, file_ops::move_path_cmd,
-            file_ops::copy_path_exact, file_ops::move_path_exact, file_ops::move_paths_exact,
-            file_ops::path_exists,
-            folder_merge::plan_folder_merge, folder_merge::remove_empty_merge_folders, folder_merge::ensure_merge_folder,
-            file_ops::copy_with_progress, file_ops::move_with_progress,
-            file_ops::cancel_operation, file_ops::recover_interrupted_operations,
-            file_ops::get_env, file_ops::get_known_folders, file_ops::get_dir_tree, file_ops::batch_rename, file_ops::get_file_info,
-            file_ops::folder_size,
-            file_ops::create_shortcut,
-
-            file_dialog_integration::configure_file_dialog_integration,
-            file_dialog_integration::get_file_dialog_integration_status,
-            file_dialog_integration::get_file_dialog_picker_state,
-            file_dialog_integration::navigate_file_dialog_location,
-            file_dialog_integration::open_explorer_location_in_rhfiles,
-            file_dialog_integration::hide_file_dialog_picker,
-            file_dialog_integration::set_file_dialog_picker_compact,
-            file_dialog_integration::disable_file_dialog_integration,
-            file_dialog_integration::begin_file_choice_in_rhfiles,
-            file_dialog_integration::get_file_choice_session,
-            file_dialog_integration::choose_files_in_file_dialog,
-            file_dialog_integration::cancel_file_choice,
-
-            system::get_thumbnail, system::open_file, system::open_in_windows_explorer, system::show_properties,
-            system::read_file_preview, system::get_file_icon,
-            system::get_new_file_templates, system::create_new_file, system::get_file_association,
-            system::run_as_admin, system::empty_recycle_bin, system::rotate_image, system::read_shortcut,
-            system::detect_ides, system::open_in_ide, system::install_font, system::set_wallpaper,
-            system::set_file_readonly,
-            system::list_ads, system::delete_ads, system::read_ads, system::unblock_file,
-            system::quicklook,
-            system::rtf_to_html, system::docx_to_text,
-            system::format_drive, system::install_certificate,
-            system::set_compat_mode, system::get_compat_mode,
-            system::log_error, system::get_error_logs,
-            system::list_i18n_files, system::list_mtp_devices,
-            system::run_gui_tests, system::write_test_results,
-            system::open_with_program, system::open_terminal, system::copy_file_path,
-            system::show_open_with_dialog, system::compress_with,
-            system::share_files,
-            system::analyze_disk_usage,
-
-            media::detect_ffmpeg, media::convert_media,
-            documents::document_converters, documents::convert_markdown_pdf,
-
-            vcs::git_status, vcs::git_branches, vcs::git_checkout,
-            vcs::git_create_branch, vcs::git_init, vcs::git_clone,
-            vcs::git_pull, vcs::git_push, vcs::git_commit, vcs::git_revert, vcs::git_log,
-            vcs::vcs_workspace_info, vcs::open_in_verso,
-            #[cfg(windows)]
-            tortoise::tortoise_actions,
-            #[cfg(windows)]
-            tortoise::tortoise_open,
-            vcs::svn_status, vcs::svn_info, vcs::svn_update, vcs::svn_commit,
-            vcs::svn_revert, vcs::svn_add, vcs::svn_log, vcs::svn_checkout,
-            vcs::svn_cleanup, vcs::svn_resolve,
-
-            archive::list_archive, archive::extract_archive, archive::create_archive,
-            archive::extract_7z, archive::create_7z, archive::is_7z_available,
-            archive::archive_encryption_probe, archive::verify_archive_password,
-            archive::inspect_archive_extraction,
-
-            db::db_save_tags, db::db_load_tags, db::db_load_all_tags,
-            db::db_save_layout, db::db_load_layout,
-            db::db_save_pinned, db::db_load_pinned, db::db_rename_pinned,
-            config_sync::config_sync_status, config_sync::config_sync_save,
-            config_sync::config_sync_disable,
-            config_sync::config_sync_preview, config_sync::config_sync_commit,
-            db::db_save_network_favorite, db::db_load_network_favorites, db::db_delete_network_favorite,
-            db::db_add_recent, db::db_load_recent, db::db_remove_recent, db::db_clear_recent,
-            db::db_export_all, db::db_import_all, db::db_clear_all,
-            db::cleanup_stale_windows,
-
-            search::quick_search, search::search_recursive, search::is_everything_available, search::start_everything,
-            search::open_everything,
-            search::pinyin_aliases,
-
-            window::toggle_pip, window::open_new_window, window::get_window_label,
-            window::save_window_state, window::load_window_state,
-            window::get_all_window_states, window::delete_window_state,
-            window::save_current_window_geometry, window::restore_window_geometry,
-            window::set_window_effect,
-
-            cloud::get_cloud_status, cloud::get_cloud_providers,
-            cloud::cloud_pin_file, cloud::cloud_unpin_file, cloud::cloud_clear_pin,
-            cloud::get_cloud_file_size,
-
-            clipboard::get_windows_file_clipboard_info, clipboard::read_native_file_clipboard,
-            clipboard::set_windows_file_clipboard,
-            clipboard::clear_windows_file_clipboard,
-            clipboard::paste_windows_file_clipboard,
-
-            network::ftp_list, network::ftp_download, network::ftp_upload,
-            network::ftp_delete, network::ftp_mkdir, network::ftp_rename,
-            network::sftp_list, network::sftp_download, network::sftp_upload,
-            network::sftp_delete, network::sftp_mkdir, network::sftp_rename,
-            network::browse_network, network::list_shares,
-
-            shell::get_permissions, shell::set_permission,
-            shell::remove_permission, shell::inherit_permissions,
-
-            themes::list_user_themes, themes::open_theme_folder,
-
-            tray::set_tray_language,
-
-            updates::check_updates, updates::get_last_update_failure, updates::get_release_history,
-            updates::download_update, updates::apply_update, updates::defer_update,
-            #[cfg(target_os = "macos")]
-            updates::update_main_window_ready,
-            types::get_update_readiness,
-        ])
+        .invoke_handler(move |message| modules.dispatch_by(message, |m| m.message.command()))
         .on_window_event(|window, event| {
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Focused(true))

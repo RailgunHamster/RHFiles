@@ -547,7 +547,7 @@
     if (!isList() || $('filelist').hidden) return;
     const container = $('filelist'), list = currentEntries();
     container.dispatchEvent(new Event('rhfiles-list-reset'));
-    const rowSig=entry=>JSON.stringify([entry,state.route.screen==='favorites'?pathLabel(entry.path):state.route.screen!=='folder'?pathLabel(fmt.parentOf(entry.path)):'']);
+    const rowSig=entry=>rowSignature(entry,state.route.screen==='favorites'?pathLabel(entry.path):state.route.screen!=='folder'?pathLabel(fmt.parentOf(entry.path)):'');
     const existing=new Map([...container.querySelectorAll('[data-path]')].map(node=>[node.dataset.path,node]));
     const rowFor=entry=>{const old=existing.get(entry.path);return old?.dataset.signature===rowSig(entry)&&old.classList.contains(state.view==='grid'?'cell':'row')?old:buildNode(entry);};
     let scroll = typeof scrollOverride === 'number' ? scrollOverride : container.scrollTop;
@@ -585,7 +585,7 @@
     const node = ui.el('div', state.view === 'grid' ? 'cell' : 'row');
     node.dataset.path = entry.path; node.dataset.kind = entry.isDir ? 'folder' : entry.kind;
     const locationInfo = state.route.screen === 'favorites' ? pathLabel(entry.path) : state.route.screen !== 'folder' ? pathLabel(fmt.parentOf(entry.path)) : '';
-    node.dataset.signature = JSON.stringify([entry, locationInfo]);
+    node.dataset.signature = rowSignature(entry, locationInfo);
     const displayName=state.route.screen==='favorites'?favoriteLabel(entry):entry.name;
     node.tabIndex = 0; node.setAttribute('role', 'option'); node.setAttribute('aria-label', displayName);
     node.classList.toggle('selected',state.selected.has(entry.path));node.setAttribute('aria-selected',String(state.selected.has(entry.path)));
@@ -593,7 +593,8 @@
     const thumb = ui.el('div', 'thumb'); thumb.innerHTML = ui.icon(entry.isDir ? 'folder' : entry.kind);
     const content=ui.el('div','entry-content');node.append(content);content.append(thumb);
     if (['image','video'].includes(entry.kind)) thumbnail(thumb, entry);
-    else if(entry.libraryAlbum&&['image','video'].includes(entry.cover.kind))thumbnail(thumb,entry.cover);
+    else if(entry.libraryAlbum&&['image','video'].includes(entry.cover?.kind))thumbnail(thumb,entry.cover);
+    else if(entry.isDir && state.route.screen==='folder') thumbnail(thumb,entry);
     if(entry.kind==='video')thumb.classList.add('video-thumb');
     const meta = ui.el('div', 'meta'); meta.append(ui.el('div', 'name', displayName));
     if (state.view !== 'grid' || entry.libraryAlbum) meta.append(ui.el('div', 'sub',entry.libraryAlbum?entry.count+' 项 · '+pathLabel(entry.path):(entry.isDir ? '文件夹' : fmt.size(entry.size)) + (entry.modifiedMs ? ' · ' + fmt.date(entry.modifiedMs).split(' ')[0] : '') + (locationInfo ? ' · ' + locationInfo : '')));
@@ -610,8 +611,19 @@
     RHFilesUI.listen(node,'keydown', e => { if(e.target!==node)return;if (e.key === 'Enter') { e.preventDefault(); activate(entry).catch(error); } else if (e.key === ' ') { e.preventDefault(); toggleSelection(entry.path); } },undefined,"android.web.js.app.buildNode.a4415e0f6a6c");
     return node;
   }
-  const thumbnails=mobileList.thumbnailLoader(entry=>api.readThumbnail({path:entry.path,kind:entry.kind,maxEdge:160}));
+  const thumbnails=mobileList.thumbnailLoader(async entry=>{
+    const read=image=>api.readThumbnail({path:image.path,kind:image.kind,maxEdge:160});
+    if(!entry.isDir)return read(entry);
+    const listing=await api.listDir({path:entry.path,showHidden:entry.coverShowHidden});
+    const images=listing.entries.filter(child=>!child.isDir && child.kind==='image' && (entry.coverShowHidden || !child.hidden && !child.name.startsWith('.')));
+    images.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+    return images.length ? read(images[0]) : null;
+  });
+  function rowSignature(entry,location){
+    return JSON.stringify([entry,location,...(entry.isDir&&!entry.libraryAlbum?[!!state.hidden,Math.floor(Date.now()/60000)]:[])]);
+  }
   function thumbnail(node, entry) {
+    if(entry.isDir)entry={...entry,coverShowHidden:state.hidden,coverEpoch:Math.floor(Date.now()/60000)};
     thumbnails.request(entry,data=>{const image=new Image();image.alt='';image.decoding='async';image.onerror=()=>{if(image.isConnected)node.innerHTML=ui.icon(entry.kind);};image.src=data;node.replaceChildren(image);},()=>node.isConnected);
   }
   function kindOf(name) {

@@ -1,0 +1,88 @@
+package com.railgunhamster.rhfiles
+
+import androidx.annotation.Keep
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal typealias ModuleReply = (Any?, String?) -> Unit
+private typealias Operation = (String, JSONObject, ModuleReply) -> Unit
+
+@Keep
+internal class FeatureInvocation(
+    private val args: JSONObject,
+    private val reply: ModuleReply,
+    private val handler: (Int) -> Unit,
+) {
+    fun execute(slot: Int) = handler(slot)
+    fun input(): ByteArray = args.toString().toByteArray(Charsets.UTF_8)
+    fun complete(status: Int, bytes: ByteArray) {
+        when (status) {
+            1 -> reply(org.json.JSONTokener(bytes.toString(Charsets.UTF_8)).nextValue(), null)
+            2 -> reply(JSONObject().put("encoding", "base64")
+                .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)), null)
+            else -> reply(null, bytes.toString(Charsets.UTF_8))
+        }
+    }
+}
+
+@Keep
+internal object FeatureBridge {
+    init { System.loadLibrary("rhfiles_android_lib") }
+    external fun bind(scope: Int, catalog: String)
+    external fun invoke(scope: Int, name: String, target: FeatureInvocation): Boolean
+}
+
+/** Dedicated activities accept only their original surface and origin. They can
+ * start without MainActivity and never receive its file/permission operations. */
+internal class FeatureSurface(private val scope: Int, name: String, vararg actions: String) {
+    init {
+        val table = JSONArray().put(JSONArray().put(name).put(JSONArray(actions.toList())))
+        FeatureBridge.bind(scope, table.toString())
+    }
+    fun handle(action: String, args: JSONObject, reply: ModuleReply, run: () -> Unit) =
+        FeatureBridge.invoke(scope, action, FeatureInvocation(args, reply) { run() })
+}
+
+/** Android objects stay on their owning thread. Only the operation name and
+ * a call-scoped callback cross JNI, including for SAF pickers and stream handles. */
+internal class FeatureModules {
+    private val groups = linkedMapOf<String, MutableList<String>>()
+    private val handlers = mutableListOf<Operation>()
+    private var sealed = false
+
+    inner class Module internal constructor(private val names: MutableList<String>) {
+        fun action(vararg operations: String, handler: (String, JSONObject) -> Any?) =
+            deferred(*operations) { command, args, reply -> reply(handler(command, args), null) }
+
+        fun deferred(vararg operations: String, handler: Operation) {
+            check(!sealed && groups.values.last() === names)
+            operations.forEach { names.add(it); handlers.add(handler) }
+        }
+    }
+
+    fun module(name: String): Module {
+        check(!sealed && !groups.containsKey(name))
+        val names = mutableListOf<String>()
+        groups[name] = names
+        return Module(names)
+    }
+
+    fun catalog(): JSONObject = JSONObject().apply {
+        groups.forEach { (name, operations) -> put(name, JSONArray(operations)) }
+    }
+
+    fun bind() {
+        val ordered = JSONArray()
+        groups.forEach { (name, ops) -> ordered.put(JSONArray().put(name).put(JSONArray(ops))) }
+        FeatureBridge.bind(0, ordered.toString())
+        sealed = true
+    }
+
+    fun invoke(command: String, args: JSONObject, reply: ModuleReply) {
+        check(sealed)
+        val call = FeatureInvocation(args, reply) { slot -> handlers[slot](command, args, reply) }
+        require(FeatureBridge.invoke(0, command, call)) {
+            "未知系统操作：$command"
+        }
+    }
+}

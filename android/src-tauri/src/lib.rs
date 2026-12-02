@@ -1,5 +1,8 @@
 //! Shared state, command registration and application bootstrap.
 
+mod feature_modules;
+#[cfg(target_os = "android")]
+mod kotlin_modules;
 pub mod device;
 pub mod commands;
 pub mod fs_ops;
@@ -65,7 +68,9 @@ pub type CommandResult<T> = Result<T, String>;
 /// registration list through `tauri::test::MockRuntime` instead of keeping a
 /// second copy of it in sync.
 pub fn build_app_generic<R: tauri::Runtime>() -> tauri::Builder<R> {
+    let modules = feature_modules::registry::<R>();
     tauri::Builder::<R>::new()
+        .manage(modules.describe())
         .manage(AppState {
             index: std::sync::Arc::new(index::IndexState::default()),
             server: std::sync::Arc::new(server::ServerState::default()),
@@ -102,35 +107,7 @@ pub fn build_app_generic<R: tauri::Runtime>() -> tauri::Builder<R> {
             );
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::device_group_qr,
-            nearby::nearby_start,nearby::nearby_stop,nearby::nearby_status,nearby::nearby_probe,nearby::nearby_send,nearby::nearby_accept,nearby::nearby_cancel,
-            app::app_info,
-            device::get_storage_roots,
-            device::get_permission_status,
-            commands::scan_storage_sizes,
-            commands::list_dir,
-            fs_ops::create_directory,
-            fs_ops::create_file,
-            fs_ops::rename_entry,
-            commands::delete_entries,
-            commands::copy_entries,
-            commands::move_entries,
-            fs_ops::entry_exists,
-            commands::read_text_preview,
-            commands::file_hash,
-            commands::read_thumbnail,
-            index::browse_library_folders,
-            index::index_status,
-            index::index_start,
-            index::index_stop,
-            index::index_clear,
-            index::search_files,
-            index::browse_library,
-            log::get_logs,
-            log::clear_logs,
-            log::debug_note,
-        ])
+        .invoke_handler(move |message| modules.dispatch_by(message, |m| m.message.command()))
 }
 
 /// Context built from `tauri.conf.json`, with the frontend assets embedded.

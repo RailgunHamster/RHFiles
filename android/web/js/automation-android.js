@@ -7,11 +7,16 @@ const androidAutomation=(()=>{
   const share=apiSchema({name:shareName,path:string},['name','path']);
   const receiptReaders=new WeakSet();
   function provideReceipts(actions){if(!receiptReaders.has(actions)){actions.provideRunLookup(query=>api.native('automation.receipt',query));receiptReaders.add(actions);}}
+  function registerModules(actions){
+    actions.register('modules.list',async()=>({abi:1,native:await api.raw('module_catalog',{}),
+      android:await api.native('runtime.modules'),ui:actions.moduleCatalog()}),{risk:'read',params:apiSchema()});
+  }
   function install(app){
     const actions=window.RHFilesAPI,state=app.state;
     provideReceipts(actions);
     actions.register('pdf.reader.open',p=>androidPdfReader.open(p),{params:apiSchema({path:string,name:string},['path','name']),risk:'ui'});
     const register=(name,params,handler,risk='ui',description=name)=>actions.register(name,handler,{params,risk,description});
+    registerModules(actions);
     register('updates.history.state',apiSchema(),()=>androidUpdates.historyState(),'read');
     register('history.list',apiSchema(),()=>({entries:androidHistory.list(),limit:androidHistoryModel.limit}),'read','Read device-local visited locations, including network and device-group folders');
     register('preview.text.state',apiSchema(),()=>androidTextPreview.state(),'read');
@@ -110,6 +115,7 @@ const androidAutomation=(()=>{
   }
   function host({frames,active,layout,setLayout}){
     const actions=window.RHFilesAPI;
+    registerModules(actions);
     provideReceipts(actions);
     actions.forPane=(pane='active')=>{if(pane==='host')return actions;const index=pane==='active'?active():pane==='left'||pane==='first'?0:pane==='right'||pane==='second'?1:-1;if(index<0)throw new ErrorType('INVALID_PARAMS','Unknown pane');const api=frames()[index]?.contentWindow?.RHFilesAPI;if(!api)throw new ErrorType('PANE_UNAVAILABLE','This pane is not open/ready');return api;};
     actions.provideState('panes',()=>({active:active(),...layout(),count:frames().length}));

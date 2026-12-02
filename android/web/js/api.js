@@ -175,7 +175,9 @@ const api = (() => {
 
     // Filesystem
     listDir: async args => {
-      const result = await (virtual(args.path) ? nativeCall('list',args) : invoke('list_dir',args));
+      const result = virtual(args.path) ? await nativeCall('list',args)
+        : globalThis.RHFilesDirectory ? RHFilesDirectory.decode(await invoke('list_dir_batch',args),true)
+        : await invoke('list_dir',args);
       result.entries = result.entries.map(entry => ({...entry,parentPath:result.path}));
       return result;
     },

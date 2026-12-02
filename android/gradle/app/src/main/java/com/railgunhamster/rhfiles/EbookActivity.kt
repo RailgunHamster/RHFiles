@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** A separate, read-only origin/process. Books never get the file-manager IPC. */
 class EbookActivity:AppCompatActivity(){
+  private val moduleSurface by lazy { FeatureSurface(1,"reader","close","other","theme","title","automation","settings","settingsFailed") }
   companion object {private const val DOMAIN="ebook.rhfiles.local";private var dataDirectoryReady=false
     const val CSP="default-src 'none'; script-src 'self'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob:; frame-src blob:; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'"
   }
@@ -89,7 +90,11 @@ class EbookActivity:AppCompatActivity(){
     }
     NativeAutomation.install(this);NativeAutomation.debugging(this)
     if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))WebViewCompat.addWebMessageListener(view,"RHFilesReader",setOf("https://$DOMAIN")){owner,message,origin,mainFrame,reply->
-      if(owner===web&&mainFrame&&origin.host==DOMAIN&&!closing.get())try{val command=JSONObject(message.data?:"{}");when(command.optString("action")){
+      if(owner===web&&mainFrame&&origin.host==DOMAIN&&!closing.get())try{val command=JSONObject(message.data?:"{}");val action=command.optString("action");moduleSurface.handle(action,command,{value,error->
+        val result=JSONObject().put("id",command.optInt("id"))
+        if(error!=null)result.put("error",error)else result.put("result",value)
+        reply.postMessage(result.toString())
+      }){when(action){
         "close"->closeReader();"other"->openOther();"theme"->setThemeColors(command.optString("theme"));"title"->title.text=command.optString("title").take(150)
         "automation"->{val response=JSONObject().put("id",command.optInt("id"));try{response.put("result",NativeAutomation.dispatch(this,command.getString("command"),command.optJSONObject("args")?:JSONObject()))}catch(e:Exception){response.put("error",e.message?:"原生自动化操作失败")};reply.postMessage(response.toString())}
         "settings"->worker.execute{val response=JSONObject().put("id",command.optInt("id"));try{
@@ -99,7 +104,8 @@ class EbookActivity:AppCompatActivity(){
           runOnUiThread{try{reply.postMessage(response.toString());if(settingsOnly&&command.optBoolean("finish")&&!response.has("error")){setResult(RESULT_OK);finish()}}catch(_:Exception){}}
         }
         "settingsFailed"->if(settingsOnly){setResult(RESULT_CANCELED,Intent().putExtra("error",command.optString("message")));finish()}
-      }}catch(_:Exception){}
+        else -> Unit
+      }}}catch(_:Exception){}
     }
     content.addView(view,FrameLayout.LayoutParams(-1,-1));view.loadUrl("https://$DOMAIN/assets/"+if(settingsOnly)"settings.html"else "index.html")
     onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){override fun handleOnBackPressed(){

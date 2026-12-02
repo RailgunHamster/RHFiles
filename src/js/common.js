@@ -913,6 +913,8 @@ async function call(cmd, args) {
   }
   if (invoke) {
     try {
+      if (cmd === 'list_dir' && globalThis.RHFilesDirectory)
+        return RHFilesDirectory.decode(await invoke('list_dir_batch', normalizeInvokeArgs(args)));
       return await invoke(cmd, normalizeInvokeArgs(args));
     } catch (error) {
       logInvokeFailure(cmd, error);

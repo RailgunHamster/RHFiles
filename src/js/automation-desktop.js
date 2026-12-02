@@ -8,6 +8,7 @@
   const pane={type:'string',enum:['active','left','right']};
   const object=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
   const register=(name,params,handler,risk='ui',description=name)=>api.register(name,handler,{params,risk,description});
+  register('modules.list',object(),async()=>({abi:1,native:await call('module_catalog',{}),ui:api.moduleCatalog()}),'read');
   deviceGroupView.register(api,(command,args)=>call('device_groups',{command,args}));
   if(typeof desktopMediaViewer!=='undefined')desktopMediaViewer.register(api);
   const reject=(code,message)=>{throw new ErrorType(code,message);};

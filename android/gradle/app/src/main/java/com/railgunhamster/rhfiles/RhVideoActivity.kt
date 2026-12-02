@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 
 /** Packaged RHFiles UI, not an embedded RHVideo website. Native I/O and Media3. */
 class RhVideoActivity:AppCompatActivity() {
+  private val moduleSurface by lazy { FeatureSurface(2,"rhvideo","rhvideo.request") }
   private lateinit var web:WebView
   private val io=Executors.newFixedThreadPool(4)
   private val client by lazy{RhVideoClient.get(this)}
@@ -137,7 +138,11 @@ require(path in setOf("/rhvideo/rhvideo.html","/rhvideo/rhvideo-operations.json"
       if(main&&source===web&&origin.host=="appassets.androidplatform.net"&&!io.isShutdown){
         val request=try{val raw=message.data?:"";require(raw.length<=21*1024*1024);JSONObject(raw)}catch(_:Exception){null}
         if(request?.optString("action")=="close")closeStage("bridge-received")
-        if(request!=null)io.execute{
+        if(request!=null)moduleSurface.handle("rhvideo.request",request,{value,error->
+          val result=JSONObject().put("id",request.optInt("id"))
+          if(error!=null)result.put("error",error)else result.put("result",value)
+          reply.postMessage(result.toString())
+        }){io.execute{
           val response=JSONObject().put("id",request.optInt("id"))
           try{
             val action=request.getString("action");val args=request.optJSONObject("args")?:JSONObject()
@@ -239,7 +244,7 @@ require(path in setOf("/rhvideo/rhvideo.html","/rhvideo/rhvideo-operations.json"
             if(action=="logout")runOnUiThread{if(client.contextMatches(contextArgs,true)){sharedMedia?.close();presentation?.close();PlaybackActivity.closeRhVideo()};outgoingGridGeneration?.let{RhVideoGridActivity.dismiss(it)}}
           }catch(e:Exception){response.put("error",e.message?:"RHVideo 操作失败")}
           runOnUiThread{if(!isDestroyed)try{reply.postMessage(response.toString())}catch(_:Exception){}}
-        }
+        }}
       }
     }
     onBackPressedDispatcher.addCallback(this){web.evaluateJavascript("window.RHVideoBack ? (window.RHVideoBack(),true) : false"){result->if(result!="true")finish()}}

@@ -389,6 +389,7 @@ function renderFiles(tabOrPane, listId, countId, selId, isRight) {
   const list = document.getElementById(listId);
   list._refreshColumnRoot = null;
   list._thumbnailObserver?.disconnect();
+  list._thumbnailObserver = null;
   const entries = tabOrPane.entries || [];
   const sel = tabOrPane.sel || new Set();
   teardownVirtualList(list);
@@ -559,6 +560,7 @@ function renderDetailsLayout(list, entries, sel, isRight, tabOrPane, listId) {
       <div class="row-type">${esc(fileTypeLabel(file))}</div>
       <div class="row-size">${esc(file.size_display)}</div>
     `;
+    observeFileThumbnail(list, row.querySelector('.row-icon'), file);
     return row;
   }
 
@@ -577,6 +579,8 @@ function renderDetailsLayout(list, entries, sel, isRight, tabOrPane, listId) {
 
     for (const [itemIndex, node] of renderedNodes) {
       if (itemIndex < start || itemIndex > end) {
+        const slot = node.querySelector('.row-icon');
+        if (slot) list._thumbnailObserver?.unobserve(slot);
         node.remove();
         renderedNodes.delete(itemIndex);
       }
@@ -657,6 +661,7 @@ function renderCardLayout(list, entries, sel, isRight, tabOrPane, listId) {
       <div style="font-size:10px;color:var(--text-4);text-align:center;margin-top:2px;">${esc(file.size_display || fileTypeLabel(file))}</div>
       <div class="card-file-date">${esc(formatFileDate(file.modified_ts, file.modified))}</div>
     `;
+    observeFileThumbnail(list, item.querySelector('.card-icon-slot'), file);
     grid.appendChild(item);
   });
 }
@@ -693,6 +698,7 @@ function renderColumnLayout(list, entries, sel, isRight, tabOrPane, listId, curr
         item.innerHTML = `<span class="column-item-icon">${fileIcon(entry)}</span>
           <span class="column-item-name" title="${esc(entry.name)}">${rootIndex >= 0 ? fileNameHtmlForView(entry, rootIndex, isRight) : esc(entry.name)}</span>
           ${entry.is_dir ? '<span class="ci-arrow">\u203a</span>' : ''}`;
+        observeFileThumbnail(list, item.querySelector('.column-item-icon'), entry);
         RHFilesUI.listen(item,"click", async event => {
           if (rootIndex >= 0) {
             handleRowClick(event, rootIndex, tabOrPane.sel, tabOrPane, isRight);
@@ -777,23 +783,47 @@ const _thumbCache = new Map();
 // modified time (and size) change too, so the key changes and the next render
 // reloads the picture instead of showing the stale one forever.
 function thumbnailCacheKey(file) {
-  return `${file.path}|${file.modified || ''}|${file.size || 0}`;
+  // Editing an existing child does not always update the parent directory mtime.
+  const policy = file.is_dir ? `|${!!G.showDotfiles}|${!!G.showHiddenAttr}|${!!G.showSystem}|${Math.floor(Date.now()/60000)}` : '';
+  return `${file.path}|${file.modified_ts || file.modified || ''}|${file.size || 0}${policy}`;
+}
+
+function observeFileThumbnail(list, slot, file, includeVideo = false) {
+  if (!slot || file.archive_entry || !file.path || /^(?:ftp|remote):\/\//i.test(file.path)) return;
+  const ext = (file.extension || '').toLowerCase();
+  if (!file.is_dir && !_THUMB_IMAGE_EXT.has(ext) && !(includeVideo && _THUMB_VIDEO_EXT.has(ext))) return;
+  if (file.is_dir) slot.classList.add('folder-cover-slot');
+  const key = thumbnailCacheKey(file);
+  if (_thumbCache.has(key)) {
+    const cached = _thumbCache.get(key);
+    if (cached) slot.innerHTML = `<img src="data:image/png;base64,${cached}" class="thumb-img" alt="">`;
+    return;
+  }
+  if (typeof IntersectionObserver !== 'function') {
+    queueMicrotask(() => loadThumbnail(file.path, slot, file));
+    return;
+  }
+  if (!list._thumbnailObserver) {
+    const pending = new WeakMap();
+    const observer = new IntersectionObserver(changes => {
+      for (const {target, isIntersecting} of changes) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        const entry = pending.get(target);
+        if (entry) loadThumbnail(entry.path, target, entry);
+      }
+    }, {root: list, rootMargin: '200px'});
+    list._thumbnailObserver = observer;
+    list._thumbnailTargets = pending;
+  }
+  list._thumbnailTargets.set(slot, file);
+  list._thumbnailObserver.observe(slot);
 }
 
 function renderThumbnailLayout(list, entries, sel, isRight, tabOrPane, listId) {
   const grid = document.createElement("div");
   grid.className = "thumbnail-grid";
   list.appendChild(grid);
-  const pending = new WeakMap();
-  const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(changes => {
-    for (const change of changes) {
-      if (!change.isIntersecting) continue;
-      const file = pending.get(change.target);
-      observer.unobserve(change.target);
-      if (file) loadThumbnail(file.path, change.target, file);
-    }
-  }, { root: list, rootMargin: '200px' }) : null;
-  list._thumbnailObserver = observer;
 
   entries.forEach((file, i) => {
     const isSelected = sel.has(i);
@@ -811,24 +841,11 @@ function renderThumbnailLayout(list, entries, sel, isRight, tabOrPane, listId) {
     },undefined,"src.js.filelist.renderThumbnailLayout.c42bbe9889d2");
     item.draggable = !file.archive_entry;
 
-    const ext = (file.extension || '').toLowerCase();
-    const isImage = !file.is_dir && (_THUMB_IMAGE_EXT.has(ext) || _THUMB_VIDEO_EXT.has(ext));
-
     const thumbBox = document.createElement("div");
     thumbBox.className = "thumb-img-box";
 
-    if (isImage) {
-      const cached = _thumbCache.get(thumbnailCacheKey(file));
-      if (cached) {
-        thumbBox.innerHTML = `<img src="data:image/png;base64,${cached}" class="thumb-img" alt="">`;
-      } else {
-        thumbBox.innerHTML = `<div class="thumb-loading">${bigFileIcon(file)}</div>`;
-        if (observer) { pending.set(thumbBox, file); observer.observe(thumbBox); }
-        else queueMicrotask(() => loadThumbnail(file.path, thumbBox, file));
-      }
-    } else {
-      thumbBox.innerHTML = bigFileIcon(file);
-    }
+    thumbBox.innerHTML = bigFileIcon(file);
+    observeFileThumbnail(list, thumbBox, file, true);
 
     const nameEl = document.createElement("div");
     nameEl.className = "thumb-name";
@@ -861,6 +878,20 @@ const _thumbnailQueue = [];
 let _thumbnailWorkers = 0;
 const THUMBNAIL_CONCURRENCY = 3;
 
+async function readListThumbnail(work) {
+  const read = path => call('get_thumbnail', {
+    path, size: 128, configuredFfmpegPath: String(G.settings?.ffmpegPath || '').trim() || null,
+  });
+  if (!work.file.is_dir) return read(work.path);
+  const children = await call('list_dir', {path: work.path});
+  const images = children.filter(child => !child.is_dir && entryVisible(child) &&
+    _THUMB_IMAGE_EXT.has((child.extension || '').toLowerCase()));
+  images.sort((a, b) => naturalCompare(a.name, b.name));
+  const first = images[0];
+  if (!first || !work.containers.some(node => node.isConnected)) return null;
+  return _thumbCache.get(thumbnailCacheKey(first)) || read(first.path);
+}
+
 function loadThumbnail(path, container, file) {
   const key = thumbnailCacheKey(file);
   let work = _thumbnailPending.get(key);
@@ -879,22 +910,15 @@ function pumpThumbnailQueue() {
     work.containers = work.containers.filter(node => node.isConnected);
     if (!work.containers.length) { _thumbnailPending.delete(work.key); continue; }
     _thumbnailWorkers++;
-    call('get_thumbnail', {
-      path: work.path, size: 128,
-      configuredFfmpegPath: String(G.settings?.ffmpegPath || '').trim() || null,
-    }).then(b64 => {
-      if (b64) {
+    readListThumbnail(work).then(b64 => {
+      if (b64 || work.file.is_dir && work.containers.some(node => node.isConnected)) {
         _thumbCache.set(work.key, b64);
         while (_thumbCache.size > 256) _thumbCache.delete(_thumbCache.keys().next().value);
       }
       for (const node of work.containers) {
-        if (node.isConnected) node.innerHTML = b64
-          ? `<img src="data:image/png;base64,${b64}" class="thumb-img" alt="">`
-          : bigFileIcon(work.file);
+        if (node.isConnected && b64) node.innerHTML = `<img src="data:image/png;base64,${b64}" class="thumb-img" alt="">`;
       }
-    }).catch(() => {
-      for (const node of work.containers) if (node.isConnected) node.innerHTML = bigFileIcon(work.file);
-    }).finally(() => {
+    }).catch(() => { /* Keep the original file icon if a preview is unavailable. */ }).finally(() => {
       _thumbnailPending.delete(work.key);
       _thumbnailWorkers--;
       pumpThumbnailQueue();
