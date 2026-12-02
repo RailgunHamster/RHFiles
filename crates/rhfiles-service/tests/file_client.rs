@@ -567,3 +567,96 @@ async fn local_revocation_invalidates_an_inflight_stream_and_fresh_join_cannot_r
         "Local trust changes revoke outstanding handles immediately"
     );
 }
+
+#[tokio::test]
+async fn connector_streaming_uploads_match_bytes_and_sha256_for_both_direct_and_append() {
+    use sha2::{Digest, Sha256};
+    let f = fixture();
+    let payload: Vec<u8> = (0..(16 * 1024 * 1024 + 313))
+        .map(|i| ((i * 29 + i / 4096) % 251) as u8)
+        .collect();
+    let expected_hash = Sha256::digest(&payload);
+
+    let chunked_stream = |data: Vec<u8>| {
+        let chunks: Vec<std::result::Result<bytes::Bytes, std::io::Error>> = data
+            .chunks(512 * 1024)
+            .map(|c| Ok(bytes::Bytes::copy_from_slice(c)))
+            .collect();
+        futures_util::stream::iter(chunks)
+    };
+
+    let direct_resp = f
+        .connector
+        .upload_direct_stream(
+            &f.group,
+            &f.peer,
+            "/Files/stream-direct.bin",
+            payload.len() as u64,
+            None,
+            chunked_stream(payload.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(direct_resp.response.status().as_u16(), 201);
+    let direct_rev = direct_resp.response.headers()["Upload-Revision"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let disk_direct = std::fs::read(f.files.join("stream-direct.bin")).unwrap();
+    assert_eq!(Sha256::digest(&disk_direct), expected_hash);
+    assert_eq!(disk_direct.len(), payload.len());
+    let stat = json(
+        &f,
+        FileRequest::Stat {
+            path: "/Files/stream-direct.bin".into(),
+        },
+    )
+    .await;
+    assert_eq!(stat["revision"], direct_rev);
+
+    let created = f
+        .connector
+        .file_request(
+            &f.group,
+            &f.peer,
+            FileRequest::UploadCreate {
+                path: "/Files/stream-append.bin".into(),
+                length: payload.len() as u64,
+                revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    let id = created.response.headers()["Location"]
+        .to_str()
+        .unwrap()
+        .strip_prefix("/api/v1/uploads/")
+        .unwrap()
+        .to_string();
+    let append_resp = f
+        .connector
+        .upload_append_stream(
+            &f.group,
+            &f.peer,
+            &id,
+            0,
+            payload.len() as u64,
+            chunked_stream(payload.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(append_resp.response.status().as_u16(), 204);
+    assert_eq!(
+        append_resp.response.headers()["Upload-Offset"]
+            .to_str()
+            .unwrap(),
+        payload.len().to_string()
+    );
+    f.connector
+        .file_request(&f.group, &f.peer, FileRequest::UploadCancel { id })
+        .await
+        .unwrap();
+    let disk_append = std::fs::read(f.files.join("stream-append.bin")).unwrap();
+    assert_eq!(Sha256::digest(&disk_append), expected_hash);
+    assert_eq!(disk_append.len(), payload.len());
+}

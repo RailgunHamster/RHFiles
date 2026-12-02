@@ -67,6 +67,39 @@ fn hot_access_reuses_verified_membership_but_merges_and_refusals_still_take_effe
     host.configure(&id, true, Permissions::default()).unwrap();
     assert!(!host.access(&id, &own, true).unwrap().write, "current local permissions are not cached");
 }
+#[test]
+fn hot_peer_server_reuses_verified_ads_and_invalidates_on_merge_remove_and_forget() {
+    let (_dir, host) = node();
+    let (_peer_dir, peer) = node();
+    let id = host.create("Server Cache QA", "Host", Permissions::default()).unwrap();
+    add(&host, &peer, &id, false);
+    host.advertise(Server {
+        endpoints: vec!["https://192.168.1.10:39128".into()],
+        fingerprint: "ab".repeat(32),
+    })
+    .unwrap();
+    peer.merge(&id, &host.packet(&id).unwrap()).unwrap();
+    let host_id = host.device_id();
+    assert_eq!(peer.peer_server(&id, &host_id).unwrap().endpoints[0], "https://192.168.1.10:39128");
+    let reads = SIGNATURE_READS.with(|v| v.get());
+    for _ in 0..500 {
+        assert_eq!(peer.peer_server(&id, &host_id).unwrap().endpoints[0], "https://192.168.1.10:39128");
+    }
+    assert_eq!(SIGNATURE_READS.with(|v| v.get()), reads, "hot peer_server must not re-verify ECDSA signatures");
+    host.advertise(Server {
+        endpoints: vec!["https://192.168.1.20:39128".into()],
+        fingerprint: "ab".repeat(32),
+    })
+    .unwrap();
+    peer.merge(&id, &host.packet(&id).unwrap()).unwrap();
+    assert_eq!(peer.peer_server(&id, &host_id).unwrap().endpoints[0], "https://192.168.1.20:39128");
+    peer.remove(&id, &host_id).unwrap();
+    assert!(peer.peer_server(&id, &host_id).is_err());
+    peer.restore(&id, &host_id, true).unwrap();
+    assert!(peer.peer_server(&id, &host_id).is_ok());
+    peer.forget(&id, true).unwrap();
+    assert!(peer.peer_server(&id, &host_id).is_err());
+}
 fn add(inviter: &Groups, guest: &Groups, id: &str, invite: bool) {
     let r = guest.request("guest").unwrap();
     let p = inviter.approve(id, &r, invite).unwrap();

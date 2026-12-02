@@ -186,6 +186,8 @@ struct Group {
     // permissions and the session incarnation are still read on EVERY check.
     #[serde(skip)]
     verified_members: OnceLock<BTreeMap<String, Claims>>,
+    #[serde(skip)]
+    verified_servers: OnceLock<BTreeMap<String, Server>>,
     blocked: BTreeMap<String, Refusal>,
     permissions: Permissions,
     enabled: bool,
@@ -216,6 +218,27 @@ impl Group {
         let _ = self.verified_members.set(members);
         Ok(self.verified_members.get().expect("verified membership initialized"))
     }
+    fn servers(&self) -> Result<&BTreeMap<String, Server>> {
+        if let Some(servers) = self.verified_servers.get() {
+            return Ok(servers);
+        }
+        let mut servers = BTreeMap::<String, (u64, Server)>::new();
+        for advertisement in &self.packet.servers {
+            let c = advertisement.read()?;
+            if let Some(server) = c.server {
+                let id = key_id(&c.key);
+                if servers.get(&id).is_none_or(|(seq, _)| *seq <= c.seq) {
+                    servers.insert(id, (c.seq, server));
+                }
+            }
+        }
+        let servers = servers
+            .into_iter()
+            .map(|(k, (_, s))| (k, s))
+            .collect::<BTreeMap<_, _>>();
+        let _ = self.verified_servers.set(servers);
+        Ok(self.verified_servers.get().expect("verified servers initialized"))
+    }
     fn merge(&mut self, incoming: &Packet) -> Result<()> {
         let group_id = self.packet.group_id()?;
         if incoming.group_id()? != group_id {
@@ -225,6 +248,7 @@ impl Group {
         // A cloned document may carry the previous cache. Never reuse it after
         // accepting new certificates, including another approval of a peer.
         self.verified_members.take();
+        self.verified_servers.take();
         // Existing accepted keys are independent local trust anchors. Removing
         // an introducer stops its NEW introductions, not previously accepted peers.
         let mut pending = Vec::new();
@@ -531,6 +555,7 @@ impl Groups {
                 Group {
                     packet,
                     verified_members: Default::default(),
+                    verified_servers: Default::default(),
                     blocked: doc.refusals.clone(),
                     permissions,
                     enabled: true,
@@ -617,6 +642,7 @@ impl Groups {
             }
             let mut group = Group {
                 verified_members: Default::default(),
+                verified_servers: Default::default(),
                 packet: Packet {
                     root: packet.root.clone(),
                     members: vec![],
@@ -660,6 +686,33 @@ impl Groups {
     }
     pub fn access(&self, id: &str, peer: &str, files: bool) -> Result<Permissions> {
         self.session_access(id, peer, files, None).map(|v| v.0)
+    }
+    /// Fast, cache-backed lookup for a peer's signed file-service endpoints,
+    /// checking live membership and local refusals without re-verifying signatures.
+    pub fn peer_server(&self, id: &str, peer: &str) -> Result<Server> {
+        if let Some(backend) = &self.backend {
+            self.access(id, peer, false)?;
+            self.access(id, &self.device_id(), false)?;
+            let state = backend.state()?;
+            let g = state["groups"]
+                .as_array()
+                .and_then(|a| a.iter().find(|g| g["id"] == id))
+                .ok_or_else(|| bad("Group unavailable"))?;
+            let m = g["members"]
+                .as_array()
+                .and_then(|a| a.iter().find(|m| m["id"] == peer && m["blocked"] == false))
+                .ok_or_else(|| bad("Peer unavailable"))?;
+            return serde_json::from_value(m["server"].clone())
+                .map_err(|_| bad("Peer has not advertised a file service"));
+        }
+        let doc = self.doc.lock().map_err(|_| bad("设备组状态不可用"))?;
+        let g = doc.groups.get(id).ok_or_else(|| bad("设备组不存在"))?;
+        g.member(peer)?;
+        g.member(&self.device_id())?;
+        g.servers()?
+            .get(peer)
+            .cloned()
+            .ok_or_else(|| bad("Peer has not advertised a file service"))
     }
     pub(crate) fn compatibility_binding(&self, id: &str, peer: &str) -> Result<String> {
         if self.backend.is_some() { return Err(Error::new("unsupported", "此平台暂不支持持久 WebDAV 兼容凭据")); }
@@ -873,14 +926,9 @@ impl Groups {
         let mut out = Vec::new();
         for (id, g) in &doc.groups {
             let mut members = Vec::new();
+            let servers = g.servers()?;
             for (key, c) in g.members()? {
-                let server = g
-                    .packet
-                    .servers
-                    .iter()
-                    .filter_map(|v| v.read().ok())
-                    .find(|v| v.key == c.key)
-                    .and_then(|v| v.server);
+                let server = servers.get(key).cloned();
                 members.push(serde_json::json!({"id":key,"name":c.name,"canInvite":c.invite,"blocked":g.blocked.contains_key(key),"removedAt":g.blocked.get(key).map(|v|v.removed_at),"server":server,"self":*key==self.device_id()}));
             }
             out.push(serde_json::json!({"id":id,"name":g.packet.root.read()?.label,"permissions":g.permissions,"enabled":g.enabled,"members":members,"left":g.left}));

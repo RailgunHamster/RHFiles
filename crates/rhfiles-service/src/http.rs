@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     Json,
-    body::{Body, to_bytes},
+    body::{Body, HttpBody, to_bytes},
     extract::{Request, State as AxumState},
     http::{HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
@@ -242,15 +242,29 @@ fn tus(mut response: Response) -> Response {
         .insert("Cache-Control", HeaderValue::from_static("no-store"));
     response
 }
-fn idle_limited(body: Body) -> Body {
+fn idle_limited(body: Body, http2: bool) -> Body {
     Body::from_stream(futures_util::stream::unfold(
         Some(body.into_data_stream()),
-        |state| async move {
+        move |state| async move {
             let mut stream = state?;
             match tokio::time::timeout(Duration::from_secs(45), stream.next()).await {
                 Ok(Some(Ok(bytes))) => Some((Ok(bytes), Some(stream))),
                 Ok(Some(Err(error))) => Some((Err(std::io::Error::other(error)), None)),
-                Ok(None) => None,
+                Ok(None) => {
+                    // hyper maps an HTTP/2 RST_STREAM(CANCEL) to Poll::Ready(None)
+                    // before END_STREAM arrives. Never commit a truncated upload.
+                    if http2 && !stream.is_end_stream() {
+                        Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "http2 upload stream reset before END_STREAM",
+                            )),
+                            None,
+                        ))
+                    } else {
+                        None
+                    }
+                }
                 Err(_) => Some((
                     Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
@@ -632,8 +646,9 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
             {
                 return Err(Error::new("too_large", "文件超过上传上限"));
             }
+            let http2 = r.version() == axum::http::Version::HTTP_2;
             let (parts, body) = r.into_parts();
-            r = Request::from_parts(parts, idle_limited(body));
+            r = Request::from_parts(parts, idle_limited(body, http2));
         }
         let principal = a.id.clone();
         let lock_revision=if method.as_str()=="LOCK"{s.storage.stat(&decoded).ok().map(|e|e.revision)}else{None};
@@ -652,7 +667,7 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
     // directory link. Only link-aware clients can mutate paths through links.
     let legacy = header(&r, "X-RHFiles-Link-Operations") != Some("1");
     match (method.as_str(),path.as_str()) {
-        ("GET","/api/v1/capabilities")=>Ok(Json(serde_json::json!({"protocol":1,"name":"RHFiles","permissions":a.permissions,"features":["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","webdav-client-grant","symlink-mutations","conditional-uploads"],"recycleBin":cfg!(windows),"windowsCompatibility":s.compatibility.lock().unwrap().clone(),"overwrite":false,"webdav":"/dav/","uploads":"/api/v1/uploads","maxUpload":MAX_UPLOAD})).into_response()),
+        ("GET","/api/v1/capabilities")=>Ok(Json(serde_json::json!({"protocol":1,"name":"RHFiles","permissions":a.permissions,"features":["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","direct-stream-upload","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","webdav-client-grant","symlink-mutations","conditional-uploads"],"recycleBin":cfg!(windows),"windowsCompatibility":s.compatibility.lock().unwrap().clone(),"overwrite":false,"webdav":"/dav/","uploads":"/api/v1/uploads","maxUpload":MAX_UPLOAD})).into_response()),
         ("GET","/api/v1/list")=>{
             let q:ListQuery=query(&r)?;if q.limit==0||q.limit>2000{return Err(bad("limit 必须在 1–2000 之间"));}
             let cached=s.cache.lock().unwrap().get(&q.path).filter(|c|header(&r,"Cache-Control")!=Some("no-cache")&&c.0.elapsed()<Duration::from_secs(2)).cloned();
@@ -788,7 +803,7 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
             }).await.map_err(|_|Error::new("internal","文件操作失败"))??;
             s.invalidate();Ok(StatusCode::NO_CONTENT.into_response())
         },
-        ("OPTIONS","/api/v1/uploads")=>Ok((StatusCode::NO_CONTENT,[("Tus-Version","1.0.0"),("Tus-Extension","creation,termination"),("Tus-Max-Size","1099511627776")]).into_response()),
+        ("OPTIONS","/api/v1/uploads")=>Ok((StatusCode::NO_CONTENT,[("Tus-Version","1.0.0"),("Tus-Extension","creation,creation-with-upload,termination"),("Tus-Max-Size","1099511627776")]).into_response()),
         ("POST","/api/v1/uploads")=>{
             if header(&r,"Tus-Resumable")!=Some("1.0.0"){return Ok(StatusCode::PRECONDITION_FAILED.into_response());}
             let length=number(&r,"Upload-Length")?;
@@ -800,7 +815,20 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
                 if legacy{return Err(bad("条件写入需要支持链接操作的客户端"));}
                 value.strip_prefix('"').and_then(|v|v.strip_suffix('"')).filter(|v|!v.is_empty()&&v.len()<=256&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')).map(str::to_owned).ok_or_else(||bad("编辑版本无效"))
             }).transpose()?;
+            let direct=header(&r,"X-RHFiles-Finalize")==Some("1");
+            if direct && header(&r,"Content-Type")!=Some("application/offset+octet-stream"){
+                return Ok(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
+            }
+            if direct && header(&r,"Content-Length").and_then(|v|v.parse::<u64>().ok()).is_some_and(|n|n!=length){
+                return Err(bad("上传长度与 Content-Length 不一致"));
+            }
             let node=s.mutation_node(&target,&a,edit_revision.is_some(),legacy).await?;
+            if direct {
+                let http2=r.version()==axum::http::Version::HTTP_2;
+                let revision=s.uploads.upload_direct(&s.storage,&a,target,length,node,edit_revision,legacy,idle_limited(r.into_body(),http2)).await?;
+                s.invalidate();
+                return Ok((StatusCode::CREATED,[("Upload-Offset",length.to_string()),("Upload-Revision",revision)]).into_response());
+            }
             let u=s.uploads.create(&s.storage,&a,target,length,node,edit_revision,legacy)?;s.invalidate();
             let mut response=(StatusCode::CREATED,[("Location",format!("/api/v1/uploads/{}",u.id)),("Upload-Offset","0".into())]).into_response();if let Some(revision)=u.revision{response.headers_mut().insert("Upload-Revision",revision.parse().map_err(|_|Error::new("internal","上传身份无效"))?);}Ok(response)
         },
@@ -814,7 +842,8 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
             if header(&r,"Content-Type")!=Some("application/offset+octet-stream"){return Ok(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());}
             let offset=number(&r,"Upload-Offset")?;let actual=s.uploads.offset(&s.storage,&u)?;
             if actual!=offset{return Ok((StatusCode::CONFLICT,[("Upload-Offset",actual.to_string())]).into_response());}
-            let offset=s.uploads.append(&s.storage,&a,&mut u,offset,r.into_body()).await?;s.invalidate();let mut response=(StatusCode::NO_CONTENT,[("Upload-Offset",offset.to_string())]).into_response();if let Some(revision)=&u.revision{response.headers_mut().insert("Upload-Revision",revision.parse().map_err(|_|Error::new("internal","上传身份无效"))?);}Ok(response)
+            let http2=r.version()==axum::http::Version::HTTP_2;
+            let offset=s.uploads.append(&s.storage,&a,&mut u,offset,idle_limited(r.into_body(),http2)).await?;s.invalidate();let mut response=(StatusCode::NO_CONTENT,[("Upload-Offset",offset.to_string())]).into_response();if let Some(revision)=&u.revision{response.headers_mut().insert("Upload-Revision",revision.parse().map_err(|_|Error::new("internal","上传身份无效"))?);}Ok(response)
         },
         _=>Err(Error::new("not_found","接口不存在")),
     }

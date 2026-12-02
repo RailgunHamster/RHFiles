@@ -7,6 +7,7 @@ use crate::{
 };
 use axum::body::Body;
 use futures_util::StreamExt;
+use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use std::{
@@ -16,6 +17,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub const MAX_UPLOAD: u64 = 1024 * 1024 * 1024 * 1024;
+#[derive(Clone)]
+struct RunningHash {
+    offset: u64,
+    context: Context,
+}
+impl std::fmt::Debug for RunningHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunningHash").field("offset", &self.offset).finish()
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Upload {
@@ -36,6 +47,8 @@ pub struct Upload {
     binding: Option<String>,
     #[serde(default)]
     edit_revision: Option<String>,
+    #[serde(skip)]
+    hasher: Option<RunningHash>,
 }
 
 impl Upload {
@@ -160,10 +173,14 @@ impl Uploads {
             revision: None,
             binding,
             edit_revision,
+            hasher: (length > 0).then(|| RunningHash {
+                offset: 0,
+                context: Context::new(&SHA256),
+            }),
         };
         if length == 0 {
             access.check(true, false)?;
-            commit(storage, access, &upload, &mut staged)?;
+            commit(storage, access, &upload, &mut staged, false)?;
             upload.completed = true;
             upload.revision=Some(crate::connection::file_revision(&staged.file).map_err(|_|Error::new("io_error","无法核对上传文件身份"))?);
         }
@@ -260,9 +277,17 @@ impl Uploads {
         staged.file.seek(SeekFrom::Start(offset))?;
         // Keep tiny HTTP/TLS frames out of the blocking filesystem path.
         // Acknowledgements still mean file + journal are durably synced.
-        let mut output = tokio::io::BufWriter::with_capacity(1024 * 1024,
+        let mut output = tokio::io::BufWriter::with_capacity(2 * 1024 * 1024,
             tokio::fs::File::from_std(staged.file.try_clone()?));
         let mut written = offset;
+        let mut hasher = if offset == 0 {
+            Some(Context::new(&SHA256))
+        } else {
+            u.hasher
+                .take()
+                .filter(|h| h.offset == offset)
+                .map(|h| h.context)
+        };
         let mut stream = body.into_data_stream();
         while let Some(chunk) =
             tokio::time::timeout(std::time::Duration::from_secs(45), stream.next())
@@ -275,6 +300,9 @@ impl Uploads {
             if written.saturating_add(chunk.len() as u64) > u.length {
                 return Err(Error::new("too_large", "上传内容超过声明长度"));
             }
+            if let Some(h) = &mut hasher {
+                h.update(&chunk);
+            }
             output.write_all(&chunk).await?;
             written += chunk.len() as u64;
         }
@@ -284,26 +312,110 @@ impl Uploads {
         a.check(true, false)?;
         let mut checkpoint = u.clone();
         checkpoint.offset = written;
-        self.save(&checkpoint)?;
-        // A failed journal write cannot make HEAD claim an offset which would
-        // disappear after restart. Unacknowledged staging tails are discarded.
-        *u = checkpoint;
         if written == u.length {
+            let computed = if let Some(h) = hasher {
+                crate::content::hex_digest(h.finish())
+            } else {
+                let mut file = staged.file.try_clone()?;
+                let access = a.clone();
+                tokio::task::spawn_blocking(move || {
+                    access.check(true, false)?;
+                    digest(&mut file)
+                })
+                .await
+                .map_err(|_| Error::new("internal", "上传摘要计算失败"))??
+            };
+            checkpoint.digest = Some(computed);
+            checkpoint.hasher = None;
+            self.save(&checkpoint)?;
+            // A failed journal write cannot make HEAD claim an offset which would
+            // disappear after restart. Unacknowledged staging tails are discarded.
+            *u = checkpoint;
             a.check(true, false)?;
-            let mut file = staged.file.try_clone()?;
-            let access = a.clone();
-            u.digest = Some(tokio::task::spawn_blocking(move || {
-                access.check(true, false)?;
-                digest(&mut file)
-            }).await.map_err(|_| Error::new("internal", "上传摘要计算失败"))??);
-            self.save(u)?;
-            a.check(true, false)?;
-            commit(storage, a, u, &mut staged)?;
+            commit(storage, a, u, &mut staged, true)?;
             u.completed = true;
             u.revision=Some(crate::connection::file_revision(&staged.file).map_err(|_|Error::new("io_error","无法核对上传文件身份"))?);
             self.save(u)?;
+        } else {
+            checkpoint.hasher = hasher.map(|context| RunningHash {
+                offset: written,
+                context,
+            });
+            self.save(&checkpoint)?;
+            *u = checkpoint;
         }
         Ok(written)
+    }
+    /// Single-request atomic streaming upload for non-resumed transfers.
+    /// Any disconnect, cancellation or length mismatch drops the private staging
+    /// file without ever publishing a partial destination.
+    pub async fn upload_direct(
+        &self,
+        storage: &Storage,
+        a: &Access,
+        path: String,
+        length: u64,
+        node: Node,
+        edit_revision: Option<String>,
+        legacy: bool,
+        body: Body,
+    ) -> Result<String> {
+        a.check(true, false)?;
+        if length > MAX_UPLOAD {
+            return Err(Error::new("too_large", "文件超过上传上限"));
+        }
+        let binding = if legacy { None } else { Some(node.binding()?) };
+        let mut staged = match &edit_revision {
+            Some(revision) => node.stage_edit(revision)?,
+            None => node.stage()?,
+        };
+        staged.retain = false;
+        if length > 0 {
+            let mut output = tokio::io::BufWriter::with_capacity(
+                2 * 1024 * 1024,
+                tokio::fs::File::from_std(staged.file.try_clone()?),
+            );
+            let mut written = 0u64;
+            let mut stream = body.into_data_stream();
+            while let Some(chunk) =
+                tokio::time::timeout(std::time::Duration::from_secs(45), stream.next())
+                    .await
+                    .map_err(|_| Error::new("timeout", "上传连接长时间没有数据"))?
+            {
+                a.check(true, false)?;
+                let chunk = chunk.map_err(|_| Error::new("interrupted", "上传已中断"))?;
+                if written.saturating_add(chunk.len() as u64) > length {
+                    return Err(Error::new("too_large", "上传内容超过声明长度"));
+                }
+                output.write_all(&chunk).await?;
+                written += chunk.len() as u64;
+            }
+            if written != length {
+                return Err(Error::new("interrupted", "上传数据不完整，未发布目标"));
+            }
+            output.flush().await?;
+            output.get_ref().sync_all().await?;
+            drop(output);
+        }
+        a.check(true, false)?;
+        let upload = Upload {
+            id: String::new(),
+            owner: a.id.clone(),
+            path,
+            staging: staged.name.clone(),
+            length,
+            offset: length,
+            expires_ms: 0,
+            completed: false,
+            digest: None,
+            revision: None,
+            binding,
+            edit_revision,
+            hasher: None,
+        };
+        commit(storage, a, &upload, &mut staged, length > 0)?;
+        crate::connection::file_revision(&staged.file)
+            .map_err(|_| Error::new("io_error", "无法核对上传文件身份"))
     }
     pub fn cancel(&self, storage: &Storage, a: &Access, u: &Upload) -> Result<()> {
         a.check(true, false)?;
@@ -327,20 +439,38 @@ fn upload_root<'a>(storage: &'a Storage, path: &str) -> Option<&'a Arc<crate::st
     storage.roots.get(crate::storage::components(path).ok()?.first().copied()?)
 }
 
-fn commit(storage: &Storage, access: &Access, upload: &Upload, staged: &mut Staged) -> Result<()> {
+fn commit(
+    storage: &Storage,
+    access: &Access,
+    upload: &Upload,
+    staged: &mut Staged,
+    already_synced: bool,
+) -> Result<()> {
     if upload.binding.is_some() {
         staged.node = upload.destination(storage)?;
     }
     match &upload.edit_revision {
-        Some(revision) => storage.commit_edit_authorized(staged, revision, || access.check(true, false)),
-        None => { access.check(true, false)?; staged.commit() },
+        Some(revision) => {
+            if already_synced {
+                storage.commit_edit_authorized_synced(staged, revision, || access.check(true, false))
+            } else {
+                storage.commit_edit_authorized(staged, revision, || access.check(true, false))
+            }
+        }
+        None => {
+            access.check(true, false)?;
+            if already_synced {
+                staged.commit_synced()
+            } else {
+                staged.commit()
+            }
+        }
     }
 }
 fn digest(file: &mut std::fs::File) -> Result<String> {
-    use sha2::{Digest, Sha256};
     file.seek(SeekFrom::Start(0))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
+    let mut hash = Context::new(&SHA256);
+    let mut buffer = vec![0u8; 256 * 1024];
     loop {
         let n = file.read(&mut buffer)?;
         if n == 0 {
@@ -348,7 +478,7 @@ fn digest(file: &mut std::fs::File) -> Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::content::hex_digest(hash.finish()))
 }
 
 #[cfg(test)] mod tests {

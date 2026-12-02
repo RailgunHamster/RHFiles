@@ -1466,3 +1466,109 @@ async fn webdav_lock_put_supports_tagged_if_headers_and_repeated_saves() {
     );
     assert_eq!(std::fs::read_to_string(f.share.join("note.txt")).unwrap(), "v3");
 }
+
+#[tokio::test]
+async fn direct_stream_upload_commits_atomically_and_never_publishes_incomplete_or_revoked_data() {
+    use futures_util::StreamExt;
+    let f = Fixture::new(true, false).await;
+    let caps: Value = f
+        .request("GET", "/api/v1/capabilities")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(caps["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "direct-stream-upload"));
+    let options = f.request("OPTIONS", "/api/v1/uploads").send().await.unwrap();
+    assert!(options.headers()["Tus-Extension"]
+        .to_str()
+        .unwrap()
+        .contains("creation-with-upload"));
+
+    let direct = |path: &str, len: u64| {
+        f.request("POST", "/api/v1/uploads")
+            .header("X-RHFiles-Link-Operations", "1")
+            .header("X-RHFiles-Finalize", "1")
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", len)
+            .header(
+                "Upload-Metadata",
+                format!(
+                    "path {}",
+                    base64::engine::general_purpose::STANDARD.encode(path)
+                ),
+            )
+            .header("Content-Type", "application/offset+octet-stream")
+    };
+
+    let created = direct("/Files/direct.bin", 19)
+        .body("hello direct stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), 201);
+    assert_eq!(created.headers()["Upload-Offset"], "19");
+    let rev = created.headers()["Upload-Revision"].to_str().unwrap().to_string();
+    assert_eq!(std::fs::read(f.share.join("direct.bin")).unwrap(), b"hello direct stream");
+
+    let empty = direct("/Files/empty-direct.bin", 0)
+        .body("")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), 201);
+    assert_eq!(empty.headers()["Upload-Offset"], "0");
+    assert!(!empty.headers()["Upload-Revision"].is_empty());
+    assert_eq!(std::fs::read(f.share.join("empty-direct.bin")).unwrap(), b"");
+
+    let edited = direct("/Files/direct.bin", 7)
+        .header("If-Match", format!("\"{rev}\""))
+        .body("updated")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(edited.status(), 201);
+    assert_eq!(std::fs::read(f.share.join("direct.bin")).unwrap(), b"updated");
+    let stale = direct("/Files/direct.bin", 5)
+        .header("If-Match", format!("\"{rev}\""))
+        .body("stale")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), 409);
+    assert_eq!(std::fs::read(f.share.join("direct.bin")).unwrap(), b"updated");
+
+    // Truncated stream must fail and never publish a partial target.
+    let truncated = direct("/Files/truncated.bin", 100)
+        .body("short")
+        .send()
+        .await
+        .unwrap();
+    assert!(!truncated.status().is_success());
+    assert!(!f.share.join("truncated.bin").exists());
+
+    // HTTP/2 aborted stream must never publish a partial target.
+    let stalled_stream = futures_util::stream::once(async {
+        Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"part"))
+    })
+    .chain(futures_util::stream::pending());
+    let req = direct("/Files/aborted-direct.bin", 100)
+        .body(reqwest::Body::wrap_stream(stalled_stream));
+    let task = tokio::spawn(async move { req.send().await });
+    wait_for_activity(&f, true).await;
+    task.abort();
+    let _ = task.await;
+    wait_for_activity(&f, false).await;
+    assert!(!f.share.join("aborted-direct.bin").exists());
+    assert_eq!(
+        std::fs::read_dir(f.share.join(".rhfiles-service-staging"))
+            .unwrap()
+            .count(),
+        0
+    );
+}

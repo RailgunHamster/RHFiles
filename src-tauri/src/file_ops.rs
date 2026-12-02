@@ -353,14 +353,17 @@ fn rename_without_replacing(source: &Path, target: &Path) -> Result<(), String> 
 pub(crate) fn commit_remote_download(app:&tauri::AppHandle, source:&str, staging:&Path, target:&Path, expected:Option<&str>, operation_id:&str)->Result<(),String>{
     let revision=|path:&Path|->Result<String,String>{rhfiles_service::connection::file_revision(&std::fs::File::open(path).map_err(|e|e.to_string())?)};
     if target.parent()!=staging.parent(){return Err("[invalid_path] Download staging must be a destination sibling".into());}
-    if let Some(expected)=expected {if std::fs::symlink_metadata(target).map_err(|e|e.to_string())?.is_dir()||revision(target)?!=expected{return Err("[conflict] 目标已变化，未覆盖".into());}}
-    let backup=expected.map(|_|hidden_sibling(target.parent().unwrap(),"backup",operation_id));
+    let Some(expected) = expected else {
+        return rename_without_replacing(staging, target);
+    };
+    if std::fs::symlink_metadata(target).map_err(|e|e.to_string())?.is_dir()||revision(target)?!=expected{return Err("[conflict] 目标已变化，未覆盖".into());}
+    let backup=Some(hidden_sibling(target.parent().unwrap(),"backup",operation_id));
     let mut journal=TransferJournal{schema_version:1,operation_id:operation_id.into(),operation:"copy".into(),source:source.into(),target:target.to_string_lossy().into_owned(),staging:staging.to_string_lossy().into_owned(),backup:backup.as_ref().map(|v|v.to_string_lossy().into_owned()),phase:"stagingReady".into()};
     let log=journal_path(app,"transfer",&journal.operation_id)?;persist_new_json(&log,&journal)?;
     if let Some(backup)=&backup {
         journal.phase="backingUpTarget".into();persist_json(&log,&journal)?;
         rename_without_replacing(target,backup)?;
-        if revision(backup).ok().as_deref()!=expected {
+        if revision(backup).ok().as_deref()!=Some(expected) {
             let restore=rename_without_replacing(backup,target);
             if restore.is_ok(){let _=std::fs::remove_file(&log);}
             return Err(format!("[conflict] 目标身份已变化，未覆盖；恢复结果：{restore:?}"));

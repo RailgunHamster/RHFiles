@@ -1,5 +1,6 @@
 //! Native, bounded streaming between local files and identity-bound group paths.
 //! Renderer code never receives server credentials or supplies an HTTP endpoint.
+use axum::body::Bytes;
 use crate::types::CancelFlag;
 use rhfiles_service::connection::{
     file_revision, DevicePath, Download, DownloadBlock, DownloadOptions, FileLease, FileRequest, FileResponse,
@@ -18,10 +19,9 @@ mod jobs;
 #[path = "device_work.rs"]
 mod work;
 
-const CHUNK: usize = 1024 * 1024;
-const UPLOAD_CHUNK: usize = 8 * CHUNK;
+const CHUNK: usize = 512 * 1024;
 static FILE_SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
-    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)));
+    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(8)));
 fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v[k].as_str()
         .filter(|s| !s.is_empty())
@@ -160,6 +160,17 @@ async fn request(path: &DevicePath, op: FileRequest) -> Result<FileResponse, Str
         .file_request(&path.group, &path.peer, op)
         .await
 }
+async fn capabilities_for(path: &DevicePath) -> Result<Value, String> {
+    let connector = crate::device_groups::connector()?;
+    if let Some(cap) = connector.cached_capabilities(&path.group, &path.peer) {
+        return Ok(cap);
+    }
+    connector
+        .file_request(&path.group, &path.peer, FileRequest::Capabilities)
+        .await?
+        .json(65536)
+        .await
+}
 fn local_handle(path: &Path) -> Result<std::fs::File, String> {
     let mut part = PathBuf::new();
     for component in path.components() {
@@ -239,6 +250,39 @@ async fn optional(path: &Location) -> Result<Option<Snapshot>, String> {
         Ok(v) => Ok(Some(v)),
         Err(e) if e.starts_with("[not_found]") => Ok(None),
         Err(e) => Err(e),
+    }
+}
+fn snapshot_from_listing(entry: &Value) -> Result<Snapshot, String> {
+    Ok(Snapshot {
+        directory: entry["is_dir"].as_bool().ok_or("Invalid remote type")?,
+        size: entry["size"].as_u64().ok_or("Invalid remote size")?,
+        revision: field(entry, "remote_revision")?.into(),
+        read_revision: None,
+        link_revision: entry["remote_mutation_revision"]
+            .as_str()
+            .map(str::to_owned),
+    })
+}
+async fn children_with_snapshots(path: &Location) -> Result<Vec<(Location, Option<Snapshot>)>, String> {
+    match path {
+        Location::Remote(p) => crate::device_fs::listing_fresh(p)
+            .await?
+            .iter()
+            .map(|v| Ok((Location::parse(field(v, "path")?)?, Some(snapshot_from_listing(v)?))))
+            .collect(),
+        Location::Local(p) => {
+            local_handle(p)?;
+            let mut out = Vec::new();
+            let mut dir = tokio::fs::read_dir(p).await.map_err(|e| e.to_string())?;
+            while let Some(entry) = dir.next_entry().await.map_err(|e| e.to_string())? {
+                if out.len() >= 100000 {
+                    return Err("[too_large] 单目录超过十万项".into());
+                }
+                out.push((Location::Local(entry.path()), None));
+            }
+            out.sort_by_key(|(loc, _)| loc.text());
+            Ok(out)
+        }
     }
 }
 async fn children(path: &Location) -> Result<Vec<Location>, String> {
@@ -329,11 +373,15 @@ struct Progress<'a> {
     done: u64,
     started: Instant,
     last: Instant,
+    last_emit_bytes: u64,
+    smoothed_speed: f64,
+    transfer_started: Option<Instant>,
     history: bool,
     exclusive_target: bool,
     history_sources: Option<std::collections::HashMap<String, String>>,
     download_options: DownloadOptions,
     shared_bytes: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    shared_done: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     silent: bool,
     saving: bool,
     editing: bool,
@@ -351,11 +399,39 @@ impl Progress<'_> {
     }
     fn emit(&mut self, status: &str, current: &Location, force: bool) {
         if self.silent { return; }
-        if !force && self.last.elapsed() < Duration::from_millis(100) {
+        let now = Instant::now();
+        let interval = now.duration_since(self.last).as_secs_f64();
+        if !force && interval < 0.1 {
             return;
         }
-        self.last = Instant::now();
-        let elapsed = self.started.elapsed().as_secs_f64();
+        let measuring = !matches!(status, "calculating" | "preparing");
+        if measuring && self.transfer_started.is_none() {
+            self.transfer_started = Some(now);
+            self.last_emit_bytes = self.bytes;
+        } else if measuring && interval > 0.0 {
+            let sample = self.bytes.saturating_sub(self.last_emit_bytes) as f64 / interval;
+            self.smoothed_speed = if self.smoothed_speed > 0.0 {
+                self.smoothed_speed * 0.72 + sample * 0.28
+            } else {
+                sample
+            };
+        }
+        self.last = now;
+        self.last_emit_bytes = self.bytes;
+        let elapsed = self
+            .transfer_started
+            .unwrap_or(self.started)
+            .elapsed()
+            .as_secs_f64();
+        let speed = if !measuring {
+            0
+        } else if self.smoothed_speed > 0.0 {
+            self.smoothed_speed.max(0.0) as u64
+        } else if elapsed > 0.0 {
+            (self.bytes as f64 / elapsed) as u64
+        } else {
+            0
+        };
         let percentage = if status == "complete" {
             100.0
         } else if self.total > 0 {
@@ -364,29 +440,41 @@ impl Progress<'_> {
             (self.done as f64 / self.items.max(1) as f64 * 100.0).min(99.0)
         };
         let shown=if self.saving{Location::parse(&self.dest).unwrap_or_else(|_|current.clone())}else{current.clone()};
-        let _=self.app.emit("op-progress",json!({"operationId":self.id,"operation":self.operation,"src":self.src,"dest":self.dest,"currentPath":shown.text(),"currentName":shown.leaf().unwrap_or_default(),"bytesTransferred":self.bytes,"totalBytes":self.total,"entriesCompleted":self.done,"totalEntries":self.items,"percentage":percentage.round() as u32,"speed":if elapsed>0.0{(self.bytes as f64/elapsed) as u64}else{0},"elapsedSeconds":elapsed,"status":status}));
+        let _=self.app.emit("op-progress",json!({"operationId":self.id,"operation":self.operation,"src":self.src,"dest":self.dest,"currentPath":shown.text(),"currentName":shown.leaf().unwrap_or_default(),"bytesTransferred":self.bytes,"totalBytes":self.total,"entriesCompleted":self.done,"totalEntries":self.items,"percentage":percentage.round() as u32,"speed":speed,"elapsedSeconds":elapsed,"status":status}));
     }
     fn advance(&mut self, bytes: u64) {
         self.bytes += bytes;
         if let Some(shared) = &self.shared_bytes { shared.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed); }
     }
-    fn fork(&self, bytes: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+    fn complete_item(&mut self) {
+        self.done += 1;
+        if let Some(shared) = &self.shared_done { shared.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    }
+    fn fork(
+        &self,
+        bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        done: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) -> Self {
         Self { saving:self.saving, editing:self.editing, app:self.app, cancel:self.cancel, leases:self.leases.clone(), id:self.id.clone(), operation:self.operation.clone(),
             src:self.src.clone(), dest:self.dest.clone(), total:self.total, bytes:0, items:self.items, done:0,
-            started:self.started, last:self.last, history:self.history, exclusive_target:self.exclusive_target,
-            history_sources:None, download_options:self.download_options, shared_bytes:Some(bytes), silent:true }
+            started:self.started, last:self.last, last_emit_bytes:0, smoothed_speed:0.0, transfer_started:self.transfer_started,
+            history:self.history, exclusive_target:self.exclusive_target,
+            history_sources:None, download_options:self.download_options, shared_bytes:Some(bytes), shared_done:done, silent:true }
     }
 }
 enum Reader {
     Local(tokio::fs::File),
     Remote {
         response: FileResponse,
-        pending: Vec<u8>,
+        pending: Bytes,
         offset: usize,
     },
     Ranges { reader: Download, pending: Option<DownloadBlock>, offset: usize },
 }
 impl Reader {
+    fn is_ranges(&self) -> bool {
+        matches!(self, Self::Ranges { .. })
+    }
     async fn open(path: &Location, stamp: &Snapshot, options: DownloadOptions) -> Result<Self, String> {
         match path {
             Location::Local(p) => {
@@ -398,13 +486,24 @@ impl Reader {
             }
             Location::Remote(p) => {
                 let connector = crate::device_groups::connector()?;
-                let cap = request(p, FileRequest::Capabilities).await?.json(65536).await?;
-                if stamp.size > 0 && stamp.read_revision.is_some() && cap["features"].as_array().is_some_and(|v| v.iter().any(|f| f == "versioned-ranges-sha256")) {
-                    let revision=stamp.read_revision.clone().expect("checked read revision");
-                    return Ok(Self::Ranges { reader: Download::open(connector, p.clone(), stamp.size, revision, options).await?, pending: None, offset: 0 });
+                let cap = capabilities_for(p).await?;
+                let supports_ranges = cap["features"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|f| f == "versioned-ranges-sha256"));
+                if stamp.size > 0 && supports_ranges {
+                    let revision = if let Some(rev) = stamp.read_revision.clone() {
+                        Some(rev)
+                    } else if stamp.size > rhfiles_service::connection::SEGMENT_BYTES as u64 {
+                        snapshot(path).await?.read_revision
+                    } else {
+                        None
+                    };
+                    if let Some(revision) = revision {
+                        return Ok(Self::Ranges { reader: Download::open(connector, p.clone(), stamp.size, revision, options).await?, pending: None, offset: 0 });
+                    }
                 }
-                // Older peers retain the continuous stream path; never pretend
-                // they support version-bound parallelism or selective repair.
+                // Older peers or small files use the continuous stream path; never
+                // pretend they support version-bound parallelism or selective repair.
                 Ok(Self::Remote {
                 response: request(
                     p,
@@ -414,16 +513,16 @@ impl Reader {
                     },
                 )
                 .await?,
-                pending: Vec::new(),
+                pending: Bytes::new(),
                 offset: 0,
                 })
             },
         }
     }
     async fn next(&mut self, p: &Progress<'_>) -> Result<Vec<u8>, String> {
-        self.next_sized(p, CHUNK).await
+        self.next_bytes(p, CHUNK).await.map(|b| b.to_vec())
     }
-    async fn next_sized(&mut self, p: &Progress<'_>, limit: usize) -> Result<Vec<u8>, String> {
+    async fn next_bytes(&mut self, p: &Progress<'_>, limit: usize) -> Result<Bytes, String> {
         p.check()?;
         match self {
             Self::Ranges { reader, pending, offset } => {
@@ -438,9 +537,12 @@ impl Reader {
                     }
                     *offset = 0;
                 }
-                let Some(block) = pending else { return Ok(Vec::new()); };
+                let Some(block) = pending else { return Ok(Bytes::new()); };
+                if *offset == 0 && limit >= block.bytes.len() {
+                    return Ok(pending.take().unwrap().bytes);
+                }
                 let end = (*offset + limit).min(block.bytes.len());
-                let bytes = block.bytes.slice(*offset..end).to_vec();
+                let bytes = block.bytes.slice(*offset..end);
                 *offset = end;
                 Ok(bytes)
             }
@@ -448,7 +550,7 @@ impl Reader {
                 let mut data = vec![0; limit];
                 let n = file.read(&mut data).await.map_err(|e| e.to_string())?;
                 data.truncate(n);
-                Ok(data)
+                Ok(Bytes::from(data))
             }
             Self::Remote {
                 response,
@@ -465,30 +567,24 @@ impl Reader {
                     let chunk = tokio::time::timeout(Duration::from_secs(30), read)
                         .await
                         .map_err(|_| "[timed_out] 读取 30 秒没有数据，已停止，未重放")??;
-                    *pending = chunk.map(|v| v.to_vec()).unwrap_or_default();
+                    *pending = chunk.unwrap_or_default();
                     *offset = 0;
-                    if pending.len() > 8 * CHUNK {
+                    if pending.len() > 8 * 1024 * 1024 {
                         return Err("[too_large] 远端单块超过安全上限".into());
                     }
                 }
+                if pending.is_empty() {
+                    return Ok(Bytes::new());
+                }
+                if *offset == 0 && limit >= pending.len() {
+                    return Ok(std::mem::take(pending));
+                }
                 let end = (*offset + limit).min(pending.len());
-                let data = pending[*offset..end].to_vec();
+                let data = pending.slice(*offset..end);
                 *offset = end;
                 Ok(data)
             }
         }
-    }
-    async fn upload_chunk(&mut self, p: &Progress<'_>, remaining: u64) -> Result<Vec<u8>, String> {
-        // Network frames are not upload records. Coalesce tiny TLS frames into
-        // one durable 8 MiB tus acknowledgement, without changing its contract.
-        let capacity=remaining.min(UPLOAD_CHUNK as u64) as usize;
-        let mut buffer = Vec::with_capacity(capacity);
-        while buffer.len() < capacity {
-            let data = self.next_sized(p, (capacity - buffer.len()).min(CHUNK)).await?;
-            if data.is_empty() { break; }
-            buffer.extend_from_slice(&data);
-        }
-        Ok(buffer)
     }
     async fn open_checked(path: &Location, stamp: &Snapshot, p: &Progress<'_>) -> Result<Self, String> {
         let opening = Self::open(path, stamp, p.download_options);
@@ -527,6 +623,7 @@ async fn copy_file(
         }
     };
     let mut input = Reader::open_checked(source, stamp, progress).await?;
+    progress.transfer_started.get_or_insert_with(Instant::now);
     let committed;
     match target {
         Location::Local(path) => {
@@ -537,10 +634,11 @@ async fn copy_file(
                 .tempfile_in(parent)
                 .map_err(|e| e.to_string())?;
             let (file, temp) = staged.into_parts();
-            let mut output = tokio::fs::File::from_std(file);
+            let mut output =
+                tokio::io::BufWriter::with_capacity(2 * 1024 * 1024, tokio::fs::File::from_std(file));
             let mut count = 0u64;
             loop {
-                let data = input.next(progress).await?;
+                let data = input.next_bytes(progress, 8 * CHUNK).await?;
                 if data.is_empty() {
                     break;
                 }
@@ -548,15 +646,21 @@ async fn copy_file(
                 if count > stamp.size {
                     return Err("[conflict] 源文件长度已变化".into());
                 }
-                output.write_all(&data).await.map_err(|e| e.to_string())?;
-                progress.advance(data.len() as u64);
-                progress.emit("running", source, false);
+                for piece in data.chunks(CHUNK) {
+                    output.write_all(piece).await.map_err(|e| e.to_string())?;
+                    progress.advance(piece.len() as u64);
+                    progress.emit("running", source, false);
+                }
             }
             if count != stamp.size {
                 return Err("[response_interrupted] 文件长度不完整，未发布目标".into());
             }
-            verify_source(source, stamp).await?;
+            if !input.is_ranges() {
+                verify_source(source, stamp).await?;
+            }
             progress.check()?;
+            output.flush().await.map_err(|e| e.to_string())?;
+            let output = output.into_inner();
             output.sync_all().await.map_err(|e| e.to_string())?;
             let output = output.into_std().await;
             crate::file_ops::commit_remote_download(
@@ -576,10 +680,16 @@ async fn copy_file(
             });
         }
         Location::Remote(final_path) => {
-            let conditional = if existing.is_some_and(|old| progress.editing || old.link_revision.is_some()) {
-                let cap = request(final_path, FileRequest::Capabilities).await?.json(65536).await?;
-                cap["features"].as_array().is_some_and(|features| features.iter().any(|v|v=="conditional-uploads"))
-            } else { false };
+            let cap = capabilities_for(final_path).await?;
+            let has_feature = |name: &str| {
+                cap["features"]
+                    .as_array()
+                    .is_some_and(|features| features.iter().any(|v| v == name))
+            };
+            let conditional = existing
+                .is_some_and(|old| progress.editing || old.link_revision.is_some())
+                && has_feature("conditional-uploads");
+            let direct = has_feature("direct-stream-upload");
             if existing.is_some() && !conditional {
                 require_checked(final_path, true, true).await?;
             }
@@ -594,99 +704,70 @@ async fn copy_file(
             } else {
                 final_path.clone()
             };
-            let created = request(
-                &actual,
-                FileRequest::UploadCreate {
-                    path: actual.path.clone(),
-                    length: stamp.size,
-                    revision: existing.filter(|_|conditional).map(|old|old.revision.clone()),
-                },
-            )
-            .await?;
-            let mut revision = created
-                .response
-                .headers()
-                .get("Upload-Revision")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
-            let location = created
-                .response
-                .headers()
-                .get("Location")
-                .and_then(|v| v.to_str().ok())
-                .ok_or("[invalid_response] 缺少上传标识")?;
-            let id = location
-                .strip_prefix("/api/v1/uploads/")
-                .filter(|v| {
-                    !v.is_empty()
-                        && v.len() <= 128
-                        && v.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                })
-                .ok_or("[invalid_response] 上传标识越界")?
-                .to_string();
+            let edit_revision = existing.filter(|_| conditional).map(|old| old.revision.clone());
+            let connector = crate::device_groups::connector()?;
             let mut uploaded_revision = None;
-            let result = async {
-                let mut count = 0u64;
-                let mut prepared = Some(input.upload_chunk(progress, stamp.size).await?);
-                loop {
-                    let data = prepared.take().unwrap_or_default();
-                    if data.is_empty() {
-                        break;
-                    }
-                    let next = count + data.len() as u64;
-                    if next > stamp.size {
-                        return Err("[conflict] 源文件长度已变化".to_string());
-                    }
-                    if next == stamp.size {
-                        if !input.next(progress).await?.is_empty() {
+            let revision = if direct {
+                let (tx, rx) =
+                    tokio::sync::mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(4);
+                let body_stream = futures_util::stream::unfold(rx, |mut rx| async move {
+                    rx.recv().await.map(|item| (item, rx))
+                });
+                let producer = async {
+                    let mut count = 0u64;
+                    let result = async {
+                        while count < stamp.size {
+                            progress.check()?;
+                            let data = input.next_bytes(progress, CHUNK).await?;
+                            if data.is_empty() {
+                                break;
+                            }
+                            let next = count + data.len() as u64;
+                            if next > stamp.size {
+                                return Err("[conflict] 源文件长度已变化".to_string());
+                            }
+                            let len = data.len() as u64;
+                            if tx.send(Ok(data)).await.is_err() {
+                                return Ok(());
+                            }
+                            count = next;
+                            progress.advance(len);
+                            progress.emit("running", source, false);
+                        }
+                        if count != stamp.size {
+                            return Err("[response_interrupted] 源数据不完整".into());
+                        }
+                        if !input.next_bytes(progress, 1).await?.is_empty() {
                             return Err("[conflict] 源文件长度增加，未提交".into());
                         }
                         verify_source(source, stamp).await?;
+                        progress.check()?;
+                        Ok::<(), String>(())
                     }
-                    progress.check()?;
-                    let sending = request(
-                        &actual,
-                        FileRequest::UploadAppend {
-                            id: id.clone(),
-                            offset: count,
-                            bytes: data,
-                        },
-                    );
-                    // Exactly one lookahead buffer. Reading overlaps sending,
-                    // but tus writes remain sequential and are never replayed.
-                    let (response, lookahead) = tokio::join!(sending, async {
-                        if next < stamp.size { input.upload_chunk(progress, stamp.size-next).await.map(Some) } else { Ok(None) }
-                    });
-                    let response = response?;
-                    prepared = lookahead?;
-                    if next == stamp.size {
-                        revision = response
-                            .response
-                            .headers()
-                            .get("Upload-Revision")
-                            .and_then(|v| v.to_str().ok())
-                            .map(str::to_owned);
+                    .await;
+                    if let Err(err) = &result {
+                        let _ = tx.send(Err(std::io::Error::other(err.clone()))).await;
                     }
-                    if response
-                        .response
-                        .headers()
-                        .get("Upload-Offset")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse::<u64>().ok())
-                        != Some(next)
-                    {
-                        return Err("[invalid_response] 上传偏移不一致，未重放".into());
-                    }
-                    progress.advance(next - count);
-                    count = next;
-                    progress.emit("running", source, false);
-                }
-                if count != stamp.size {
-                    return Err("[response_interrupted] 源数据不完整".into());
-                }
-                verify_source(source, stamp).await?;
-                progress.check()?;
+                    drop(tx);
+                    result
+                };
+                let sender = connector.upload_direct_stream(
+                    &actual.group,
+                    &actual.peer,
+                    &actual.path,
+                    stamp.size,
+                    edit_revision.as_deref(),
+                    body_stream,
+                );
+                let (prod_res, send_res) = tokio::join!(producer, sender);
+                prod_res?;
+                let response = send_res?;
+                let revision = response
+                    .response
+                    .headers()
+                    .get("Upload-Revision")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
                 if let Some(previous) = existing.filter(|_| !conditional) {
                     let written = if let Some(revision) = &revision {
                         Snapshot {
@@ -700,44 +781,198 @@ async fn copy_file(
                         snapshot(&Location::Remote(actual.clone())).await?
                     };
                     uploaded_revision = Some(written.revision.clone());
-                    checked(
+                    if let Err(error) = checked(
                         &actual,
                         Some(final_path),
                         &written.revision,
                         Some(&previous.revision),
                     )
-                    .await?;
+                    .await
+                    {
+                        let mut error = error;
+                        if let Some(revision) = uploaded_revision
+                            .filter(|_| progress.leases.iter().all(|lease| lease.check().is_ok()))
+                        {
+                            if let Err(e) = checked(&actual, None, &revision, None).await {
+                                if !e.starts_with("[not_found]") {
+                                    error = format!(
+                                        "{error}; 完整暂存副本可能保留于 {}: {e}",
+                                        actual.uri()
+                                    );
+                                }
+                            }
+                        }
+                        return Err(error);
+                    }
                 }
-                Ok::<(), String>(())
-            }
-            .await;
-            // Cancelling this upload never deletes a published destination.
-            let cleanup = if progress.leases.iter().any(|lease| lease.check().is_err()) {
-                Err("[authorization_revoked] 已停止，未再用新的授权清理旧任务".into())
+                revision
             } else {
-                request(&actual, FileRequest::UploadCancel { id }).await
-            };
-            if let Err(mut error) = result {
-                if let Some(revision) = uploaded_revision
-                    .filter(|_| progress.leases.iter().all(|lease| lease.check().is_ok()))
-                {
-                    if let Err(e) = checked(&actual, None, &revision, None).await {
-                        if !e.starts_with("[not_found]") {
-                            error =
-                                format!("{error}; 完整暂存副本可能保留于 {}: {e}", actual.uri());
+                let created = request(
+                    &actual,
+                    FileRequest::UploadCreate {
+                        path: actual.path.clone(),
+                        length: stamp.size,
+                        revision: edit_revision,
+                    },
+                )
+                .await?;
+                let mut revision = created
+                    .response
+                    .headers()
+                    .get("Upload-Revision")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let location = created
+                    .response
+                    .headers()
+                    .get("Location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or("[invalid_response] 缺少上传标识")?;
+                let id = location
+                    .strip_prefix("/api/v1/uploads/")
+                    .filter(|v| {
+                        !v.is_empty()
+                            && v.len() <= 128
+                            && v.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                    })
+                    .ok_or("[invalid_response] 上传标识越界")?
+                    .to_string();
+                let result = async {
+                    if stamp.size == 0 {
+                        if !input.next_bytes(progress, 1).await?.is_empty() {
+                            return Err("[conflict] 源文件长度增加，未提交".into());
+                        }
+                        verify_source(source, stamp).await?;
+                        progress.check()?;
+                    } else {
+                        let (tx, rx) = tokio::sync::mpsc::channel::<
+                            std::result::Result<Bytes, std::io::Error>,
+                        >(4);
+                        let body_stream = futures_util::stream::unfold(rx, |mut rx| async move {
+                            rx.recv().await.map(|item| (item, rx))
+                        });
+                        let producer = async {
+                            let mut count = 0u64;
+                            let result = async {
+                                while count < stamp.size {
+                                    progress.check()?;
+                                    let data = input.next_bytes(progress, CHUNK).await?;
+                                    if data.is_empty() {
+                                        break;
+                                    }
+                                    let next = count + data.len() as u64;
+                                    if next > stamp.size {
+                                        return Err("[conflict] 源文件长度已变化".to_string());
+                                    }
+                                    let len = data.len() as u64;
+                                    if tx.send(Ok(data)).await.is_err() {
+                                        return Ok(());
+                                    }
+                                    count = next;
+                                    progress.advance(len);
+                                    progress.emit("running", source, false);
+                                }
+                                if count != stamp.size {
+                                    return Err("[response_interrupted] 源数据不完整".into());
+                                }
+                                if !input.next_bytes(progress, 1).await?.is_empty() {
+                                    return Err("[conflict] 源文件长度增加，未提交".into());
+                                }
+                                verify_source(source, stamp).await?;
+                                progress.check()?;
+                                Ok::<(), String>(())
+                            }
+                            .await;
+                            if let Err(err) = &result {
+                                let _ = tx.send(Err(std::io::Error::other(err.clone()))).await;
+                            }
+                            drop(tx);
+                            result
+                        };
+                        let sender = connector.upload_append_stream(
+                            &actual.group,
+                            &actual.peer,
+                            &id,
+                            0,
+                            stamp.size,
+                            body_stream,
+                        );
+                        let (prod_res, send_res) = tokio::join!(producer, sender);
+                        prod_res?;
+                        let response = send_res?;
+                        revision = response
+                            .response
+                            .headers()
+                            .get("Upload-Revision")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        if response
+                            .response
+                            .headers()
+                            .get("Upload-Offset")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|v| v.parse::<u64>().ok())
+                            != Some(stamp.size)
+                        {
+                            return Err("[invalid_response] 上传偏移不一致，未重放".into());
                         }
                     }
-                } else if existing.is_some() && !conditional {
-                    error = format!("{error}; 若有完整暂存副本，其路径为 {}", actual.uri());
+                    if let Some(previous) = existing.filter(|_| !conditional) {
+                        let written = if let Some(revision) = &revision {
+                            Snapshot {
+                                directory: false,
+                                size: stamp.size,
+                                revision: revision.clone(),
+                                read_revision: None,
+                                link_revision: None,
+                            }
+                        } else {
+                            snapshot(&Location::Remote(actual.clone())).await?
+                        };
+                        uploaded_revision = Some(written.revision.clone());
+                        checked(
+                            &actual,
+                            Some(final_path),
+                            &written.revision,
+                            Some(&previous.revision),
+                        )
+                        .await?;
+                    }
+                    Ok::<(), String>(())
                 }
-                return Err(match cleanup {
-                    Ok(_) => error,
-                    Err(cleanup) => format!("{error}; 上传暂存清理失败：{cleanup}"),
-                });
-            }
-            if let Err(cleanup) = cleanup {
-                return Err(format!("目标文件已完成，但上传记录清理失败：{cleanup}"));
-            }
+                .await;
+                // Cancelling this upload never deletes a published destination.
+                let cleanup = if progress.leases.iter().any(|lease| lease.check().is_err()) {
+                    Err("[authorization_revoked] 已停止，未再用新的授权清理旧任务".into())
+                } else {
+                    request(&actual, FileRequest::UploadCancel { id }).await
+                };
+                if let Err(mut error) = result {
+                    if let Some(revision) = uploaded_revision
+                        .filter(|_| progress.leases.iter().all(|lease| lease.check().is_ok()))
+                    {
+                        if let Err(e) = checked(&actual, None, &revision, None).await {
+                            if !e.starts_with("[not_found]") {
+                                error = format!(
+                                    "{error}; 完整暂存副本可能保留于 {}: {e}",
+                                    actual.uri()
+                                );
+                            }
+                        }
+                    } else if existing.is_some() && !conditional {
+                        error = format!("{error}; 若有完整暂存副本，其路径为 {}", actual.uri());
+                    }
+                    return Err(match cleanup {
+                        Ok(_) => error,
+                        Err(cleanup) => format!("{error}; 上传暂存清理失败：{cleanup}"),
+                    });
+                }
+                if let Err(cleanup) = cleanup {
+                    return Err(format!("目标文件已完成，但上传记录清理失败：{cleanup}"));
+                }
+                revision
+            };
             committed = revision.map(|revision| Snapshot {
                 directory: false,
                 size: stamp.size,
@@ -747,6 +982,7 @@ async fn copy_file(
             });
         }
     }
+    progress.complete_item();
     Ok(committed)
 }
 async fn remove_source(
@@ -851,14 +1087,17 @@ async fn transfer(
         }
     }
     let mut plan = Vec::new();
-    let mut queue = std::collections::VecDeque::from([(source.clone(), target.clone(), 0usize)]);
+    let mut queue = std::collections::VecDeque::from([(source.clone(), target.clone(), None::<Snapshot>, 0usize)]);
     progress.emit("calculating", &source, true);
-    while let Some((src, dest, depth)) = queue.pop_front() {
+    while let Some((src, dest, pre_stamp, depth)) = queue.pop_front() {
         progress.check()?;
         if depth > 256 || plan.len() >= 100000 {
             return Err("[too_large] 传输超过十万项或 256 层，未写入目标".into());
         }
-        let stamp = snapshot(&src).await?;
+        let stamp = match pre_stamp {
+            Some(s) => s,
+            None => snapshot(&src).await?,
+        };
         if moving && stamp.link_revision.is_some() {
             return Err("[unsupported] 链接只能在同一共享内移动".into());
         }
@@ -871,12 +1110,12 @@ async fn transfer(
             }
         }
         if stamp.directory {
-            for child in children(&src).await? {
+            for (child, child_stamp) in children_with_snapshots(&src).await? {
                 if queue.len() + plan.len() >= 100000 {
                     return Err("[too_large] 传输超过十万项，未写入目标".into());
                 }
                 let next = dest.child(&child.leaf()?)?;
-                queue.push_back((child, next, depth + 1));
+                queue.push_back((child, next, child_stamp, depth + 1));
             }
         } else {
             progress.total = progress
@@ -890,9 +1129,29 @@ async fn transfer(
     progress.items = plan.len() as u64;
     // Preflight every conflict before publishing anything. Directories merge,
     // never replace, even when overwrite=true was chosen for regular files.
-    let mut targets = Vec::new();
+    let mut targets = Vec::with_capacity(plan.len());
+    let mut absent_dirs: Vec<Location> = Vec::new();
+    let mut remote_dir_cache: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, Snapshot>,
+    > = std::collections::HashMap::new();
     for (_, target, stamp) in &plan {
-        let old = optional(target).await?;
+        progress.check()?;
+        let old = if absent_dirs.iter().any(|dir| dir.contains(target)) {
+            None
+        } else if let Location::Remote(_) = target {
+            if let Some(cached) = target
+                .parent()
+                .ok()
+                .and_then(|parent| remote_dir_cache.get(&parent.text()))
+            {
+                cached.get(&target.text()).cloned()
+            } else {
+                optional(target).await?
+            }
+        } else {
+            optional(target).await?
+        };
         if progress.exclusive_target && old.is_some() {
             return Err("[conflict] 撤销或重做的目标已出现新对象，未合并或覆盖".into());
         }
@@ -905,6 +1164,15 @@ async fn transfer(
             if old.directory != stamp.directory || !old.directory && !overwrite {
                 return Err("[conflict] 目标已存在，未覆盖；请选择替换文件、跳过或保留两者".into());
             }
+            if old.directory && matches!(target, Location::Remote(_)) {
+                if let Ok(entries) = children_with_snapshots(target).await {
+                    let map = entries
+                        .into_iter()
+                        .filter_map(|(loc, snap)| snap.map(|s| (loc.text(), s)))
+                        .collect();
+                    remote_dir_cache.insert(target.text(), map);
+                }
+            }
             if !old.directory {
                 if let Location::Remote(path) = target {
                     if !progress.editing && old.link_revision.is_none() {
@@ -912,38 +1180,71 @@ async fn transfer(
                     }
                 }
             }
+        } else if stamp.directory {
+            absent_dirs.push(target.clone());
         }
         targets.push(old);
     }
     progress.emit("preparing", &source, true);
-    let mut output_stamps = Vec::new();
+    progress.transfer_started = Some(Instant::now());
+    let mut output_stamps = Vec::with_capacity(plan.len());
     let mut index = 0;
     while index < plan.len() {
         let (src, dest, stamp) = &plan[index];
         progress.check()?;
-        if index + 1 < plan.len() && !stamp.directory && stamp.size <= 4 * CHUNK as u64 && targets[index].is_none()
-            && !plan[index+1].2.directory && plan[index+1].2.size <= 4 * CHUNK as u64 && targets[index+1].is_none() {
-            // Only independent new small files run together. All directory
-            // creation, conflict decisions, cleanup and history stay ordered.
-            let shared = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let base = progress.bytes;
-            let mut first = progress.fork(shared.clone());
-            let mut second = progress.fork(shared.clone());
-            let (src2, dest2, stamp2) = &plan[index+1];
-            let copies = async { tokio::join!(copy_file(src,dest,stamp,None,&mut first),copy_file(src2,dest2,stamp2,None,&mut second)) };
-            tokio::pin!(copies);
+        let mut end = index;
+        let mut has_large = false;
+        while end < plan.len() && !plan[end].2.directory && targets[end].is_none() {
+            if plan[end].2.size > 8 * 1024 * 1024 {
+                has_large = true;
+            }
+            end += 1;
+        }
+        if end - index >= 2 {
+            use futures_util::StreamExt;
+            let shared_bytes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let shared_done = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let base_bytes = progress.bytes;
+            let base_done = progress.done;
+            let concurrency = if has_large { 3 } else { 6 };
+            let batch_len = end - index;
+            let batch_items = (index..end)
+                .map(|i| {
+                    let mut child_progress =
+                        progress.fork(shared_bytes.clone(), Some(shared_done.clone()));
+                    let (s, d, st) = &plan[i];
+                    async move {
+                        let res = copy_file(s, d, st, None, &mut child_progress).await;
+                        (i - index, res)
+                    }
+                })
+                .collect::<Vec<_>>();
+            let run_batch = async {
+                let mut results = vec![None; batch_len];
+                let mut stream = futures_util::stream::iter(batch_items).buffer_unordered(concurrency);
+                while let Some((slot, outcome)) = stream.next().await {
+                    results[slot] = Some(outcome?);
+                }
+                Ok::<Vec<Option<Snapshot>>, String>(
+                    results.into_iter().map(Option::unwrap).collect(),
+                )
+            };
+            tokio::pin!(run_batch);
             let results = loop {
                 tokio::select! {
-                    result = &mut copies => break result,
+                    result = &mut run_batch => break result,
                     _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                        progress.bytes = base + shared.load(std::sync::atomic::Ordering::Relaxed);
+                        progress.bytes = base_bytes + shared_bytes.load(std::sync::atomic::Ordering::Relaxed);
+                        progress.done = base_done + shared_done.load(std::sync::atomic::Ordering::Relaxed);
                         progress.emit("running", src, false);
                     }
                 }
             };
-            progress.bytes = base + shared.load(std::sync::atomic::Ordering::Relaxed);
-            output_stamps.push(results.0?); output_stamps.push(results.1?);
-            progress.done += 2; progress.emit("running", src2, false); index += 2;
+            progress.bytes = base_bytes + shared_bytes.load(std::sync::atomic::Ordering::Relaxed);
+            progress.done = base_done + shared_done.load(std::sync::atomic::Ordering::Relaxed);
+            output_stamps.extend(results?);
+            progress.emit("running", &plan[end - 1].0, false);
+            index = end;
             continue;
         }
         if stamp.directory {
@@ -969,11 +1270,11 @@ async fn transfer(
             } else {
                 None
             });
+            progress.complete_item();
         } else {
             output_stamps
                 .push(copy_file(src, dest, stamp, targets[index].as_ref(), progress).await?);
         }
-        progress.done += 1;
         progress.emit("running", src, false);
         index += 1;
     }
@@ -1019,15 +1320,16 @@ async fn transfer(
             let mut valid = true;
             for ((src, dest, original), written) in plan.iter().zip(output_stamps) {
                 let written = written.unwrap();
-                let now = snapshot(dest).await?;
-                if if written.directory {
-                    !same_identity(&now.revision, &written.revision)
+                let now = if !written.directory {
+                    written
                 } else {
-                    now.revision != written.revision
-                } {
-                    valid = false;
-                    break;
-                }
+                    let fetched = snapshot(dest).await?;
+                    if !same_identity(&fetched.revision, &written.revision) {
+                        valid = false;
+                        break;
+                    }
+                    fetched
+                };
                 entries.push((src.clone(), dest.clone(), original.clone(), now));
             }
             if valid {
@@ -1692,6 +1994,9 @@ pub async fn device_transfer(
         done: 0,
         started: Instant::now(),
         last: Instant::now(),
+        last_emit_bytes: 0,
+        smoothed_speed: 0.0,
+        transfer_started: None,
         history: false,
         exclusive_target: false,
         history_sources: None,
@@ -1699,6 +2004,7 @@ pub async fn device_transfer(
             serde_json::from_value::<DownloadOptions>(options.clone()).map_err(|_| "[invalid_request] 下载配置格式无效")?.validate()?
         } else { DownloadOptions::default() },
         shared_bytes: None,
+        shared_done: None,
         silent: false,
         saving: action=="save_copy",
         editing: false,

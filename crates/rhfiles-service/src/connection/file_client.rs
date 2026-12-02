@@ -565,18 +565,27 @@ impl Connector {
     }
     fn usable_file_route(&self, group: &str, peer: &str) -> Option<Route> {
         let server = member(&self.groups, group, peer).ok()?;
-        self.routes
-            .lock()
-            .ok()?
-            .get(&format!("{group}:{peer}"))
-            .filter(|r| {
-                r.usable
-                    && r.verified.elapsed() < Duration::from_secs(25 * 60)
-                    && r.fingerprint == server.fingerprint
-                    && server.endpoints.contains(&r.endpoint)
-                    && r.network == network(&r.endpoint)
-            })
-            .cloned()
+        let mut routes = self.routes.lock().ok()?;
+        let route = routes.get_mut(&format!("{group}:{peer}"))?;
+        if !route.usable
+            || route.verified.elapsed() >= Duration::from_secs(25 * 60)
+            || route.fingerprint != server.fingerprint
+            || !server.endpoints.contains(&route.endpoint)
+        {
+            return None;
+        }
+        if route.network_checked.elapsed() >= Duration::from_secs(3) {
+            if route.network != network(&route.endpoint) {
+                route.usable = false;
+                return None;
+            }
+            route.network_checked = Instant::now();
+        }
+        Some(route.clone())
+    }
+    pub fn cached_capabilities(&self, group: &str, peer: &str) -> Option<Value> {
+        self.usable_file_route(group, peer)
+            .and_then(|route| route.capabilities)
     }
     fn discard_file_route(&self, group: &str, peer: &str, route: &Route) {
         if let Some(active) = self
@@ -647,6 +656,213 @@ impl Connector {
             start,
         );
         self.record(report);
+    }
+    async fn resolve_route(
+        &self,
+        group: &str,
+        peer: &str,
+        lease: &FileLease,
+    ) -> Result<Route, String> {
+        lease.check()?;
+        if let Some(route) = self.usable_file_route(group, peer) {
+            return Ok(route);
+        }
+        let report = self.connect(group, peer, None, "file_read").await;
+        if report.outcome != "connected" {
+            if report.outcome == "authorization_rejected" {
+                return Err("[unauthorized] 远端拒绝设备组授权，请查看连接诊断；不会继续尝试其他地址".into());
+            }
+            return Err(format!("[{}] 无法连接设备，请查看连接诊断", report.outcome));
+        }
+        self.usable_file_route(group, peer)
+            .ok_or_else(|| "[authorization_revoked] 连接状态已失效".into())
+    }
+    async fn send_stream_upload(
+        &self,
+        group: &str,
+        peer: &str,
+        label: &str,
+        request: RequestBuilder,
+        route: &Route,
+        lease: &FileLease,
+    ) -> Result<FileResponse, String> {
+        let start = Instant::now();
+        let response = request.send().await;
+        lease.check()?;
+        let (success, code) = match &response {
+            Ok(r) => (
+                r.status().is_success(),
+                if r.status().is_success() {
+                    "response_received".into()
+                } else {
+                    format!("http_{}", r.status().as_u16())
+                },
+            ),
+            Err(error) => (
+                false,
+                if format!("{error:?}").contains("identity_mismatch") {
+                    "identity_mismatch"
+                } else if error.is_timeout() {
+                    "response_slow"
+                } else {
+                    "transport_error"
+                }
+                .into(),
+            ),
+        };
+        let elapsed = start.elapsed().as_millis() as u64;
+        let mut report = Report {
+            group: group.into(),
+            peer: peer.into(),
+            trigger: format!("file.{label}"),
+            started_at: now_ms().saturating_sub(elapsed),
+            duration_ms: elapsed,
+            outcome: if success { "connected" } else { "request_failed" }.into(),
+            certainty: if code.starts_with("http_") || success || code == "identity_mismatch" {
+                "confirmed"
+            } else {
+                "unknown"
+            }
+            .into(),
+            endpoint: Some(route.endpoint.clone()),
+            steps: vec![],
+            attempts: 0,
+            remaining_ms: 0,
+            retry_after_ms: 0,
+            route_type: Some(route_type(&route.endpoint).into()),
+        };
+        report.step(
+            &format!("file.{label}"),
+            Some(&route.endpoint),
+            if success { "succeeded" } else { "failed" },
+            &code,
+            start,
+        );
+        self.record(report);
+        let response = response.map_err(|_| {
+            format!(
+                "[{code}] {}；写入结果可能不明，请核对目标，不会自动重放",
+                if code == "identity_mismatch" {
+                    "TLS 或设备身份不符，未发送文件凭据"
+                } else if code == "response_slow" {
+                    "远端响应超时，不能据此判断设备离线"
+                } else {
+                    "网络请求失败"
+                }
+            )
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            if status.as_u16() == 401 {
+                self.discard_file_route(group, peer, route);
+            }
+            let mapped = match status.as_u16() {
+                401 => "unauthorized",
+                403 => "forbidden",
+                404 => "not_found",
+                409 | 412 => "conflict",
+                423 => "locked",
+                413 => "too_large",
+                416 => "range_not_satisfiable",
+                429 => "busy",
+                _ => "remote_error",
+            };
+            return Err(format!(
+                "[{mapped}] 设备返回 HTTP {}，未自动重放操作",
+                status.as_u16()
+            ));
+        }
+        Ok(FileResponse {
+            response,
+            lease: lease.clone(),
+        })
+    }
+    /// Single-request streaming upload (no tus ID or PATCH round-trips).
+    /// Never retried automatically on transport errors.
+    pub async fn upload_direct_stream<S, E>(
+        &self,
+        group: &str,
+        peer: &str,
+        path: &str,
+        length: u64,
+        edit_revision: Option<&str>,
+        body_stream: S,
+    ) -> Result<FileResponse, String>
+    where
+        S: futures_util::Stream<Item = std::result::Result<bytes::Bytes, E>> + Send + 'static,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        validate_path(path)?;
+        if edit_revision.is_some_and(|v| {
+            v.is_empty() || v.len() > 256 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) {
+            return Err("[invalid_request] 编辑版本无效".into());
+        }
+        if length > 1_099_511_627_776 {
+            return Err("[too_large] 上传超过 1 TiB".into());
+        }
+        let lease = self.file_lease(group, peer)?;
+        let route = self.resolve_route(group, peer, &lease).await?;
+        let mut request = route
+            .client
+            .post(format!("{}/api/v1/uploads", route.endpoint))
+            .basic_auth(&route.username, Some(&route.password))
+            .header("X-RHFiles-Link-Operations", "1")
+            .header("X-RHFiles-Finalize", "1")
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", length.to_string())
+            .header("Upload-Metadata", format!("path {}", B64.encode(path)))
+            .header("Content-Type", "application/offset+octet-stream")
+            .header("Content-Length", length.to_string())
+            .timeout(Duration::from_secs(3600))
+            .body(reqwest::Body::wrap_stream(body_stream));
+        if let Some(revision) = edit_revision {
+            request = request.header("If-Match", format!("\"{revision}\""));
+        }
+        self.send_stream_upload(group, peer, "upload.direct", request, &route, &lease)
+            .await
+    }
+    /// Streaming tus PATCH for compatibility with servers lacking direct-stream-upload.
+    /// Never retried automatically on transport errors.
+    pub async fn upload_append_stream<S, E>(
+        &self,
+        group: &str,
+        peer: &str,
+        id: &str,
+        offset: u64,
+        length: u64,
+        body_stream: S,
+    ) -> Result<FileResponse, String>
+    where
+        S: futures_util::Stream<Item = std::result::Result<bytes::Bytes, E>> + Send + 'static,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            return Err("[invalid_request] 上传标识无效".into());
+        }
+        if length > 1_099_511_627_776 {
+            return Err("[too_large] 上传超过 1 TiB".into());
+        }
+        let lease = self.file_lease(group, peer)?;
+        let route = self.resolve_route(group, peer, &lease).await?;
+        let request = route
+            .client
+            .patch(format!("{}/api/v1/uploads/{id}", route.endpoint))
+            .basic_auth(&route.username, Some(&route.password))
+            .header("X-RHFiles-Link-Operations", "1")
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Offset", offset.to_string())
+            .header("Content-Type", "application/offset+octet-stream")
+            .header("Content-Length", length.to_string())
+            .timeout(Duration::from_secs(3600))
+            .body(reqwest::Body::wrap_stream(body_stream));
+        self.send_stream_upload(group, peer, "upload.append", request, &route, &lease)
+            .await
     }
     /// Reads may reacquire a stale connection once before receiving a body.
     /// A submitted mutation is never automatically replayed, even after 401.

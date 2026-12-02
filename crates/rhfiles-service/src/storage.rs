@@ -517,11 +517,19 @@ impl Storage {
         Ok(())
     }
     pub(crate) fn commit_edit(&self,staged:&mut Staged,expected:&str)->Result<()>{
-        self.commit_edit_authorized(staged, expected, || Ok(()))
+        self.commit_edit_inner(staged, expected, false, || Ok(()))
     }
     pub(crate) fn commit_edit_authorized(&self,staged:&mut Staged,expected:&str,authorize:impl FnOnce()->Result<()>)->Result<()>{
+        self.commit_edit_inner(staged, expected, false, authorize)
+    }
+    pub(crate) fn commit_edit_authorized_synced(&self,staged:&mut Staged,expected:&str,authorize:impl FnOnce()->Result<()>)->Result<()>{
+        self.commit_edit_inner(staged, expected, true, authorize)
+    }
+    fn commit_edit_inner(&self,staged:&mut Staged,expected:&str,already_synced:bool,authorize:impl FnOnce()->Result<()>)->Result<()>{
         if staged.committed{return Ok(());}
-        staged.file.sync_all()?;
+        if !already_synced {
+            staged.file.sync_all()?;
+        }
         let revision=crate::connection::file_revision(&staged.file).map_err(|_|Error::new("io_error","无法核对编辑副本身份"))?;
         // This source is our exclusively writable, private staged file, never
         // a URI accepted from a client. Its open handles deny other writers.
@@ -944,6 +952,12 @@ impl Staged {
             return Ok(());
         }
         self.file.sync_all()?;
+        self.commit_synced()
+    }
+    pub(crate) fn commit_synced(&mut self) -> Result<()> {
+        if self.committed {
+            return Ok(());
+        }
         let (parent, leaf) = self.node.location();
         rename_noreplace(
             &self.node.root.staging()?,

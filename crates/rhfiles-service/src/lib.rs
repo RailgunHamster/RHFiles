@@ -62,6 +62,23 @@ fn private_interfaces() -> Result<Vec<std::net::IpAddr>> {
     Ok(addresses)
 }
 
+fn configure_http_server<A: axum_server::Address, Acc>(
+    mut server: axum_server::Server<A, Acc>,
+) -> axum_server::Server<A, Acc> {
+    server
+        .http_builder()
+        .http1()
+        .writev(true)
+        .max_buf_size(1024 * 1024);
+    server
+        .http_builder()
+        .http2()
+        .initial_stream_window_size(8 * 1024 * 1024)
+        .initial_connection_window_size(32 * 1024 * 1024)
+        .max_frame_size(256 * 1024);
+    server
+}
+
 // Local interface enumeration only: no ping, DNS, subnet scan or phone polling.
 // New sockets are ready before signed addresses/announcements change. Existing
 // sessions/uploads are retained; disappearing interfaces stop their listeners.
@@ -112,10 +129,10 @@ fn refresh_desired(
     for (ip, socket) in additions {
         let handle = axum_server::Handle::new();
         let _enter = runtime.enter();
-        let server = axum_server::tls_rustls::from_tcp_rustls(
+        let server = configure_http_server(axum_server::tls_rustls::from_tcp_rustls(
             socket,
             axum_server::tls_rustls::RustlsConfig::from_config(tls.clone()),
-        )?;
+        )?);
         let app = axum::Router::new()
             .fallback(http::dispatch)
             .with_state(state.clone());
@@ -297,7 +314,11 @@ impl Service {
         let flag = running.clone();
         // Separate runtime keeps slow local disk work out of the application UI.
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
+            .worker_threads(
+                std::thread::available_parallelism()
+                    .map(|n| n.get().clamp(4, 16))
+                    .unwrap_or(4),
+            )
             .enable_all()
             .build()?;
         let servers = {
@@ -309,6 +330,7 @@ impl Service {
                         listener,
                         axum_server::tls_rustls::RustlsConfig::from_config(tls.clone()),
                     )
+                    .map(configure_http_server)
                 })
                 .collect::<std::io::Result<Vec<_>>>()?
         };

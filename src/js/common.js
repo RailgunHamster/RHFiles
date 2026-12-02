@@ -1245,7 +1245,7 @@ function loadSettings() {
     autoInstallUpdates: false,
     proxyEnabled: false,
     proxyUrl: '',
-    deviceDownloadParallelism: 2,
+    deviceDownloadParallelism: 4,
     deviceDownloadRateMiB: 0,
     updateSourceMode: 'cnb',
     updateSourceChoiceVersion: 2,

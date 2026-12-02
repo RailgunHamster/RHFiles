@@ -4897,6 +4897,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -5033,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-tauri"
-version = "0.1.136"
+version = "0.1.137"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5092,6 +5093,7 @@ dependencies = [
  "getrandom 0.3.4",
  "if-addrs",
  "rcgen",
+ "ring",
  "rustix",
  "rustls",
  "serde",

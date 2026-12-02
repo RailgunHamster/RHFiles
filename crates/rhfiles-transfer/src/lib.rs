@@ -2,13 +2,13 @@
 //! Inspired by LocalSend's UX, not a claim of LocalSend protocol compatibility.
 pub mod files;
 mod tls;
+use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::{BufReader, BufWriter, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::PathBuf,
     sync::{
@@ -205,7 +205,7 @@ impl Service {
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(50))
+                        std::thread::sleep(Duration::from_millis(10))
                     }
                     Err(_) => break,
                 }
@@ -498,6 +498,7 @@ fn authentication(core: &Core, id: &str, token: &str) -> Result<Arc<Job>> {
 fn handle(core: &Arc<Core>, socket: TcpStream, address: SocketAddr) -> Result<()> {
     // Winsock may inherit nonblocking mode from the listening socket.
     socket.set_nonblocking(false).map_err(failure)?;
+    let _ = socket.set_nodelay(true);
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(failure)?;
@@ -609,7 +610,7 @@ fn receive(core: &Core, job: &Job, id: &str, stream: &mut (impl Read + Write)) -
         .clone()
         .ok_or("未选择接收文件夹")?;
     let stage = files::Staging::new(&destination, &core.data.join("receipts"), id)?;
-    let mut buffer = vec![0; 64 * 1024];
+    let mut buffer = vec![0; 512 * 1024];
     for entry in &job.entries {
         job.check(core)?;
         job.update(|v| v.current = entry.path.clone());
@@ -619,28 +620,29 @@ fn receive(core: &Core, job: &Job, id: &str, stream: &mut (impl Read + Write)) -
             continue;
         }
         fs::create_dir_all(path.parent().ok_or("无效的接收路径")?).map_err(failure)?;
-        let mut file = fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
             .map_err(failure)?;
+        let mut writer = BufWriter::with_capacity(1024 * 1024, file);
         let mut remaining = entry.size;
-        let mut hash = Sha256::new();
+        let mut hash = Context::new(&SHA256);
         while remaining > 0 {
             job.check(core)?;
             let count = buffer.len().min(remaining as usize);
             stream.read_exact(&mut buffer[..count]).map_err(failure)?;
-            file.write_all(&buffer[..count]).map_err(failure)?;
+            writer.write_all(&buffer[..count]).map_err(failure)?;
             hash.update(&buffer[..count]);
             remaining -= count as u64;
             job.update(|v| v.bytes += count as u64);
         }
         let mut expected = [0; 32];
         stream.read_exact(&mut expected).map_err(failure)?;
-        if hash.finalize().as_slice() != expected {
+        if hash.finish().as_ref() != expected {
             return Err("传输校验失败；未保存为完成的文件".into());
         }
-        file.sync_all().map_err(failure)?;
+        writer.flush().map_err(failure)?;
     }
     let done: Value = tls::read_json(stream)?;
     if done["done"] != true {
@@ -734,7 +736,7 @@ fn send(core: &Core, job: &Job, peer: &Peer, paths: Vec<PathBuf>) -> Result<()> 
         v.state = "sending".into();
         v.started = now_ms();
     });
-    let mut buffer = vec![0; 64 * 1024];
+    let mut buffer = vec![0; 512 * 1024];
     for (entry, path) in sources.entries.iter().zip(&sources.paths) {
         job.check(core)?;
         job.update(|v| v.current = entry.path.clone());
@@ -745,24 +747,25 @@ fn send(core: &Core, job: &Job, peer: &Peer, paths: Vec<PathBuf>) -> Result<()> 
         if before.file_type().is_symlink() || !before.is_file() || before.len() != entry.size {
             return Err("来源在扫描后发生变化，已停止".into());
         }
-        let mut file = fs::File::open(path).map_err(failure)?;
+        let file = fs::File::open(path).map_err(failure)?;
+        let mut reader = BufReader::with_capacity(1024 * 1024, file);
         let mut remaining = entry.size;
-        let mut hash = Sha256::new();
+        let mut hash = Context::new(&SHA256);
         while remaining > 0 {
             job.check(core)?;
             let count = buffer.len().min(remaining as usize);
-            file.read_exact(&mut buffer[..count]).map_err(failure)?;
+            reader.read_exact(&mut buffer[..count]).map_err(failure)?;
             stream.write_all(&buffer[..count]).map_err(failure)?;
             hash.update(&buffer[..count]);
             remaining -= count as u64;
             job.update(|v| v.bytes += count as u64);
         }
-        if file.metadata().map_err(failure)?.modified().ok() != before.modified().ok()
+        if reader.get_ref().metadata().map_err(failure)?.modified().ok() != before.modified().ok()
             || fs::metadata(path).map_err(failure)?.len() != entry.size
         {
             return Err("发送期间来源发生变化，接收端会丢弃未完成副本".into());
         }
-        stream.write_all(&hash.finalize()).map_err(failure)?;
+        stream.write_all(hash.finish().as_ref()).map_err(failure)?;
     }
     tls::write_json(&mut stream, &json!({"done":true}))?;
     job.update(|v| v.state = "verifying".into());

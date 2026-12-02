@@ -3,7 +3,7 @@
 function isDevicePath(path){return RHFilesDevicePaths.is(path);}
 function deviceDownloadOptions(){
   const settings=typeof G==='object'&&G.settings||{},streams=Number(settings.deviceDownloadParallelism),rate=Number(settings.deviceDownloadRateMiB);
-  return {parallelism:Number.isInteger(streams)&&streams>=1&&streams<=4?streams:2,bytesPerSecond:Number.isFinite(rate)&&rate>=0&&rate<=1000?Math.round(rate*1048576):0};
+  return {parallelism:Number.isInteger(streams)&&streams>=1&&streams<=4?streams:4,bytesPerSecond:Number.isFinite(rate)&&rate>=0&&rate<=1000?Math.round(rate*1048576):0};
 }
 function setDeviceDownloadSettings(value){
   const streams=Number(value.parallelism),rate=Number(value.rateMiB);

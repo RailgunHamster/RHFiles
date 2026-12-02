@@ -6,13 +6,26 @@ use axum::{
     http::{Request, StatusCode},
     response::{IntoResponse, Response},
 };
-use sha2::{Digest, Sha256};
-use std::{io::SeekFrom, sync::Arc};
+use ring::digest::{Context, SHA256};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    sync::Arc,
+};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub const SEGMENT_SIZE: usize = 8 * 1024 * 1024;
 static READS: std::sync::LazyLock<tokio::sync::Semaphore> =
-    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(8));
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(16));
+
+pub(crate) fn hex_digest(digest: ring::digest::Digest) -> String {
+    use std::fmt::Write;
+    let bytes = digest.as_ref();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
 
 /// Read-only generation includes OS change time. Mutation revisions deliberately
 /// exclude it (capture-by-rename changes it); range repair must not reuse that
@@ -55,8 +68,11 @@ pub(crate) fn read_revision(file: &std::fs::File) -> Result<String> {
         "此平台尚不能提供可靠的源文件读取版本",
     ));
     Ok(format!(
-        "read1-{:x}",
-        Sha256::digest(format!("{identity}:{changed}").as_bytes())
+        "read1-{}",
+        hex_digest(ring::digest::digest(
+            &SHA256,
+            format!("{identity}:{changed}").as_bytes(),
+        ))
     ))
 }
 
@@ -69,8 +85,11 @@ pub(crate) fn authorized_revision(access: &Access, file: &std::fs::File) -> Resu
     let revision = read_revision(file)?;
     let grant = groups.transfer_binding(group, peer)?;
     Ok(format!(
-        "read1-{:x}",
-        Sha256::digest(format!("{revision}:{grant}").as_bytes())
+        "read1-{}",
+        hex_digest(ring::digest::digest(
+            &SHA256,
+            format!("{revision}:{grant}").as_bytes(),
+        ))
     ))
 }
 
@@ -147,24 +166,23 @@ pub(crate) async fn response(
             .map_err(|_| Error::new("busy", "分段读取队列已停止"))?;
         let expected = revision.clone();
         let checked = access.clone();
-        let mut file = tokio::fs::File::from_std(file);
-        file.seek(SeekFrom::Start(start)).await?;
-        let mut data = vec![0; length as usize];
-        for piece in data.chunks_mut(256 * 1024) {
-            access.check(false, false)?;
-            file.read_exact(piece).await?;
-        }
-        let file = file.into_std().await;
-        let data = Bytes::from(data);
-        let hashed = data.clone();
-        let hash = tokio::task::spawn_blocking(move || -> Result<String> {
+        let (data, hash) = tokio::task::spawn_blocking(move || -> Result<(Bytes, String)> {
+            let mut file = file;
+            file.seek(SeekFrom::Start(start))?;
+            let mut data = vec![0; length as usize];
+            let mut hasher = Context::new(&SHA256);
+            for piece in data.chunks_mut(512 * 1024) {
+                checked.check(false, false)?;
+                file.read_exact(piece)?;
+                hasher.update(piece);
+            }
             checked.check(false, false)?;
             if authorized_revision(&checked, &file)? != expected
                 || authorized_revision(&checked, &storage.device_open_read(&path)?)? != expected
             {
                 return Err(Error::new("precondition_failed", "源文件版本已变化"));
             }
-            Ok(format!("{:x}", Sha256::digest(&hashed)))
+            Ok((Bytes::from(data), hex_digest(hasher.finish())))
         })
         .await
         .map_err(|_| Error::new("internal", "分段校验失败"))??;
@@ -179,7 +197,7 @@ pub(crate) async fn response(
                 if offset == data.len() {
                     return Ok::<_, std::io::Error>(None);
                 }
-                let end = (offset + 256 * 1024).min(data.len());
+                let end = (offset + 512 * 1024).min(data.len());
                 Ok(Some((data.slice(offset..end), (data, end, access, permit))))
             },
         ))

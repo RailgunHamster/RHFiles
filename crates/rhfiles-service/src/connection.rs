@@ -176,8 +176,10 @@ struct Route {
     username: String,
     password: String,
     network: Vec<String>,
+    network_checked: Instant,
     verified: Instant,
     usable: bool,
+    capabilities: Option<Value>,
 }
 pub struct Connector {
     groups: Arc<Groups>,
@@ -230,23 +232,7 @@ fn network(endpoint: &str) -> Vec<String> {
     values
 }
 fn member(groups: &Groups, group: &str, peer: &str) -> Result<Server, String> {
-    groups
-        .access(group, peer, false)
-        .map_err(|e| e.to_string())?;
-    groups
-        .access(group, &groups.device_id(), false)
-        .map_err(|e| e.to_string())?;
-    let state = groups.state().map_err(|e| e.to_string())?;
-    let g = state["groups"]
-        .as_array()
-        .and_then(|a| a.iter().find(|g| g["id"] == group))
-        .ok_or("Group unavailable")?;
-    let m = g["members"]
-        .as_array()
-        .and_then(|a| a.iter().find(|m| m["id"] == peer && m["blocked"] == false))
-        .ok_or("Peer unavailable")?;
-    serde_json::from_value(m["server"].clone())
-        .map_err(|_| "Peer has not advertised a file service".into())
+    groups.peer_server(group, peer).map_err(|e| e.to_string())
 }
 #[derive(Debug)]
 struct Pin(String);
@@ -297,7 +283,7 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
     }
 }
 fn client(pin: &str) -> Result<reqwest::Client, String> {
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
@@ -305,10 +291,16 @@ fn client(pin: &str) -> Result<reqwest::Client, String> {
     .dangerous()
     .with_custom_certificate_verifier(Arc::new(Pin(pin.into())))
     .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     reqwest::Client::builder()
         .use_preconfigured_tls(tls)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(16)
+        .http2_initial_stream_window_size(Some(8 * 1024 * 1024))
+        .http2_initial_connection_window_size(Some(32 * 1024 * 1024))
+        .http2_max_frame_size(Some(256 * 1024))
         .connect_timeout(Duration::from_millis(4500))
         .read_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(6))
@@ -499,7 +491,7 @@ impl Connector {
             .as_str()
             .ok_or("invalid_response")?
             .to_string();
-        phase(
+        let capabilities = phase(
             client
                 .get(format!("{endpoint}/api/v1/capabilities"))
                 .basic_auth(&username, Some(&password)),
@@ -508,6 +500,7 @@ impl Connector {
             endpoint,
         )
         .await?;
+        let now = Instant::now();
         Ok(Route {
             endpoint: endpoint.into(),
             fingerprint: server.fingerprint.clone(),
@@ -515,8 +508,10 @@ impl Connector {
             username,
             password,
             network: network(endpoint),
-            verified: Instant::now(),
+            network_checked: now,
+            verified: now,
             usable: true,
+            capabilities: Some(capabilities),
         })
     }
     /// Manual connect and file-read callers use the same bounded resolver. An
@@ -805,14 +800,15 @@ impl Connector {
             .collect::<Vec<_>>();
         remembered.sort_by_key(|v| std::cmp::Reverse(v.at));
         candidates.extend(remembered.into_iter().map(|v| ("last_success", v.endpoint)));
+        let ifaces = if_addrs::get_if_addrs().unwrap_or_default();
         let mut signed = server.endpoints.clone();
-        signed.sort_by_key(|url| endpoint_rank(url, initial));
+        signed.sort_by_key(|url| endpoint_rank(url, &ifaces));
         candidates.extend(signed.into_iter().map(|v| ("known_address", v)));
         candidates.make_contiguous().sort_by_key(|(method, url)| {
             if *method == "manual" {
                 0
             } else {
-                1 + endpoint_rank(url, initial)
+                1 + endpoint_rank(url, &ifaces)
             }
         });
         let mut discovered = false;
@@ -957,11 +953,7 @@ impl Connector {
             }
             if !matches!(method, "manual" | "last_success" | "warm_retry")
                 && address(&url).is_some_and(|target| {
-                    !target.ip().is_loopback()
-                        && if_addrs::get_if_addrs()
-                            .unwrap_or_default()
-                            .iter()
-                            .any(|a| a.ip() == target.ip())
+                    !target.ip().is_loopback() && ifaces.iter().any(|a| a.ip() == target.ip())
                 })
             {
                 r.step(
@@ -1102,7 +1094,7 @@ impl Connector {
         None
     }
 }
-fn endpoint_rank(url: &str, _local: &[String]) -> u8 {
+fn endpoint_rank(url: &str, ifaces: &[if_addrs::Interface]) -> u8 {
     let address = url
         .strip_prefix("https://")
         .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
@@ -1110,23 +1102,22 @@ fn endpoint_rank(url: &str, _local: &[String]) -> u8 {
     match address {
         Some(std::net::IpAddr::V4(ip)) if ip.is_loopback() => 3,
         Some(std::net::IpAddr::V4(ip))
-            if if_addrs::get_if_addrs()
-                .unwrap_or_default()
-                .iter()
-                .any(|a| match &a.addr {
-                    if_addrs::IfAddr::V4(v) if !v.ip.is_loopback() => {
-                        (u32::from(v.ip) & u32::from(v.netmask))
-                            == (u32::from(ip) & u32::from(v.netmask))
-                    }
-                    _ => false,
-                }) =>
+            if ifaces.iter().any(|a| match &a.addr {
+                if_addrs::IfAddr::V4(v) if !v.ip.is_loopback() => {
+                    (u32::from(v.ip) & u32::from(v.netmask))
+                        == (u32::from(ip) & u32::from(v.netmask))
+                }
+                _ => false,
+            }) =>
         {
             0
         }
         Some(std::net::IpAddr::V4(ip))
             if ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]) =>
         {
-            if if_addrs::get_if_addrs().unwrap_or_default().iter().any(|a|matches!(a.ip(),std::net::IpAddr::V4(v) if v.octets()[0]==100&&(64..=127).contains(&v.octets()[1]))) {
+            if ifaces.iter().any(|a| {
+                matches!(a.addr.ip(), std::net::IpAddr::V4(v) if v.octets()[0] == 100 && (64..=127).contains(&v.octets()[1]))
+            }) {
                 1
             } else {
                 3

@@ -36,7 +36,7 @@ test('copy/cut/paste and merge cleanup route both transfer directions to the nat
   const f=fixture();
   for(const [command,action]of [['copy_with_progress','copy'],['move_with_progress','move'],['copy_path_exact','copy_exact'],['move_path_exact','move_exact'],['plan_folder_merge','plan_merge']]){
     for(const args of [{src:'C:\\fixtures\\本机',dest:path,operationId:'fixture-1'},{src:path,dest:'C:\\fixtures\\下载',operationId:'fixture-2'},{src:path,dest:P.make(group,peer,'/Files/other'),operationId:'fixture-3'}]){
-      const result=await f.route(command,args);assert.equal(result.value.action,action);assert.equal(f.calls.at(-1).cmd,'device_transfer');assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).args.args)),action==='plan_merge'?args:{downloadOptions:{parallelism:2,bytesPerSecond:0},...args});
+      const result=await f.route(command,args);assert.equal(result.value.action,action);assert.equal(f.calls.at(-1).cmd,'device_transfer');assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).args.args)),action==='plan_merge'?args:{downloadOptions:{parallelism:4,bytesPerSecond:0},...args});
     }
   }
   assert.equal((await f.route('remove_empty_merge_folders',{paths:[path,'C:\\fixtures\\empty']})).value.action,'remove_empty');
@@ -60,7 +60,7 @@ test('all regular filesystem write/inspection commands route to typed remote ope
     ['inspect_rename_target','inspect_rename',{path,newName:'中文.txt'}],['rename_file','rename',{path,newName:'中文.txt',expectedSourceRevision:'selected-revision'}],
     ['new_folder','new_folder',{parent:P.parent(path)}],['create_new_file','create',{parent:P.parent(path),name:'新建.json',template:'json'}],
     ['batch_rename','batch_rename',{renames:[[path,'renamed.txt']]}],['folder_size','size',{path:P.parent(path)}],['compute_hash','hash',{path,algo:'md5'}],['analyze_disk_usage','usage',{path:P.parent(path),depth:2}],
-  ]){const result=await f.route(cmd,args);assert.equal(result.value.action,action);assert.equal(f.calls.at(-1).cmd,'device_transfer');assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).args.args)),action==='hash'?{downloadOptions:{parallelism:2,bytesPerSecond:0},...args}:args);}
+  ]){const result=await f.route(cmd,args);assert.equal(result.value.action,action);assert.equal(f.calls.at(-1).cmd,'device_transfer');assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).args.args)),action==='hash'?{downloadOptions:{parallelism:4,bytesPerSecond:0},...args}:args);}
   for(const name of ['rename','inspectRename','newFolder','create','delete','size','hash','batchRename','checkout','workingCopies','workingCopies.save','workingCopies.remove','workingCopies.show'])assert(f.actions.has('devices.'+name),name+' has a semantic API');
 });
 

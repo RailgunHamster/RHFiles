@@ -3,7 +3,7 @@
 use super::*;
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesOrdered};
-use sha2::Digest;
+use ring::digest::{Context, SHA256};
 use std::sync::{
     LazyLock, Weak,
     atomic::{AtomicUsize, Ordering},
@@ -12,14 +12,14 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 pub const SEGMENT_BYTES: usize = crate::content::SEGMENT_SIZE;
 // Includes completed out-of-order buffers, not just active HTTP requests.
-static SEGMENTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(8)));
-static JOBS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
+static SEGMENTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16)));
+static JOBS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(6)));
 static PEERS: LazyLock<Mutex<HashMap<String, Weak<Semaphore>>>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DownloadOptions {
-    /// Per-file streams; an additional per-device limit of four always applies.
+    /// Per-file streams; an additional per-device limit of eight always applies.
     pub parallelism: usize,
     /// Zero means uncapped. Shared across the streams of this file.
     pub bytes_per_second: u64,
@@ -27,7 +27,7 @@ pub struct DownloadOptions {
 impl Default for DownloadOptions {
     fn default() -> Self {
         Self {
-            parallelism: 2,
+            parallelism: 4,
             bytes_per_second: 0,
         }
     }
@@ -85,12 +85,12 @@ impl Download {
             if let Some(peer) = peers.get(&key).and_then(Weak::upgrade) {
                 peer
             } else {
-                let peer = Arc::new(Semaphore::new(4));
+                let peer = Arc::new(Semaphore::new(8));
                 peers.insert(key, Arc::downgrade(&peer));
                 peer
             }
         };
-        let (send, receive) = mpsc::channel(1);
+        let (send, receive) = mpsc::channel(4);
         let worker_lease = lease.clone();
         let worker = tokio::spawn(async move {
             let repairs = Arc::new(AtomicUsize::new(0));
@@ -366,6 +366,7 @@ async fn read_segment(
         .ok_or("[invalid_response] 分段缺少 SHA-256 校验值")?
         .to_ascii_lowercase();
     let mut data = Vec::with_capacity(length as usize);
+    let mut hasher = Context::new(&SHA256);
     loop {
         let chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk())
             .await
@@ -376,12 +377,13 @@ async fn read_segment(
         if data.len().saturating_add(chunk.len()) > length as usize {
             return Err("[invalid_response] 分段超过请求长度".into());
         }
+        hasher.update(&chunk);
         data.extend_from_slice(&chunk);
     }
     if data.len() != length as usize {
         return Err("[response_interrupted] 分段长度不完整".into());
     }
-    if format!("{:x}", Sha256::digest(&data)) != digest {
+    if crate::content::hex_digest(hasher.finish()) != digest {
         return Err("[checksum_mismatch] 分段 SHA-256 校验失败".into());
     }
     Ok(data.into())
