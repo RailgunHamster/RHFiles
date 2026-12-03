@@ -624,7 +624,26 @@
   }
   function thumbnail(node, entry) {
     if(entry.isDir)entry={...entry,coverShowHidden:state.hidden,coverEpoch:Math.floor(Date.now()/60000)};
-    thumbnails.request(entry,data=>{const image=new Image();image.alt='';image.decoding='async';image.onerror=()=>{if(image.isConnected)node.innerHTML=ui.icon(entry.kind);};image.src=data;node.replaceChildren(image);},()=>node.isConnected);
+    thumbnails.request(entry,data=>{
+      const image=new Image();image.alt='';image.decoding='async';
+      image.onerror=()=>{
+        if(!image.isConnected)return;
+        node.classList.remove('folder-cover-slot');
+        node.innerHTML=ui.icon(entry.isDir?'folder':entry.kind);
+      };
+      image.src=data;
+      if(entry.isDir){
+        const frame=ui.el('span','folder-cover-frame');
+        frame.innerHTML='<svg class="folder-cover-shell" viewBox="0 0 64 54" preserveAspectRatio="none" aria-hidden="true"><path class="folder-cover-tab" d="M2 8.5A6.5 6.5 0 0 1 8.5 2h14.8c2 0 3.9.9 5.2 2.4l2.7 3.1c.6.7 1.5 1.1 2.4 1.1H55.5A6.5 6.5 0 0 1 62 15.1v31.4A5.5 5.5 0 0 1 56.5 52h-49A5.5 5.5 0 0 1 2 46.5V8.5Z" fill="#ECA71B"/><path class="folder-cover-body" d="M2 14.5A4.5 4.5 0 0 1 6.5 10h51A4.5 4.5 0 0 1 62 14.5v32A5.5 5.5 0 0 1 56.5 52h-49A5.5 5.5 0 0 1 2 46.5v-32Z" fill="#FFC83D"/><path class="folder-cover-highlight" d="M5.5 11.2h53" stroke="#FFF4C2" stroke-width="1.2" stroke-linecap="round" opacity=".92"/><path class="folder-cover-shade" d="M6.5 51h51" stroke="#C88208" stroke-width="1.2" stroke-linecap="round" opacity=".55"/></svg>';
+        const win=ui.el('span','folder-cover-window');
+        win.append(image);frame.append(win);
+        node.classList.add('folder-cover-slot');
+        node.replaceChildren(frame);
+      }else{
+        node.classList.remove('folder-cover-slot');
+        node.replaceChildren(image);
+      }
+    },()=>node.isConnected);
   }
   function kindOf(name) {
     const ext = name.split('.').pop().toLowerCase();

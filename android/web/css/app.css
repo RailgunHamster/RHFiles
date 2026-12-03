@@ -70,6 +70,12 @@ svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7;
 .cell .entry-content { padding:14px 6px 6px; display:flex; flex-direction:column; align-items:center; gap:8px; }
 .cell .thumb { width:56px; height:56px; } .cell .thumb svg { width:48px; height:48px; }
 .thumb { position:relative; } .video-thumb::after { content:'▶'; position:absolute; bottom:1px; right:1px; border-radius:4px; background:#101820b0; color:white; font-size:10px; padding:1px 3px; pointer-events:none; }
+.thumb.folder-cover-slot { overflow:visible; }
+.thumb.folder-cover-slot .folder-cover-frame { position:relative; display:block; width:38px; aspect-ratio:64 / 54; filter:drop-shadow(0 1px 3px rgba(0,0,0,.14)); }
+.cell .thumb.folder-cover-slot .folder-cover-frame { width:54px; }
+[data-kind="folder"] .thumb.folder-cover-slot svg.folder-cover-shell { position:absolute; inset:0; width:100%; height:100%; fill:none; stroke:none; display:block; pointer-events:none; }
+.thumb.folder-cover-slot .folder-cover-window { position:absolute; inset:23% 7.5% 8.5% 7.5%; border-radius:3px; overflow:hidden; background:var(--surface, #eceef2); box-shadow:inset 0 0 0 1px rgba(0,0,0,.1); }
+.thumb.folder-cover-slot .folder-cover-window > img { width:100%; height:100%; object-fit:cover; display:block; }
 .cell .name { text-align:center; font-size:13px; white-space:normal; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:18px; max-height:36px; }
 .cell .entry-more { position:absolute; top:0; right:0; width:32px; height:36px; } .cell .check { position:absolute; top:5px; right:6px; }
 .pending-cut { opacity:.5; }

@@ -796,7 +796,7 @@ function observeFileThumbnail(list, slot, file, includeVideo = false) {
   const key = thumbnailCacheKey(file);
   if (_thumbCache.has(key)) {
     const cached = _thumbCache.get(key);
-    if (cached) slot.innerHTML = `<img src="data:image/png;base64,${cached}" class="thumb-img" alt="">`;
+    if (cached) slot.innerHTML = thumbnailSlotMarkup(file, cached);
     return;
   }
   if (typeof IntersectionObserver !== 'function') {
@@ -878,6 +878,16 @@ const _thumbnailQueue = [];
 let _thumbnailWorkers = 0;
 const THUMBNAIL_CONCURRENCY = 3;
 
+function folderCoverMarkup(b64) {
+  return `<span class="folder-cover-frame"><svg class="folder-cover-shell" viewBox="0 0 64 54" preserveAspectRatio="none" aria-hidden="true"><path class="folder-cover-tab" d="M2 8.5A6.5 6.5 0 0 1 8.5 2h14.8c2 0 3.9.9 5.2 2.4l2.7 3.1c.6.7 1.5 1.1 2.4 1.1H55.5A6.5 6.5 0 0 1 62 15.1v31.4A5.5 5.5 0 0 1 56.5 52h-49A5.5 5.5 0 0 1 2 46.5V8.5Z" fill="#ECA71B"/><path class="folder-cover-body" d="M2 14.5A4.5 4.5 0 0 1 6.5 10h51A4.5 4.5 0 0 1 62 14.5v32A5.5 5.5 0 0 1 56.5 52h-49A5.5 5.5 0 0 1 2 46.5v-32Z" fill="#FFC83D"/><path class="folder-cover-highlight" d="M5.5 11.2h53" stroke="#FFF4C2" stroke-width="1.2" stroke-linecap="round" opacity=".92"/><path class="folder-cover-shade" d="M6.5 51h51" stroke="#C88208" stroke-width="1.2" stroke-linecap="round" opacity=".55"/></svg><span class="folder-cover-window"><img src="data:image/png;base64,${b64}" class="thumb-img" alt=""></span></span>`;
+}
+
+function thumbnailSlotMarkup(file, b64) {
+  return file && file.is_dir
+    ? folderCoverMarkup(b64)
+    : `<img src="data:image/png;base64,${b64}" class="thumb-img" alt="">`;
+}
+
 async function readListThumbnail(work) {
   const read = path => call('get_thumbnail', {
     path, size: 128, configuredFfmpegPath: String(G.settings?.ffmpegPath || '').trim() || null,
@@ -916,7 +926,7 @@ function pumpThumbnailQueue() {
         while (_thumbCache.size > 256) _thumbCache.delete(_thumbCache.keys().next().value);
       }
       for (const node of work.containers) {
-        if (node.isConnected && b64) node.innerHTML = `<img src="data:image/png;base64,${b64}" class="thumb-img" alt="">`;
+        if (node.isConnected && b64) node.innerHTML = thumbnailSlotMarkup(work.file, b64);
       }
     }).catch(() => { /* Keep the original file icon if a preview is unavailable. */ }).finally(() => {
       _thumbnailPending.delete(work.key);

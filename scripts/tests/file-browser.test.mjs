@@ -116,3 +116,14 @@ for(const [label,text] of [['long line','x'.repeat(40001)],['many lines','a\n'.r
     assert.ok(out.text.split('\n').length<=1200);assert.equal(out.truncated,out.text.length<text.length);assert.equal(out.totalChars,text.length);
   });
 }
+test('folder cover markup wraps folder thumbnails in a folder outline frame while files stay plain images',()=>{
+  const ctx=context();
+  load(ctx,'filelist.js',['folderCoverMarkup','thumbnailSlotMarkup']);
+  const dirHtml=ctx.thumbnailSlotMarkup({is_dir:true},'AAAA');
+  assert.match(dirHtml,/class="folder-cover-frame"/);
+  assert.match(dirHtml,/class="folder-cover-shell"/);
+  assert.match(dirHtml,/class="folder-cover-window"/);
+  assert.match(dirHtml,/<img src="data:image\/png;base64,AAAA" class="thumb-img" alt="">/);
+  const fileHtml=ctx.thumbnailSlotMarkup({is_dir:false},'BBBB');
+  assert.equal(fileHtml,'<img src="data:image/png;base64,BBBB" class="thumb-img" alt="">');
+});
