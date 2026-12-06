@@ -290,7 +290,7 @@ impl Uploads {
         };
         let mut stream = body.into_data_stream();
         while let Some(chunk) =
-            tokio::time::timeout(std::time::Duration::from_secs(45), stream.next())
+            tokio::time::timeout(std::time::Duration::from_secs(120), stream.next())
                 .await
                 .map_err(|_| Error::new("timeout", "上传连接长时间没有数据"))?
         {
@@ -378,7 +378,7 @@ impl Uploads {
             let mut written = 0u64;
             let mut stream = body.into_data_stream();
             while let Some(chunk) =
-                tokio::time::timeout(std::time::Duration::from_secs(45), stream.next())
+                tokio::time::timeout(std::time::Duration::from_secs(120), stream.next())
                     .await
                     .map_err(|_| Error::new("timeout", "上传连接长时间没有数据"))?
             {

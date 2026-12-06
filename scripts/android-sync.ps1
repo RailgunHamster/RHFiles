@@ -1,4 +1,4 @@
-# Restores the hand-maintained Android inputs that `cargo tauri android init`
+﻿# Restores the hand-maintained Android inputs that `cargo tauri android init`
 # regenerates from a template, and guarantees a signing key exists.
 #
 #   pwsh -File scripts/android-sync.ps1
@@ -132,6 +132,11 @@ foreach ($sourceSet in @('main', 'test', 'androidTest')) {
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
         foreach ($source in Get-ChildItem -LiteralPath $canonical -File | Where-Object Extension -In @('.kt','.java')) {
             Sync-File -Source $source.FullName -Target (Join-Path $destination $source.Name)
+        }
+        foreach ($existing in Get-ChildItem -LiteralPath $destination -File | Where-Object Extension -In @('.kt','.java')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $canonical $existing.Name))) {
+                Remove-Item -LiteralPath $existing.FullName -Force
+            }
         }
     }
 }

@@ -36,6 +36,7 @@ function beginStartupWatchdog() {
 
 function completeStartup() {
   G.startupReady = true;
+  if (typeof componentUpdates !== 'undefined') void componentUpdates.confirmBoot();
   document.documentElement.dataset.appReady = 'true';
   clearTimeout(_startupWatchdogTimer);
   _startupWatchdogTimer = null;

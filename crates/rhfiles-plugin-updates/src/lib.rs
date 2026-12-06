@@ -17,9 +17,10 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, String>;
 pub const MAX_FEED: usize = 256 * 1024;
-pub const MAX_PACKAGE: usize = 32 * 1024 * 1024;
-const MAX_UNPACKED: usize = 96 * 1024 * 1024;
-const TOTAL_LIMIT: usize = 192 * 1024 * 1024;
+pub const MAX_PACKAGE: usize = 64 * 1024 * 1024;
+pub const MAX_BOOT_ATTEMPTS: u32 = 2;
+const MAX_UNPACKED: usize = 160 * 1024 * 1024;
+const TOTAL_LIMIT: usize = 256 * 1024 * 1024;
 pub const FORMAT: &str = "rhfiles.cordis.assets/1";
 pub const SIGNER: &str = include_str!("../release.pub");
 pub type Overlay = BTreeMap<String, Option<Vec<u8>>>;
@@ -235,6 +236,13 @@ pub struct Store {
     pub channel: Channel,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BootAttempt {
+    sequence: u64,
+    revision: String,
+    attempts: u32,
+}
+
 #[cfg(not(target_os = "android"))]
 fn lock_catalog(file: &fs::File) -> std::io::Result<()> {
     file.lock()
@@ -322,5 +330,83 @@ impl Store {
             }
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn boot_attempt_path(&self) -> PathBuf {
+        self.root.join("boot-attempt.json")
+    }
+
+    fn quarantine_path(&self) -> PathBuf {
+        self.root.join("quarantined.json")
+    }
+
+    pub fn quarantined(&self) -> Result<BTreeSet<String>> {
+        match fs::read(self.quarantine_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn is_quarantined(&self, revision: &str) -> Result<bool> {
+        Ok(self.quarantined()?.contains(revision))
+    }
+
+    pub fn quarantine(&self, revision: &str) -> Result<()> {
+        let mut set = self.quarantined().unwrap_or_default();
+        set.insert(revision.to_owned());
+        let bytes = serde_json::to_vec_pretty(&set).map_err(|e| e.to_string())?;
+        write_file(&self.quarantine_path(), &bytes)
+    }
+
+    pub fn record_boot_attempt(&self, sequence: u64, revision: &str) -> Result<bool> {
+        let path = self.boot_attempt_path();
+        let next = match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<BootAttempt>(&bytes) {
+                Ok(existing) if existing.revision == revision => {
+                    existing.attempts.saturating_add(1)
+                }
+                _ => 1,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 1,
+            Err(e) => return Err(e.to_string()),
+        };
+        if next > MAX_BOOT_ATTEMPTS {
+            self.quarantine(revision)?;
+            let _ = fs::remove_file(&path);
+            return Ok(false);
+        }
+        let record = BootAttempt {
+            sequence,
+            revision: revision.to_owned(),
+            attempts: next,
+        };
+        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+        write_file(&path, &bytes)?;
+        Ok(true)
+    }
+
+    pub fn confirm_boot_healthy(&self, active_revision: &str) -> Result<bool> {
+        let path = self.boot_attempt_path();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let attempt: BootAttempt = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if attempt.revision == active_revision {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn clear_boot_attempt(&self) {
+        let _ = fs::remove_file(self.boot_attempt_path());
     }
 }

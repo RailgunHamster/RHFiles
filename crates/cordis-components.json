@@ -1,6 +1,7 @@
 [
   {"id":"desktop-file-server","crate":"rhfiles-desktop-server","platforms":["windows","macos"]},
   {"id":"phone-files","crate":"rhfiles-phone-files","platforms":["android"]},
+  {"id":"phone-core","crate":"rhfiles-phone-core","platforms":["android"]},
   {"id":"phone-file-server","crate":"rhfiles-phone-server","platforms":["android"]},
   {"id":"desktop-vcs","crate":"rhfiles-desktop-vcs","platforms":["windows","macos"]},
   {"id":"desktop-cloud","crate":"rhfiles-desktop-cloud","platforms":["windows","macos"]},

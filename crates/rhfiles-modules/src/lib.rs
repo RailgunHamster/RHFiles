@@ -8,7 +8,10 @@ pub mod seed;
 #[cfg(feature = "tauri-host")]
 pub mod tauri_host;
 
-pub use rhfiles_module_abi::{Bytes,RequestV1,ServiceV1,BAD_ABI,V1};
+pub use rhfiles_module_abi::{
+    Bytes, DesktopBootV1, HostV1, RequestV1, ServiceV1, BAD_ABI, DESKTOP_BOOT_V1,
+    DESKTOP_MODE_RUN, DESKTOP_MODE_UNINSTALL, HOST_V1, INIT_HOST_OP, MANIFEST_OP, V1,
+};
 
 #[repr(C)]
 struct Header {
@@ -61,6 +64,7 @@ pub struct Registry<T> {
     operations: HashMap<String, (usize, usize)>,
     providers: cordis::Services<std::sync::Arc<Platform<T>>>,
     transport: Option<Transport<T>>,
+    protected_domains: std::collections::HashSet<String>,
 }
 
 pub struct Transport<T> {
@@ -74,6 +78,7 @@ impl<T> Default for Registry<T> {
             operations: HashMap::new(),
             providers: Default::default(),
             transport: None,
+            protected_domains: Default::default(),
         }
     }
 }
@@ -133,6 +138,10 @@ impl<T: 'static> Registry<T> {
         }
     }
 
+    pub fn protect_domain(&mut self, domain: &str) {
+        self.protected_domains.insert(domain.to_owned());
+    }
+
     pub fn plugins(&self, scope: &str) -> Vec<cordis::PluginInfo> {
         self.providers.snapshot(scope)
     }
@@ -148,6 +157,17 @@ impl<T: 'static> Registry<T> {
                 .or_default()
                 .push(operation.clone());
         }
+        for (plugin, ops) in native::dynamic_catalog() {
+            if self.protected_domains.contains(&plugin) {
+                continue;
+            }
+            let entry = modules.entry(plugin).or_default();
+            for op in ops {
+                if !entry.contains(&op) {
+                    entry.push(op);
+                }
+            }
+        }
         for operations in modules.values_mut() {
             operations.sort_unstable();
         }
@@ -155,17 +175,33 @@ impl<T: 'static> Registry<T> {
     }
 
     pub fn dispatch(&self, operation: &str, argument: T) -> bool {
-        let Some((name, &index)) = self.operations.get_key_value(operation) else {
-            return false;
-        };
-        self.invoke(index, name, argument)
+        self.dispatch_name(operation, argument)
     }
 
     pub fn dispatch_by(&self, argument: T, key: impl FnOnce(&T) -> &str) -> bool {
-        let Some((name, &index)) = self.operations.get_key_value(key(&argument)) else {
-            return false;
-        };
-        self.invoke(index, name, argument)
+        let name = key(&argument).to_owned();
+        self.dispatch_name(&name, argument)
+    }
+
+    fn dispatch_name(&self, operation: &str, argument: T) -> bool {
+        if let Some((name, &index)) = self.operations.get_key_value(operation) {
+            return self.invoke(index, name, argument);
+        }
+        if let (Some(transport), Some((plugin_id, factory))) =
+            (self.transport.as_ref(), native::dynamic_owner(operation))
+        {
+            if !self.protected_domains.contains(&plugin_id) {
+                let reply = match (transport.input)(&argument) {
+                    Ok(input) => unsafe { native::call(factory, operation, &input) },
+                    Err(error) => Some(native::Reply::Error(error)),
+                };
+                if let Some(reply) = reply {
+                    (transport.complete)(argument, reply);
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn invoke(&self, (index, slot): (usize, usize), operation: &str, argument: T) -> bool {
@@ -176,12 +212,31 @@ impl<T: 'static> Registry<T> {
 
     fn invoke_provider(&self, provider: &Platform<T>, slot: usize, operation: &str, argument: T) -> bool {
         if let Some(transport) = self.transport.as_ref() {
-            // A more specific plugin may delegate to the pre-existing domain ABI.
+            let mut candidates: Vec<native::Factory> = Vec::new();
+            let protected = self.protected_domains.contains(&provider.name);
+            if !protected {
+                if let Some((plugin_id, factory)) = native::dynamic_owner(operation) {
+                    if !self.protected_domains.contains(&plugin_id) {
+                        candidates.push(factory);
+                    }
+                }
+            }
             let domain = (provider.name != provider.plugin).then_some(&provider.name);
             for factory in std::iter::once(&provider.plugin)
                 .chain(domain)
-                .filter_map(|id| native::mounted(id))
+                .filter_map(|id| {
+                    if protected {
+                        native::mounted_core(id)
+                    } else {
+                        native::mounted(id)
+                    }
+                })
             {
+                if !candidates.iter().any(|existing| std::ptr::fn_addr_eq(*existing, factory)) {
+                    candidates.push(factory);
+                }
+            }
+            for factory in candidates {
                 let reply = match (transport.input)(&argument) {
                     Ok(input) => unsafe { native::call(factory, operation, &input) },
                     Err(error) => Some(native::Reply::Error(error)),

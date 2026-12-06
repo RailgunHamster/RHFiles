@@ -134,3 +134,92 @@ fn encoded_directory_preserves_unicode_and_exact_integer_fields() {
     );
     assert_eq!(&bytes[90..], "照片D:/照片png".as_bytes());
 }
+
+#[test]
+fn dynamic_manifest_routes_new_commands_and_respects_protected_domains() {
+    use rhfiles_modules::{
+        native::{activate_generation, prepare_generation, Factory, Reply},
+        Transport, MANIFEST_OP, V1,
+    };
+    use std::{
+        borrow::Cow,
+        ffi::c_void,
+        sync::{Arc, Mutex},
+    };
+
+    unsafe extern "C" fn invoke(_: *const c_void, request: *const RequestV1) -> i32 {
+        let request = &*request;
+        let op = std::slice::from_raw_parts(request.operation.data, request.operation.len);
+        if op == MANIFEST_OP.as_bytes() {
+            let manifest = br#"{"commands":["brand_new_cmd","shell_protected_cmd"],"requiresRestart":true}"#;
+            request.write.unwrap()(request.context, manifest.as_slice().into());
+            return 1;
+        }
+        if op == b"brand_new_cmd" || op == b"shell_protected_cmd" {
+            let reply = b"\"from-plugin\"";
+            request.write.unwrap()(request.context, reply.as_slice().into());
+            return 1;
+        }
+        0
+    }
+    unsafe extern "C" fn factory(out: *mut ServiceV1, capacity: usize) -> i32 {
+        if capacity < size_of::<ServiceV1>() {
+            return -1;
+        }
+        out.write(ServiceV1 {
+            size: size_of::<ServiceV1>() as u32,
+            version: V1,
+            name: b"desktop-core".as_slice().into(),
+            context: std::ptr::null(),
+            invoke: Some(invoke),
+        });
+        1
+    }
+    struct Message {
+        reply: Arc<Mutex<Vec<u8>>>,
+    }
+
+    let gen = unsafe { prepare_generation(&[("desktop-core".into(), factory as Factory)]).unwrap() };
+    assert!(gen.requires_restart("desktop-core"));
+    activate_generation(gen);
+
+    let mut registry = Registry::with_transport(Transport {
+        input: |_: &Message| Ok(Cow::Borrowed(b"{}")),
+        complete: |msg, reply| {
+            *msg.reply.lock().unwrap() = match reply {
+                Reply::Json(data) => data,
+                Reply::Binary(data) => data,
+                Reply::Error(e) => e.into_bytes(),
+            }
+        },
+    });
+    registry.protect_domain("application");
+    registry.register("application", &["shell_protected_cmd"], |_, msg| {
+        *msg.reply.lock().unwrap() = b"\"from-shell\"".to_vec();
+        true
+    });
+
+    let dynamic_reply = Arc::new(Mutex::new(Vec::new()));
+    assert!(registry.dispatch(
+        "brand_new_cmd",
+        Message {
+            reply: dynamic_reply.clone()
+        }
+    ));
+    assert_eq!(*dynamic_reply.lock().unwrap(), b"\"from-plugin\"");
+
+    let protected_reply = Arc::new(Mutex::new(Vec::new()));
+    assert!(registry.dispatch(
+        "shell_protected_cmd",
+        Message {
+            reply: protected_reply.clone()
+        }
+    ));
+    assert_eq!(*protected_reply.lock().unwrap(), b"\"from-shell\"");
+
+    let catalog = registry.describe();
+    assert!(catalog["desktop-core"].contains(&"brand_new_cmd".to_string()));
+    assert_eq!(catalog["application"], ["shell_protected_cmd"]);
+
+    activate_generation(Arc::default());
+}

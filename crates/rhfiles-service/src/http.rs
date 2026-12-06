@@ -247,7 +247,7 @@ fn idle_limited(body: Body, http2: bool) -> Body {
         Some(body.into_data_stream()),
         move |state| async move {
             let mut stream = state?;
-            match tokio::time::timeout(Duration::from_secs(45), stream.next()).await {
+            match tokio::time::timeout(Duration::from_secs(120), stream.next()).await {
                 Ok(Some(Ok(bytes))) => Some((Ok(bytes), Some(stream))),
                 Ok(Some(Err(error))) => Some((Err(std::io::Error::other(error)), None)),
                 Ok(None) => {

@@ -29,7 +29,7 @@ pub fn plugin_catalog(inspector: tauri::State<'_, PluginInspector>) -> Vec<Plugi
 }
 
 pub fn registry<R: Runtime>() -> Registry<Invoke<R>> {
-    Registry::with_transport(Transport {
+    let mut registry = Registry::with_transport(Transport {
         input: |message: &Invoke<R>| match message.message.payload() {
             InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes)),
             InvokeBody::Json(value) => serde_json::to_vec(value)
@@ -44,7 +44,9 @@ pub fn registry<R: Runtime>() -> Registry<Invoke<R>> {
             Reply::Binary(bytes) => message.resolver.resolve(Response::new(bytes)),
             Reply::Error(error) => message.resolver.reject(error),
         },
-    })
+    });
+    registry.protect_domain("application");
+    registry
 }
 
 /// The OS thread only captures the input. Disk access, tool invocation and

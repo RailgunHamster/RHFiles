@@ -10,7 +10,6 @@ pub mod commands;
 pub mod fs_ops;
 pub mod index;
 pub mod log;
-pub mod server;
 
 #[cfg(target_os = "android")]
 mod group_service;
@@ -20,13 +19,11 @@ pub mod nearby;
 use serde::Serialize;
 use std::path::PathBuf;
 
-pub use index::{SearchHit, SharedIndex};
+pub use index::SearchHit;
 
-/// Process-wide state handed to every command through Tauri's managed state.
-pub struct AppState {
-    pub index: SharedIndex,
-    pub server: server::SharedServer,
-}
+/// Process-wide state marker managed on Tauri's runtime.
+#[derive(Default)]
+pub struct AppState;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +72,7 @@ pub fn build_app_generic<R: tauri::Runtime>() -> tauri::Builder<R> {
 
 fn build_with_components<R: tauri::Runtime>(components: rhfiles_plugin_updates::host::Handle) -> tauri::Builder<R> {
     let modules = std::sync::Arc::new(feature_modules::registry::<R>());
+    let modules_for_catalog = modules.clone();
     #[cfg(target_os = "android")]
     let platform_plugins = kotlin_modules::plugins;
     #[cfg(not(target_os = "android"))]
@@ -82,13 +80,11 @@ fn build_with_components<R: tauri::Runtime>(components: rhfiles_plugin_updates::
     tauri::Builder::<R>::new()
         .plugin(rhfiles_plugin_updates::host::plugin(components, None, "android"))
         .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), platform_plugins))
-        .manage(modules.describe())
-        .manage(AppState {
-            index: std::sync::Arc::new(index::IndexState::default()),
-            server: std::sync::Arc::new(server::ServerState::default()),
-        })
+        .manage(feature_modules::CatalogProvider(Box::new(move || modules_for_catalog.describe())))
+        .manage(AppState)
         .setup(move |app| {
             use tauri::Manager;
+            let _ = &app;
             let handle = app.handle().clone();
             let data_dir = app_data_dir(&handle);
             let _ = std::fs::create_dir_all(&data_dir);
@@ -96,11 +92,8 @@ fn build_with_components<R: tauri::Runtime>(components: rhfiles_plugin_updates::
             // acceptance run can read the session back over adb.
             let mirrored = log::init_file_log(&data_dir);
 
-            let index = std::sync::Arc::clone(&app.state::<AppState>().index);
-            match index::IndexStore::open(data_dir.join("index.bin")) {
-                Some(store) => {
-                    let entries = store.entries.len();
-                    index::load_into(&index, store);
+            match index::open_disk(data_dir.join("index.bin")) {
+                Some(entries) => {
                     log::info("index", format!("restored {entries} names from disk"));
                 }
                 None => log::info("index", "no usable index on disk yet"),

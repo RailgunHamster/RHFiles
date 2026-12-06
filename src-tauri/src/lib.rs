@@ -71,6 +71,77 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use types::{CancelFlag, CancelState};
 
+unsafe extern "C" fn desktop_runtime_invoke(
+    _: *const std::ffi::c_void,
+    request: *const rhfiles_module_abi::RequestV1,
+) -> i32 {
+    unsafe {
+        rhfiles_module_abi::serve_json(request, |op, _| {
+            if op == rhfiles_module_abi::MANIFEST_OP {
+                Ok(Some(
+                    br#"{"commands":[],"requiresRestart":true}"#.to_vec(),
+                ))
+            } else {
+                Ok(None)
+            }
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rhfiles_plugin_factory_v1(
+    out: *mut rhfiles_module_abi::ServiceV1,
+    capacity: usize,
+) -> i32 {
+    unsafe { rhfiles_module_abi::export(out, capacity, b"desktop-runtime", desktop_runtime_invoke) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rhfiles_desktop_runtime_entry_v1(
+    boot: *const rhfiles_module_abi::DesktopBootV1,
+) -> i32 {
+    let Some(boot) = (unsafe { boot.as_ref() }) else {
+        return rhfiles_module_abi::BAD_ABI;
+    };
+    if boot.version != rhfiles_module_abi::DESKTOP_BOOT_V1
+        || (boot.size as usize) < std::mem::size_of::<rhfiles_module_abi::DesktopBootV1>()
+    {
+        return rhfiles_module_abi::BAD_ABI;
+    }
+    if boot.mode == rhfiles_module_abi::DESKTOP_MODE_UNINSTALL {
+        shell_defaults::uninstall();
+        return 0;
+    }
+    let selected_revision = unsafe { boot.selected_revision.view() }
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("bundled")
+        .to_owned();
+    let diagnostic = unsafe { boot.diagnostic.view() }
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    rhfiles_plugin_updates::host::set_launcher_boot(
+        rhfiles_plugin_updates::host::LauncherBoot {
+            runtime_library: None,
+            sequence: boot.selected_sequence,
+            revision: selected_revision,
+            rolled_back: boot.rolled_back != 0,
+            diagnostic,
+            guarded: boot.launcher_guarded != 0,
+        },
+    );
+    if shell_defaults::run_if_requested() {
+        return 0;
+    }
+    #[cfg(windows)]
+    if network_io::run_if_requested() {
+        return 0;
+    }
+    run();
+    0
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
@@ -100,12 +171,13 @@ pub fn run() {
         eprintln!("RHFiles: WebView2 DevTools port enabled (RHFILES_CDP_PORT)");
     }
     let modules = std::sync::Arc::new(feature_modules::registry());
+    let modules_for_catalog = modules.clone();
     let components = rhfiles_plugin_updates::host::new(false);
     rhfiles_plugin_updates::host::install_assets(&mut context, components.clone());
     tauri::Builder::default()
         .plugin(rhfiles_plugin_updates::host::plugin(components, Some(profile.data_directory.clone()), std::env::consts::OS))
         .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), Vec::new))
-        .manage(modules.describe())
+        .manage(feature_modules::CatalogProvider(Box::new(move || modules_for_catalog.describe())))
         .manage(CancelFlag(Mutex::new(CancelState::default())))
         .manage(tray::TrayMenuState::default())
         .plugin(tauri_plugin_shell::init())

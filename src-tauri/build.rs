@@ -72,8 +72,10 @@ fn generate_release_history() {
             "publishedAt": dates.get(&version.to_string()),
         })).collect::<Vec<_>>(),
     });
-    let output = PathBuf::from(env::var("OUT_DIR").expect("build output directory"))
-        .join("release-history.json");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("build output directory"));
+    fs::write(out_dir.join("shell-version.txt"), package_version.to_string())
+        .expect("write shell version");
+    let output = out_dir.join("release-history.json");
     fs::write(
         output,
         serde_json::to_vec(&document).expect("serialize release history"),

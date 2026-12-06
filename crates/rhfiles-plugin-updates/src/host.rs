@@ -25,6 +25,9 @@ struct Session {
     versions: BTreeMap<String, Arc<Generation>>,
     retired: BTreeMap<String, BTreeMap<String, Package>>,
     diagnostic: Option<String>,
+    rolled_back: bool,
+    pending_restart: bool,
+    staged_revision: Option<String>,
 }
 pub struct Updates {
     store: OnceLock<Store>,
@@ -38,6 +41,151 @@ pub type Handle = Arc<Updates>;
 static ACTIVE_TOOLS: OnceLock<RwLock<BTreeMap<String, PathBuf>>> = OnceLock::new();
 type ManagedCode = BTreeMap<String, (String, Arc<[u8]>)>;
 static ACTIVE_MANAGED: OnceLock<RwLock<ManagedCode>> = OnceLock::new();
+static LAUNCHER_BOOT: OnceLock<LauncherBoot> = OnceLock::new();
+
+#[derive(Clone, Debug, Default)]
+pub struct LauncherBoot {
+    pub runtime_library: Option<PathBuf>,
+    pub sequence: u64,
+    pub revision: String,
+    pub rolled_back: bool,
+    pub diagnostic: Option<String>,
+    pub guarded: bool,
+}
+
+pub fn set_launcher_boot(boot: LauncherBoot) {
+    let _ = LAUNCHER_BOOT.set(boot);
+}
+
+fn desktop_inventory() -> &'static BTreeMap<String, String> {
+    static INDEX: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/desktop.json")))
+            .expect("bundled desktop plugin inventory")
+    })
+}
+
+pub fn desktop_baseline() -> String {
+    baseline(desktop_inventory())
+}
+
+pub fn prepare_desktop_runtime(
+    data_dir: &Path,
+    platform: &str,
+    shell: &str,
+    signer: &str,
+) -> Result<LauncherBoot> {
+    let digest = desktop_baseline();
+    let store = Store {
+        root: data_dir
+            .join("cordis")
+            .join(platform)
+            .join(shell)
+            .join(&digest),
+        channel: Channel {
+            platform: platform.into(),
+            shell: shell.into(),
+            baseline: digest,
+        },
+    };
+    let runtime_id = format!("native-{}-desktop-runtime", crate::native::architecture());
+    let mut diagnostic = None;
+    let mut rolled_back = false;
+    for (number, path) in store.generations()? {
+        let attempt = (|| -> Result<Option<LauncherBoot>> {
+            let file = fs::File::open(path).map_err(|e| e.to_string())?;
+            let verified = for_device(verify(
+                &read_limited(file, MAX_FEED)?,
+                &store.channel,
+                signer,
+            )?);
+            if verified.manifest.sequence != number {
+                return Err("Plugin generation mismatch".into());
+            }
+            if store.is_quarantined(&verified.revision)? {
+                rolled_back = true;
+                diagnostic.get_or_insert_with(|| {
+                    format!("Skipped quarantined plugin generation {number}")
+                });
+                return Ok(None);
+            }
+            if !store.record_boot_attempt(number, &verified.revision)? {
+                rolled_back = true;
+                diagnostic.get_or_insert_with(|| {
+                    format!("Rolled back unstable plugin generation {number}")
+                });
+                return Ok(None);
+            }
+            let runtime_library = if let Some(pkg) = verified.manifest.plugins.get(&runtime_id) {
+                let overlay = store.read_pack(&runtime_id, pkg)?;
+                let extension = std::env::consts::DLL_EXTENSION;
+                let key = format!("native/{runtime_id}.{extension}");
+                let bytes = overlay
+                    .get(&key)
+                    .and_then(Option::as_ref)
+                    .filter(|b| !b.is_empty() && overlay.len() == 1)
+                    .ok_or("Missing desktop-runtime library for this platform")?;
+                let hash = layout::hash(bytes);
+                Some(crate::native::stage(
+                    &store.root.join("libraries"),
+                    &hash,
+                    extension,
+                    bytes,
+                )?)
+            } else {
+                None
+            };
+            Ok(Some(LauncherBoot {
+                runtime_library,
+                sequence: number,
+                revision: verified.revision,
+                rolled_back,
+                diagnostic: diagnostic.clone(),
+                guarded: true,
+            }))
+        })();
+        match attempt {
+            Ok(Some(boot)) => return Ok(boot),
+            Ok(None) => {}
+            Err(error) => {
+                diagnostic.get_or_insert(error);
+            }
+        }
+    }
+    store.clear_boot_attempt();
+    Ok(LauncherBoot {
+        runtime_library: None,
+        sequence: 0,
+        revision: BUNDLED.into(),
+        rolled_back,
+        diagnostic,
+        guarded: true,
+    })
+}
+
+pub fn quarantine_desktop_revision(
+    data_dir: &Path,
+    platform: &str,
+    shell: &str,
+    revision: &str,
+) -> Result<()> {
+    let digest = desktop_baseline();
+    let store = Store {
+        root: data_dir
+            .join("cordis")
+            .join(platform)
+            .join(shell)
+            .join(&digest),
+        channel: Channel {
+            platform: platform.into(),
+            shell: shell.into(),
+            baseline: digest,
+        },
+    };
+    store.quarantine(revision)?;
+    store.clear_boot_attempt();
+    Ok(())
+}
 
 /// A caller compares the digest on each operation. Bytes are copied into the
 /// JVM only when its current class loader needs replacing.
@@ -51,6 +199,27 @@ pub fn managed_change(id: &str, previous: &str) -> Option<(String, Arc<[u8]>)> {
 }
 pub fn runtime_directory(engine: &str) -> Option<PathBuf> {
     ACTIVE_TOOLS.get()?.read().ok()?.get(engine).cloned()
+}
+
+pub fn is_restart_required_plugin(id: &str) -> bool {
+    if let Some((_, service)) = layout::native_id(id) {
+        return matches!(
+            service,
+            "desktop-runtime"
+                | "desktop-core"
+                | "desktop-rhvideo"
+                | "desktop-integration"
+                | "android-core"
+        );
+    }
+    if let Some((_, engine, _)) = layout::tool_id(id) {
+        return engine == "vlc"
+            && ACTIVE_TOOLS
+                .get()
+                .and_then(|t| t.read().ok())
+                .is_some_and(|m| m.contains_key("vlc"));
+    }
+    false
 }
 
 fn for_device(mut verified: Verified) -> Verified {
@@ -165,6 +334,63 @@ impl AndroidSurface {
         }
         Err("Unknown Cordis surface asset".into())
     }
+
+    /// Reads an updated signed DEX module for cross-process Android activities
+    /// (such as `:ebook`) without needing MainActivity's Tauri runtime.
+    pub fn read_managed(
+        data: &Path,
+        version: &str,
+        group: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let id = format!("jvm-{group}");
+        if layout::managed_id(&id).is_none() {
+            return Err("Unknown Android Cordis managed group".into());
+        }
+        let digest = baseline(Self::inventory());
+        let store = Store {
+            root: data.join("cordis/android").join(version).join(&digest),
+            channel: Channel {
+                platform: "android".into(),
+                shell: version.into(),
+                baseline: digest,
+            },
+        };
+        let key = format!("managed/{id}.dex");
+        for (n, file) in store.generations()? {
+            let load = (|| -> Result<Option<(String, Vec<u8>)>> {
+                let file = fs::File::open(file).map_err(|e| e.to_string())?;
+                let catalog = verify(&read_limited(file, MAX_FEED)?, &store.channel, SIGNER)?;
+                if catalog.manifest.sequence != n {
+                    return Err("Invalid surface generation".into());
+                }
+                if store.is_quarantined(&catalog.revision)? {
+                    return Err("Skipped quarantined generation".into());
+                }
+                let Some(package) = catalog.manifest.plugins.get(&id) else {
+                    return Ok(None);
+                };
+                let overlay = store.read_pack(&id, package)?;
+                let code = overlay
+                    .get(&key)
+                    .and_then(Option::as_ref)
+                    .ok_or("Missing managed plugin code")?;
+                if overlay.len() != 1
+                    || code.len() < 112
+                    || &code[..4] != b"dex\n"
+                    || code[7] != 0
+                    || u32::from_le_bytes(code[32..36].try_into().unwrap()) as usize != code.len()
+                {
+                    return Err("Invalid DEX plugin".into());
+                }
+                Ok(Some((layout::hash(code), code.clone())))
+            })();
+            match load {
+                Ok(found) => return Ok(found),
+                Err(_) => continue,
+            }
+        }
+        Ok(None)
+    }
 }
 fn with_inventory(inventory: &BTreeMap<String, String>) -> Handle {
     let ids = inventory
@@ -183,6 +409,9 @@ fn with_inventory(inventory: &BTreeMap<String, String>) -> Handle {
             versions: BTreeMap::from([(BUNDLED.into(), Arc::new(base))]),
             retired: BTreeMap::new(),
             diagnostic: None,
+            rolled_back: false,
+            pending_restart: false,
+            staged_revision: None,
         }),
     })
 }
@@ -204,9 +433,17 @@ impl Updates {
             .set(store)
             .map_err(|_| "Plugin cache initialized twice")?;
         let store = self.store.get().unwrap();
-        let mut diagnostic = None;
+        let launcher_boot = LAUNCHER_BOOT.get().filter(|b| b.guarded).cloned();
+        let mut diagnostic = launcher_boot.as_ref().and_then(|b| b.diagnostic.clone());
+        let mut rolled_back = launcher_boot.as_ref().is_some_and(|b| b.rolled_back);
+        let mut loaded = false;
         for (number, path) in store.generations()? {
-            let restore = (|| -> Result<()> {
+            if let Some(boot) = launcher_boot.as_ref() {
+                if boot.sequence == 0 || number > boot.sequence {
+                    continue;
+                }
+            }
+            let restore = (|| -> Result<bool> {
                 let file = fs::File::open(path).map_err(|e| e.to_string())?;
                 let verified = for_device(verify(
                     &read_limited(file, MAX_FEED)?,
@@ -216,19 +453,55 @@ impl Updates {
                 if verified.manifest.sequence != number {
                     return Err("Plugin generation mismatch".into());
                 }
+                if store.is_quarantined(&verified.revision)? {
+                    rolled_back = true;
+                    diagnostic.get_or_insert_with(|| {
+                        format!("Skipped quarantined plugin generation {number}")
+                    });
+                    return Ok(false);
+                }
+                if launcher_boot.is_none()
+                    && !store.record_boot_attempt(number, &verified.revision)?
+                {
+                    rolled_back = true;
+                    diagnostic.get_or_insert_with(|| {
+                        format!("Rolled back unstable plugin generation {number}")
+                    });
+                    return Ok(false);
+                }
                 let gen = self.load(&verified.manifest)?;
                 self.activate(verified, gen);
-                Ok(())
+                Ok(true)
             })();
             match restore {
-                Ok(()) => break,
+                Ok(true) => {
+                    loaded = true;
+                    break;
+                }
+                Ok(false) => {}
                 Err(e) => {
                     diagnostic.get_or_insert(e);
                 }
             }
         }
-        self.session.write().unwrap().diagnostic = diagnostic;
+        if !loaded && launcher_boot.is_none() {
+            store.clear_boot_attempt();
+        }
+        let mut s = self.session.write().unwrap();
+        s.diagnostic = diagnostic;
+        s.rolled_back = rolled_back;
         Ok(())
+    }
+
+    pub fn confirm_boot_healthy(&self) -> Result<bool> {
+        let active = self.session.read().unwrap().active.clone();
+        if active == BUNDLED {
+            return Ok(false);
+        }
+        self.store
+            .get()
+            .ok_or("Plugin cache unavailable")?
+            .confirm_boot_healthy(&active)
     }
     fn load(&self, manifest: &Manifest) -> Result<Generation> {
         let store = self.store.get().ok_or("Plugin cache unavailable")?;
@@ -271,8 +544,10 @@ impl Updates {
                     group.to_owned(),
                     (layout::hash(code), Arc::from(code.as_slice())),
                 );
-            } else if layout::native_id(id).is_some() {
-                native.push(crate::native::prepare(id, &overlay, &store.root)?);
+            } else if let Some((_, service)) = layout::native_id(id) {
+                if service != "desktop-runtime" {
+                    native.push(crate::native::prepare(id, &overlay, &store.root)?);
+                }
             } else {
                 overlays.insert(id.clone(), overlay);
             }
@@ -456,6 +731,8 @@ pub struct Status {
     pub revision: String,
     pub sequence: u64,
     pub diagnostic: Option<String>,
+    pub rolled_back: bool,
+    pub pending_restart: bool,
     pub plugins: Vec<ComponentInfo>,
 }
 #[derive(Serialize)]
@@ -492,6 +769,14 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
             }),
     );
     plugins.extend(gen.native.snapshot("native-components"));
+    if handle.store.get().is_some_and(|st| st.channel.platform != "android") {
+        plugins.push(rhfiles_modules::cordis::PluginInfo {
+            scope: "native-components".into(),
+            id: "desktop-runtime".into(),
+            state: rhfiles_modules::cordis::State::Active,
+            detail: vec![],
+        });
+    }
     let plugins = plugins
         .into_iter()
         .map(|lifecycle| {
@@ -518,9 +803,17 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
         revision: s.active.clone(),
         sequence: gen.sequence,
         diagnostic: s.diagnostic.clone(),
+        rolled_back: s.rolled_back,
+        pending_restart: s.pending_restart,
         plugins,
     }
 }
+
+#[tauri::command]
+pub fn component_boot_ok(handle: tauri::State<'_, Handle>) -> Result<bool> {
+    handle.confirm_boot_healthy()
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
@@ -529,6 +822,7 @@ pub struct Offer {
     pub changed: Vec<String>,
     pub download_bytes: usize,
     pub applied: bool,
+    pub requires_restart: bool,
     pub unpublished: bool,
 }
 
@@ -641,6 +935,9 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
 ) -> Result<Offer> {
     let store = handle.store.get().ok_or("Plugin cache unavailable")?;
     let verified = for_device(verify(envelope, &store.channel, signer)?);
+    if store.is_quarantined(&verified.revision)? {
+        return Err("Plugin revision was quarantined after startup failures".into());
+    }
     if expected_revision
         .as_ref()
         .is_some_and(|r| r != &verified.revision)
@@ -651,6 +948,12 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
         let s = handle.session.read().unwrap();
         if s.active == verified.revision {
             return Ok(Offer::default());
+        }
+        if s.staged_revision.as_deref() == Some(verified.revision.as_str()) {
+            return Ok(Offer {
+                requires_restart: true,
+                ..Default::default()
+            });
         }
         s.versions[&s.active].clone()
     };
@@ -670,10 +973,12 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
     if changed.is_empty() {
         return Ok(Offer::default());
     }
+    let requires_restart = changed.iter().any(|id| is_restart_required_plugin(id));
     let mut offer = Offer {
         available: true,
         revision: verified.revision.clone(),
         changed,
+        requires_restart,
         ..Default::default()
     };
     for (id, pkg) in wanted {
@@ -692,10 +997,32 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
         write_file(&store.blob(pkg), &bytes)?;
     }
     if expected_revision.is_some() {
-        let gen = handle.load(&verified.manifest)?;
-        store.commit(&verified, envelope, signer)?;
-        handle.activate(verified, gen);
-        offer.applied = true;
+        if requires_restart {
+            store.commit(&verified, envelope, signer)?;
+            let mut s = handle.session.write().unwrap();
+            s.pending_restart = true;
+            s.staged_revision = Some(verified.revision);
+            offer.applied = true;
+            offer.requires_restart = true;
+        } else {
+            let gen = handle.load(&verified.manifest)?;
+            let manifest_restart = offer
+                .changed
+                .iter()
+                .filter_map(|id| layout::native_id(id).map(|(_, svc)| svc))
+                .any(|svc| gen.native.requires_restart(svc));
+            store.commit(&verified, envelope, signer)?;
+            if manifest_restart {
+                let mut s = handle.session.write().unwrap();
+                s.pending_restart = true;
+                s.staged_revision = Some(verified.revision);
+                offer.applied = true;
+                offer.requires_restart = true;
+            } else {
+                handle.activate(verified, gen);
+                offer.applied = true;
+            }
+        }
     }
     Ok(offer)
 }
@@ -1064,5 +1391,284 @@ mod tests {
                 "native library routed to WebView"
             ))
             .is_none());
+    }
+
+    #[test]
+    fn crash_loop_automatically_quarantines_and_rolls_back_to_previous_healthy_generation() {
+        let _isolated = HOST_TEST.lock().unwrap();
+        tauri::async_runtime::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let base = fixture(temp.path(), "base", "old");
+            let inventory = layout::inventory(&base).unwrap();
+            let cache = temp.path().join("client");
+            let packages = temp.path().join("release");
+            for text in [
+                include_str!("../tests/fixtures/one1.rhp.b64"),
+                include_str!("../tests/fixtures/two2.rhp.b64"),
+            ] {
+                let bytes = STANDARD.decode(text.trim()).unwrap();
+                fs::create_dir_all(&packages).unwrap();
+                fs::write(
+                    packages.join(format!("{}.rhp", layout::hash(&bytes))),
+                    &bytes,
+                )
+                .unwrap();
+            }
+            let start = || {
+                let host = with_inventory(&inventory);
+                host.initialize(cache.clone(), "windows", "1.0.0".into(), QA_KEY)
+                    .unwrap();
+                host
+            };
+            let download = |p: &Package| {
+                std::future::ready(
+                    fs::read(packages.join(format!("{}.rhp", p.digest))).map_err(|e| e.to_string()),
+                )
+            };
+            let asset = |host: &Updates, key: &str| {
+                host.asset(key, |name| fs::read(base.join(name)).ok().map(Cow::Owned))
+                    .map(|data| data.into_owned())
+            };
+
+            let host = start();
+            let first = update_from_catalog(&host, FIRST, None, QA_KEY, download)
+                .await
+                .unwrap();
+            assert!(
+                update_from_catalog(&host, FIRST, Some(first.revision), QA_KEY, download)
+                    .await
+                    .unwrap()
+                    .applied
+            );
+            let booted1 = start();
+            assert!(booted1.confirm_boot_healthy().unwrap());
+            assert_eq!(asset(&booted1, PLAYER).unwrap(), b"new");
+
+            let second = update_from_catalog(&booted1, SECOND, None, QA_KEY, download)
+                .await
+                .unwrap();
+            assert!(
+                update_from_catalog(&booted1, SECOND, Some(second.revision.clone()), QA_KEY, download)
+                    .await
+                    .unwrap()
+                    .applied
+            );
+
+            // Simulate 2 crashes on generation 2 (without calling confirm_boot_healthy).
+            assert_eq!(asset(&start(), PLAYER).unwrap(), b"newer");
+            assert_eq!(asset(&start(), PLAYER).unwrap(), b"newer");
+
+            // 3rd launch quarantines generation 2 and rolls back to generation 1.
+            let recovered = start();
+            assert_eq!(asset(&recovered, PLAYER).unwrap(), b"new");
+            {
+                let s = recovered.session.read().unwrap();
+                assert!(s.rolled_back);
+                assert!(s.diagnostic.is_some());
+            }
+            assert!(recovered
+                .store
+                .get()
+                .unwrap()
+                .is_quarantined(&second.revision)
+                .unwrap());
+            assert!(
+                update_from_catalog(&recovered, SECOND, None, QA_KEY, download)
+                    .await
+                    .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn healthy_boot_confirmation_clears_attempt_counter() {
+        let _isolated = HOST_TEST.lock().unwrap();
+        tauri::async_runtime::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let base = fixture(temp.path(), "base", "old");
+            let inventory = layout::inventory(&base).unwrap();
+            let cache = temp.path().join("client");
+            let packages = temp.path().join("release");
+            fs::create_dir_all(&packages).unwrap();
+            let bytes = STANDARD
+                .decode(include_str!("../tests/fixtures/one1.rhp.b64").trim())
+                .unwrap();
+            fs::write(
+                packages.join(format!("{}.rhp", layout::hash(&bytes))),
+                &bytes,
+            )
+            .unwrap();
+            let start = || {
+                let host = with_inventory(&inventory);
+                host.initialize(cache.clone(), "windows", "1.0.0".into(), QA_KEY)
+                    .unwrap();
+                host
+            };
+            let download = |p: &Package| {
+                std::future::ready(
+                    fs::read(packages.join(format!("{}.rhp", p.digest))).map_err(|e| e.to_string()),
+                )
+            };
+            let host = start();
+            let first = update_from_catalog(&host, FIRST, None, QA_KEY, download)
+                .await
+                .unwrap();
+            assert!(
+                update_from_catalog(&host, FIRST, Some(first.revision), QA_KEY, download)
+                    .await
+                    .unwrap()
+                    .applied
+            );
+            for _ in 0..4 {
+                let booted = start();
+                assert!(booted.confirm_boot_healthy().unwrap());
+                assert!(!booted.session.read().unwrap().rolled_back);
+            }
+        });
+    }
+
+    #[test]
+    fn restart_required_plugin_stages_update_until_next_launch() {
+        let _isolated = HOST_TEST.lock().unwrap();
+        assert!(is_restart_required_plugin("native-x64-desktop-core"));
+        assert!(is_restart_required_plugin("native-arm64-desktop-rhvideo"));
+        assert!(is_restart_required_plugin("native-arm64-android-core"));
+        assert!(!is_restart_required_plugin("native-x64-desktop-vcs"));
+
+        tauri::async_runtime::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let base = fixture(temp.path(), "base", "old");
+            let updated = fixture(temp.path(), "updated", "old");
+            let id = format!("native-{}-desktop-core", crate::native::architecture());
+            fs::create_dir(updated.join("native")).unwrap();
+            fs::write(
+                updated
+                    .join("native")
+                    .join(format!("{id}.{}", std::env::consts::DLL_EXTENSION)),
+                b"not-loaded-until-restart",
+            )
+            .unwrap();
+            let packages = temp.path().join("release");
+            let platform = std::env::consts::OS;
+            let manifest = package(&base, &updated, &packages, platform, "1.0.0", 1).unwrap();
+            fs::write(
+                packages.join("manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+            assert!(std::process::Command::new("node")
+                .arg(crate_dir.join("tests/sign-fixture.cjs"))
+                .arg(&packages)
+                .status()
+                .unwrap()
+                .success());
+            let key = fs::read_to_string(packages.join("qa.pub")).unwrap();
+            let envelope = fs::read(packages.join("catalog.json")).unwrap();
+            let host = with_inventory(&layout::inventory(&base).unwrap());
+            host.initialize(temp.path().join("cache"), platform, "1.0.0".into(), &key)
+                .unwrap();
+            let download = |p: &Package| {
+                std::future::ready(
+                    fs::read(packages.join(format!("{}.rhp", p.digest))).map_err(|e| e.to_string()),
+                )
+            };
+            let offer = update_from_catalog(&host, &envelope, None, &key, download)
+                .await
+                .unwrap();
+            assert!(offer.requires_restart);
+            let applied =
+                update_from_catalog(&host, &envelope, Some(offer.revision), &key, download)
+                    .await
+                    .unwrap();
+            assert!(applied.applied);
+            assert!(applied.requires_restart);
+            assert!(host.session.read().unwrap().pending_restart);
+        });
+    }
+
+    #[test]
+    fn launcher_boot_stages_desktop_runtime_and_quarantines_bad_revision() {
+        let _isolated = HOST_TEST.lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let base = repo.join("src");
+        let updated = temp.path().join("updated");
+        let arch = crate::native::architecture();
+        let ext = std::env::consts::DLL_EXTENSION;
+        let id = format!("native-{arch}-desktop-runtime");
+        fs::create_dir_all(updated.join("native")).unwrap();
+        fs::write(updated.join("index.html"), fs::read(base.join("index.html")).unwrap()).unwrap();
+        fs::write(updated.join("native").join(format!("{id}.{ext}")), b"synthetic-runtime").unwrap();
+        // Copy remaining desktop inventory files so only desktop-runtime differs, or simply use base + updated copy.
+        let copy_dir = |src: &Path, dst: &Path| {
+            fn walk(src: &Path, dst: &Path) {
+                for entry in fs::read_dir(src).unwrap() {
+                    let entry = entry.unwrap();
+                    let to = dst.join(entry.file_name());
+                    if entry.file_type().unwrap().is_dir() {
+                        fs::create_dir_all(&to).unwrap();
+                        walk(&entry.path(), &to);
+                    } else if !to.exists() {
+                        fs::copy(entry.path(), to).unwrap();
+                    }
+                }
+            }
+            walk(src, dst);
+        };
+        copy_dir(&base, &updated);
+
+        let packages = temp.path().join("release");
+        let platform = std::env::consts::OS;
+        let manifest = package(&base, &updated, &packages, platform, "9.9.9", 1).unwrap();
+        fs::write(
+            packages.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(std::process::Command::new("node")
+            .arg(crate_dir.join("tests/sign-fixture.cjs"))
+            .arg(&packages)
+            .status()
+            .unwrap()
+            .success());
+        let key = fs::read_to_string(packages.join("qa.pub")).unwrap();
+        let envelope = fs::read(packages.join("catalog.json")).unwrap();
+        let data_dir = temp.path().join("app-data");
+        let baseline_digest = desktop_baseline();
+        let store = Store {
+            root: data_dir
+                .join("cordis")
+                .join(platform)
+                .join("9.9.9")
+                .join(&baseline_digest),
+            channel: Channel {
+                platform: platform.into(),
+                shell: "9.9.9".into(),
+                baseline: baseline_digest,
+            },
+        };
+        let verified = verify(&envelope, &store.channel, &key).unwrap();
+        for pkg in verified.manifest.plugins.values() {
+            let bytes = fs::read(packages.join(format!("{}.rhp", pkg.digest))).unwrap();
+            write_file(&store.blob(pkg), &bytes).unwrap();
+        }
+        store.commit(&verified, &envelope, &key).unwrap();
+
+        let boot = prepare_desktop_runtime(&data_dir, platform, "9.9.9", &key).unwrap();
+        assert!(boot.guarded);
+        assert_eq!(boot.sequence, 1);
+        assert_eq!(boot.revision, verified.revision);
+        assert_eq!(
+            fs::read(boot.runtime_library.as_ref().unwrap()).unwrap(),
+            b"synthetic-runtime"
+        );
+
+        quarantine_desktop_revision(&data_dir, platform, "9.9.9", &verified.revision).unwrap();
+        let fallback = prepare_desktop_runtime(&data_dir, platform, "9.9.9", &key).unwrap();
+        assert!(fallback.rolled_back);
+        assert!(fallback.runtime_library.is_none());
+        assert_eq!(fallback.sequence, 0);
     }
 }

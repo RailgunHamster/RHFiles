@@ -32,6 +32,8 @@ for (const entry of catalog.filter(e => e.platforms.includes('macos'))) {
   const dll=path.join(process.argv[2],'Contents/Resources/cordis','lib'+entry.crate.replaceAll('-','_')+'.dylib');
   if (!fs.statSync(dll).size) throw Error('Empty Cordis component: '+entry.id);
 }
+const runtime=path.join(process.argv[2],'Contents/Resources/cordis','librhfiles_tauri_lib.dylib');
+if (!fs.statSync(runtime).size) throw Error('Empty Cordis runtime: librhfiles_tauri_lib.dylib');
 NODE
 codesign --verify --deep --strict target/release/bundle/macos/RHFiles.app
 # A build can link successfully on CI but fail to launch on a clean Mac.

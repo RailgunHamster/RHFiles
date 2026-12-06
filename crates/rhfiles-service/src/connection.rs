@@ -297,18 +297,24 @@ fn client(pin: &str) -> Result<reqwest::Client, String> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .tcp_nodelay(true)
+        .tcp_keepalive(Some(Duration::from_secs(30)))
         .pool_max_idle_per_host(16)
         .http2_initial_stream_window_size(Some(8 * 1024 * 1024))
         .http2_initial_connection_window_size(Some(32 * 1024 * 1024))
         .http2_max_frame_size(Some(256 * 1024))
+        .http2_keep_alive_interval(Some(Duration::from_secs(15)))
+        .http2_keep_alive_timeout(Duration::from_secs(30))
+        .http2_keep_alive_while_idle(true)
         .connect_timeout(Duration::from_millis(4500))
-        .read_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(6))
         .build()
         .map_err(|_| "tls_unavailable".into())
 }
 async fn reply(request: reqwest::RequestBuilder) -> Result<Value, String> {
-    let mut response = request.send().await.map_err(|e| {
+    let mut response = request
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| {
         if e.is_timeout() {
             "timeout"
         } else if format!("{e:?}").contains("identity_mismatch") {
@@ -322,7 +328,11 @@ async fn reply(request: reqwest::RequestBuilder) -> Result<Value, String> {
         return Err(format!("http_{}", response.status().as_u16()));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "response_interrupted")? {
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(6), response.chunk())
+        .await
+        .map_err(|_| "timeout")?
+        .map_err(|_| "response_interrupted")?
+    {
         if bytes.len() + chunk.len() > 280000 {
             return Err("response_too_large".into());
         }

@@ -1,7 +1,13 @@
 //! C99 interface shared by the shell and independently built providers.
 use std::{ffi::c_void, mem::size_of};
 pub const V1: u32 = 1;
+pub const HOST_V1: u32 = 1;
+pub const DESKTOP_BOOT_V1: u32 = 1;
+pub const DESKTOP_MODE_RUN: u32 = 0;
+pub const DESKTOP_MODE_UNINSTALL: u32 = 1;
 pub const BAD_ABI: i32 = -1;
+pub const MANIFEST_OP: &str = "__rhfiles.manifest";
+pub const INIT_HOST_OP: &str = "__rhfiles.init_host";
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -36,6 +42,30 @@ pub struct ServiceV1 {
     pub name: Bytes,
     pub context: *const c_void,
     pub invoke: Option<unsafe extern "C" fn(*const c_void, *const RequestV1) -> i32>,
+}
+
+/// Additive thin-shell host callback table passed via `INIT_HOST_OP` so
+/// hot-updated native engines can call host primitives (windows, events, tray).
+#[repr(C)]
+pub struct HostV1 {
+    pub size: u32,
+    pub version: u32,
+    pub context: *const c_void,
+    pub invoke: Option<unsafe extern "C" fn(*const c_void, *const RequestV1) -> i32>,
+}
+
+/// Launch parameters handed from the thin desktop launcher EXE into the
+/// selected `desktop-runtime` dynamic library.
+#[repr(C)]
+pub struct DesktopBootV1 {
+    pub size: u32,
+    pub version: u32,
+    pub mode: u32,
+    pub launcher_guarded: u32,
+    pub rolled_back: u32,
+    pub selected_sequence: u64,
+    pub selected_revision: Bytes,
+    pub diagnostic: Bytes,
 }
 
 /// Local JNI references valid on the calling thread until start returns.

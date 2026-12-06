@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Version = "",
     [string]$OutputDirectory = "",
     [string]$UpdateSource = "https://github.com/RailgunHamster/RHFiles",
@@ -110,6 +110,11 @@ Reset-WorkspaceDirectory $OutputDirectory "Velopack output directory"
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stageDirectory "RHFiles.exe")
 $cordisRuntime=Join-Path $stageDirectory 'cordis'
 [void][IO.Directory]::CreateDirectory($cordisRuntime)
+$runtimeDll = Join-Path $repoRoot 'target/release/rhfiles_tauri_lib.dll'
+if (-not (Test-Path -LiteralPath $runtimeDll -PathType Leaf)) {
+    throw "Release runtime library was not found: $runtimeDll"
+}
+Copy-Item -LiteralPath $runtimeDll -Destination $cordisRuntime
 foreach ($seed in $cordisSeeds) {
     $library = $seed.crate.Replace('-','_') + '.dll'
     Copy-Item -LiteralPath (Join-Path $repoRoot "target/release/$library") -Destination $cordisRuntime

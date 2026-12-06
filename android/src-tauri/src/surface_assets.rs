@@ -77,3 +77,31 @@ pub extern "system" fn Java_com_railgunhamster_rhfiles_SurfaceNative_close(
         sessions.remove(&id);
     }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_railgunhamster_rhfiles_SurfaceNative_readManaged(
+    mut env: JNIEnv<'_>,
+    _: JObject<'_>,
+    data: JString<'_>,
+    group: JString<'_>,
+) -> jbyteArray {
+    let result = (|| -> Result<Option<(String, Vec<u8>)>, String> {
+        let data: String = env.get_string(&data).map_err(|e| e.to_string())?.into();
+        let group: String = env.get_string(&group).map_err(|e| e.to_string())?.into();
+        AndroidSurface::read_managed(Path::new(&data), env!("CARGO_PKG_VERSION"), &group)
+    })();
+    match result {
+        Ok(Some((digest, code))) => {
+            let mut bytes = digest.into_bytes();
+            bytes.extend_from_slice(&code);
+            env.byte_array_from_slice(&bytes)
+                .map(|arr| arr.into_raw())
+                .unwrap_or_else(|_| std::ptr::null_mut())
+        }
+        Ok(None) => std::ptr::null_mut(),
+        Err(error) => {
+            let _ = env.throw_new("java/io/IOException", error);
+            std::ptr::null_mut()
+        }
+    }
+}

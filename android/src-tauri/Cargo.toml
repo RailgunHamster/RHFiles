@@ -1,6 +1,6 @@
 [package]
 name = "rhfiles-android"
-version = "0.1.65"
+version = "0.1.66"
 edition = "2021"
 license = "Apache-2.0"
 description = "RHFiles for Android — an ad-free, telemetry-free file manager with full storage access"
@@ -42,6 +42,7 @@ libc = "0.2"
 [dev-dependencies]
 # Also builds the actual host DLL for the Android MockRuntime tests.
 rhfiles-phone-files = { path = "../../crates/rhfiles-phone-files" }
+rhfiles-phone-core = { path = "../../crates/rhfiles-phone-core" }
 crossbeam-channel = "0.5"
 # `test` provides the MockRuntime used by tests/ipc.rs to drive the real command
 # layer over the IPC bridge — no device or emulator required.

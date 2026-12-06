@@ -3,9 +3,22 @@ use std::collections::BTreeMap;
 
 pub type Catalog = BTreeMap<String, Vec<String>>;
 
+pub struct CatalogProvider(pub Box<dyn Fn() -> Catalog + Send + Sync>);
+
 #[tauri::command]
-pub fn module_catalog(catalog: tauri::State<'_, Catalog>) -> Catalog {
-    catalog.inner().clone()
+pub fn module_catalog(catalog: tauri::State<'_, CatalogProvider>) -> Catalog {
+    (catalog.0)()
+}
+
+#[tauri::command]
+pub fn component_restart(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        crate::updates::release_restart_lock(&app.state::<crate::types::CancelFlag>());
+    }
+    app.request_restart();
+    Ok(())
 }
 
 pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
@@ -14,9 +27,11 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
         "application" => [
             crate::profile::get_instance_profile,
             crate::feature_modules::module_catalog,
+            crate::feature_modules::component_restart,
             rhfiles_modules::tauri_host::plugin_catalog,
             rhfiles_plugin_updates::host::component_status,
             rhfiles_plugin_updates::host::component_update,
+            rhfiles_plugin_updates::host::component_boot_ok,
         ],
         "archive" => [
             crate::archive::list_archive,

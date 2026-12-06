@@ -5101,6 +5101,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhfiles-phone-core"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rhfiles-phone-files"
 version = "0.1.0"
 dependencies = [
@@ -5181,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-tauri"
-version = "0.1.141"
+version = "0.1.142"
 dependencies = [
  "axum",
  "base64 0.22.1",

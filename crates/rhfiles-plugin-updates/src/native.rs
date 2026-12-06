@@ -72,7 +72,7 @@ pub fn prepare(id: &str, overlay: &Overlay, cache: &Path) -> Result<(String, Fac
     Ok((service.into(), factory))
 }
 
-fn stage(directory: &Path, hash: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn stage(directory: &Path, hash: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     let path = directory.join(format!("{hash}.{extension}"));

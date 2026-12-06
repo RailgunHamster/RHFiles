@@ -5,6 +5,7 @@ members = [
     "crates/rhfiles-directory-plugin",
     "crates/rhfiles-phone-server",
     "crates/rhfiles-phone-files",
+    "crates/rhfiles-phone-core",
     "crates/rhfiles-desktop-server",
     "crates/rhfiles-desktop-vcs",
     "crates/rhfiles-desktop-cloud",

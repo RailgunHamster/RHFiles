@@ -355,18 +355,21 @@ impl FileRequest {
             .client
             .request(method, format!("{}/api/v1/{endpoint}", route.endpoint))
             .basic_auth(&route.username, Some(&route.password))
-            .header("X-RHFiles-Link-Operations", "1")
-            .timeout(Duration::from_secs(
-                if matches!(self, Self::Content { .. } | Self::ContentChecked { .. }) {
-                    3600
-                } else if self.tracked_mutation() {
-                    // Old hosts execute synchronously. New hosts acknowledge
-                    // immediately and expose a receipt instead of a long POST.
-                    600
-                } else {
-                    30
-                },
-            ));
+            .header("X-RHFiles-Link-Operations", "1");
+        // Large streaming reads are bounded per-chunk by the reader and HTTP/2 keepalives,
+        // not a fixed multi-gigabyte wall-clock deadline.
+        if !matches!(self, Self::Content { .. } | Self::ContentChecked { .. }) {
+            let secs = if self.tracked_mutation() {
+                // Old hosts execute synchronously. New hosts acknowledge
+                // immediately and expose a receipt instead of a long POST.
+                600
+            } else if matches!(self, Self::UploadAppend { .. }) {
+                120
+            } else {
+                30
+            };
+            request = request.timeout(Duration::from_secs(secs));
+        }
         match self {
             Self::RecycleBatch { entries } => {request=request.json(&json!({"entries":entries.iter().map(|(path,revision)|json!({"path":path,"revision":revision})).collect::<Vec<_>>()}));}
             Self::RestoreRecycle { receipt } => { request = request.json(&json!({"receipt":receipt})); }
@@ -511,7 +514,10 @@ impl FileResponse {
     }
     pub async fn json(mut self, limit: usize) -> Result<Value, String> {
         let mut bytes = Vec::new();
-        while let Some(chunk) = self.chunk().await? {
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), self.chunk())
+            .await
+            .map_err(|_| "[response_slow] 远端响应超时，读取已停止".to_string())??
+        {
             if bytes.len().saturating_add(chunk.len()) > limit {
                 return Err("[response_too_large] 远端响应超过上限".into());
             }
@@ -814,7 +820,6 @@ impl Connector {
             .header("Upload-Metadata", format!("path {}", B64.encode(path)))
             .header("Content-Type", "application/offset+octet-stream")
             .header("Content-Length", length.to_string())
-            .timeout(Duration::from_secs(3600))
             .body(reqwest::Body::wrap_stream(body_stream));
         if let Some(revision) = edit_revision {
             request = request.header("If-Match", format!("\"{revision}\""));
@@ -859,7 +864,6 @@ impl Connector {
             .header("Upload-Offset", offset.to_string())
             .header("Content-Type", "application/offset+octet-stream")
             .header("Content-Length", length.to_string())
-            .timeout(Duration::from_secs(3600))
             .body(reqwest::Body::wrap_stream(body_stream));
         self.send_stream_upload(group, peer, "upload.append", request, &route, &lease)
             .await
@@ -1017,8 +1021,51 @@ impl Connector {
                     status.as_u16()
                 ));
             }
-            return Ok(FileResponse { response, lease });
+        return Ok(FileResponse { response, lease });
         }
         Err("[unreachable] 设备连接未恢复".into())
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    #[test]
+    fn large_streaming_requests_omit_wall_clock_timeouts() {
+        let client = crate::connection::client(&"0".repeat(64)).unwrap();
+        let route = Route {
+            endpoint: "https://127.0.0.1:4443".into(),
+            fingerprint: "0".repeat(64),
+            client,
+            username: "u".into(),
+            password: "p".into(),
+            network: vec![],
+            network_checked: Instant::now(),
+            verified: Instant::now(),
+            usable: true,
+            capabilities: None,
+        };
+        let stat = FileRequest::Stat { path: "/a.7z".into() }.build(&route).unwrap().build().unwrap();
+        assert_eq!(stat.timeout(), Some(&Duration::from_secs(30)));
+        let append = FileRequest::UploadAppend {
+            id: "abc".into(),
+            offset: 0,
+            bytes: vec![1, 2, 3],
+        }
+        .build(&route)
+        .unwrap()
+        .build()
+        .unwrap();
+        assert_eq!(append.timeout(), Some(&Duration::from_secs(120)));
+        let content = FileRequest::Content {
+            path: "/a.7z".into(),
+            range: None,
+        }
+        .build(&route)
+        .unwrap()
+        .build()
+        .unwrap();
+        assert_eq!(content.timeout(), None);
     }
 }

@@ -32,3 +32,45 @@ test('plugin updates use the selected source, defer busy files and reload only t
   assert.equal(saved,true);
   assert.deepEqual(navigation,['https://tauri.localhost/index.html?pane=second']);
 });
+
+test('boot confirmation is idempotent and restart-required updates wait for idle file tasks',async()=>{
+  const revision='a'.repeat(64);
+  const pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html';
+  const commands=new Map(), calls=[];
+  const sandbox=vm.createContext({URL,document:{baseURI:pinned},location:{href:pinned,replace:()=>{}},setTimeout:fn=>fn()});
+  vm.runInContext(readFileSync(new URL('../../src/js/component-updates.js',import.meta.url),'utf8'),sandbox);
+  let ready=false, saved=false;
+  const api={register:(id,fn)=>commands.set(id,fn),invoke:(id,params)=>commands.get(id)(params)};
+  const native=async(method,params)=>{
+    calls.push({method,params});
+    if(method==='component_boot_ok')return true;
+    if(method==='component_status')return {revision:'bundled',pendingRestart:false,rolledBack:false};
+    if(method==='component_update'){
+      return {available:true,changed:['native-x64-desktop-core'],downloadBytes:2048,revision,applied:params.expectedRevision===revision,requiresRestart:true};
+    }
+    if(method==='component_restart')return null;
+    throw new Error('Unexpected native call: '+method);
+  };
+  Object.assign(sandbox,{api,native,options:()=>({source:'https://github.com/RailgunHamster/RHFiles',proxy:''}),ready:()=>ready,save:()=>{saved=true;}});
+  vm.runInContext("componentUpdates.register(api,native,options,()=>'zh',ready,save)",sandbox);
+  assert.equal((await vm.runInContext("componentUpdates.confirmBoot()",sandbox)).confirmed,true);
+  assert.equal((await vm.runInContext("componentUpdates.confirmBoot()",sandbox)).confirmed,false);
+
+  ready=true;
+  const applied=await api.invoke('plugins.update.apply',{revision});
+  assert.equal(applied.applied,true);
+  assert.equal(applied.requiresRestart,true);
+
+  ready=false;
+  const busyRestart=await api.invoke('plugins.update.restart');
+  assert.equal(busyRestart.restarting,false);
+  assert.equal(busyRestart.busy,true);
+  assert.equal(saved,false);
+
+  ready=true;
+  const okRestart=await api.invoke('plugins.update.restart');
+  assert.equal(okRestart.restarting,true);
+  assert.equal(saved,true);
+  assert.equal(calls.filter(c=>c.method==='component_boot_ok').length,1);
+  assert.equal(calls.filter(c=>c.method==='component_restart').length,1);
+});

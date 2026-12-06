@@ -3,9 +3,11 @@ use std::collections::BTreeMap;
 
 pub type Catalog = BTreeMap<String, Vec<String>>;
 
+pub struct CatalogProvider(pub Box<dyn Fn() -> Catalog + Send + Sync>);
+
 #[tauri::command]
-pub fn module_catalog(catalog: tauri::State<'_, Catalog>) -> Catalog {
-    catalog.inner().clone()
+pub fn module_catalog(catalog: tauri::State<'_, CatalogProvider>) -> Catalog {
+    (catalog.0)()
 }
 
 pub fn registry<R: tauri::Runtime>() -> Registry<tauri::ipc::Invoke<R>> {
@@ -17,6 +19,7 @@ pub fn registry<R: tauri::Runtime>() -> Registry<tauri::ipc::Invoke<R>> {
             rhfiles_modules::tauri_host::plugin_catalog,
             rhfiles_plugin_updates::host::component_status,
             rhfiles_plugin_updates::host::component_update,
+            rhfiles_plugin_updates::host::component_boot_ok,
         ],
         "device-groups" => [
             crate::commands::device_group_qr,

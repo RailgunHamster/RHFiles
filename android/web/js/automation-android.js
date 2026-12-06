@@ -14,7 +14,7 @@ const androidAutomation=(()=>{
     },()=>'zh',async()=>{
       const jobs=await api.native('jobs');
       return Array.isArray(jobs)&&!jobs.some(job=>['queued','scanning','running','paused'].includes(job.state));
-    });
+    },undefined,()=>api.native('runtime.restart'));
     actions.register('plugins.list',async()=>[...await api.raw('plugin_catalog',{}),...(await api.raw('component_status',{})).plugins,...actions.windowPlugins()],{risk:'read',params:apiSchema()});
     actions.register('modules.list',async()=>({abi:1,native:await api.raw('module_catalog',{}),
       android:await api.native('runtime.modules'),ui:actions.moduleCatalog()}),{risk:'read',params:apiSchema()});

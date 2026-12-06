@@ -125,6 +125,13 @@ fn component_binary(platform: &str, path: &str) -> Option<String> {
     }) {
         return Some(native("desktop-file-server"));
     }
+    if matches!(platform, "windows" | "macos")
+        && ((path.starts_with("src-tauri/src/") && path != "src-tauri/src/main.rs")
+            || path.starts_with("crates/rhfiles-core/")
+            || service.is_some())
+    {
+        return Some(native("desktop-runtime"));
+    }
     let tool = path.strip_prefix("src-tauri/thirdparty/")?;
     let engine = match (platform, tool) {
         ("windows", p) if p.starts_with("libvlc-") => "vlc",
@@ -177,13 +184,28 @@ mod tests {
     #[test]
     fn release_classification_respects_the_platform_and_native_boundary() {
         assert!(!requires_shell("windows", "src/pdf-viewer.html"));
-        assert!(!requires_shell("macos", "src/js/file-viewer-window.js"));
-        assert!(!requires_shell("android", "android/web/js/updates.js"));
+        assert!(!requires_shell("windows", "src/new-feature.html"));
         assert!(!requires_shell(
             "windows",
-            "crates/rhfiles-directory-plugin/encoder/src/lib.rs"
+            "src/vendor/rhvideo/frontend/static/index.html"
         ));
-        assert!(requires_shell("windows", "src-tauri/src/file_ops.rs"));
+        assert!(!requires_shell(
+            "windows",
+            "src/vendor/pdfjs/images/loading-icon.gif"
+        ));
+        assert!(!requires_shell("macos", "src/js/file-viewer-window.js"));
+        assert!(!requires_shell("android", "android/web/js/updates.js"));
+        assert_eq!(
+            component_binary("windows", "crates/rhfiles-directory-plugin/encoder/src/lib.rs")
+                .as_deref(),
+            Some("native/native-x64-directory.dll")
+        );
+        assert!(!requires_shell("windows", "src-tauri/src/file_ops.rs"));
+        assert_eq!(
+            component_binary("windows", "src-tauri/src/file_ops.rs").as_deref(),
+            Some("native/native-x64-desktop-runtime.dll")
+        );
+        assert!(requires_shell("windows", "src-tauri/src/main.rs"));
         assert!(requires_shell(
             "macos",
             "crates/rhfiles-module-abi/src/lib.rs"
@@ -201,10 +223,14 @@ mod tests {
             component_binary("macos", "crates/rhfiles-desktop-server/src/lib.rs").as_deref(),
             Some("native/native-arm64-desktop-file-server.dylib")
         );
-        assert!(requires_shell(
+        assert!(!requires_shell(
             "windows",
             "crates/rhfiles-service/src/groups.rs"
         ));
+        assert_eq!(
+            component_binary("windows", "crates/rhfiles-service/src/groups.rs").as_deref(),
+            Some("native/native-x64-desktop-runtime.dll")
+        );
         assert_eq!(
             component_binary("android", "crates/rhfiles-service/src/groups.rs").as_deref(),
             Some("native/native-arm64-phone-file-server.so")

@@ -319,27 +319,3 @@ class AppUpdates @JvmOverloads internal constructor(private val context: Context
     return UpdateInstallArtifact.prepare(File(directory,"installers"),apk,release.version,release.code,release.sha256){verifyApk(it,release)}.also{installArtifact=it.name}
   }
 }
-
-/** A separate, bounded download notification; never steals file-task progress. */
-class AppUpdateService: Service() {
-  override fun onBind(intent: Intent?): IBinder?=null
-  override fun onCreate() {
-    super.onCreate()
-    if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("app-updates","应用更新",NotificationManager.IMPORTANCE_LOW))
-    startForeground(43,notification("正在下载 RHFiles 更新…"));AppUpdates.get(this).service=this
-  }
-  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if(intent?.action=="cancel")AppUpdates.get(this).cancel() else AppUpdates.get(this).runDownload()
-    return START_NOT_STICKY
-  }
-  private fun notification(text: String): Notification {
-    val open=PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    val cancel=PendingIntent.getService(this,3,Intent(this,AppUpdateService::class.java).setAction("cancel"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    return NotificationCompat.Builder(this,"app-updates").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("RHFiles 应用更新")
-      .setContentText(text).setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).addAction(android.R.drawable.ic_menu_close_clear_cancel,"取消下载",cancel).build()
-  }
-  fun progress(text: String) {getSystemService(NotificationManager::class.java).notify(43,notification(text))}
-  fun done() {stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
-  override fun onTimeout(startId: Int, fgsType: Int) {AppUpdates.get(this).cancel();done()}
-  override fun onDestroy() {if(AppUpdates.get(this).service===this)AppUpdates.get(this).service=null;super.onDestroy()}
-}

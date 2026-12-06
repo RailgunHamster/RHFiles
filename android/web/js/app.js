@@ -1396,6 +1396,7 @@
       if(paneHost())state.clipboard=paneHost().currentClipboard(window);
     } catch(err){showPlaceholder('启动失败：'+err,bootStorage);}finally{
       bootReady=true;
+      if(typeof componentUpdates!=='undefined')void componentUpdates.confirmBoot();
       launchSavedServer().catch(error);
       api.native('fileServer.requested').then(requested=>{if(requested)return go({screen:'tool',tool:'server'});}).catch(error);
     }

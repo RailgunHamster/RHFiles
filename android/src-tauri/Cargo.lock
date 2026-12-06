@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-android"
-version = "0.1.65"
+version = "0.1.66"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -2849,6 +2849,7 @@ dependencies = [
  "qrcode",
  "rhfiles-module-abi",
  "rhfiles-modules",
+ "rhfiles-phone-core",
  "rhfiles-phone-files",
  "rhfiles-plugin-updates",
  "serde",
@@ -2879,6 +2880,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
+]
+
+[[package]]
+name = "rhfiles-phone-core"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

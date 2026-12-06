@@ -48,6 +48,7 @@ internal class FeatureSurface(private val scope: Int, filesDir: java.io.File, na
 internal class FeatureModules {
     private val groups = linkedMapOf<String, MutableList<String>>()
     private val handlers = mutableListOf<ModuleOperation>()
+    private val managedServices = mutableListOf<Pair<String, ManagedFeatures>>()
     private var sealed = false
 
     inner class Module internal constructor(private val names: MutableList<String>) {
@@ -67,6 +68,7 @@ internal class FeatureModules {
 
     fun managed(activity: MainActivity, group: String, seed: Class<out ManagedFeature>) {
         val service = ManagedFeatures(activity, group, seed)
+        managedServices.add(group to service)
         module(group).deferred(*service.names.toTypedArray()) { name, args, reply ->
             service.resolve(name)(name, args, reply)
         }
@@ -80,7 +82,12 @@ internal class FeatureModules {
     }
 
     fun catalog(): JSONObject = JSONObject().apply {
-        groups.forEach { (name, operations) -> put(name, JSONArray(operations)) }
+        val dynamicByGroup = managedServices.toMap()
+        groups.forEach { (name, operations) ->
+            val merged = LinkedHashSet(operations)
+            dynamicByGroup[name]?.currentNames()?.let { merged.addAll(it) }
+            put(name, JSONArray(merged.toList()))
+        }
     }
 
     fun bind(filesDir: java.io.File) {
@@ -93,8 +100,16 @@ internal class FeatureModules {
     fun invoke(command: String, args: JSONObject, reply: ModuleReply) {
         check(sealed)
         val call = FeatureInvocation(args, reply) { slot -> handlers[slot](command, args, reply) }
-        require(FeatureBridge.invoke(0, command, call)) {
-            "未知系统操作：$command"
+        if (FeatureBridge.invoke(0, command, call)) {
+            return
         }
+        for ((_, service) in managedServices) {
+            val op = service.tryResolve(command)
+            if (op != null) {
+                op(command, args, reply)
+                return
+            }
+        }
+        throw IllegalArgumentException("未知系统操作：$command")
     }
 }

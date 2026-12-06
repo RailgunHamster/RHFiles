@@ -46,13 +46,13 @@ internal class RhFilesConnection(private var config:JSONObject) {
       val client=OkHttpClient.Builder().sslSocketFactory(tls.socketFactory,trust)
         // Explicit certificate pairing replaces CA/hostname identity, but this
         // verifier is never usable for a host other than this paired endpoint.
-        .hostnameVerifier{hostname,_->hostname==host}.connectTimeout(8,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).writeTimeout(30,TimeUnit.SECONDS)
+        .hostnameVerifier{hostname,_->hostname==host}.connectTimeout(8,TimeUnit.SECONDS).readTimeout(180,TimeUnit.SECONDS).writeTimeout(120,TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).proxy(java.net.Proxy.NO_PROXY).build()
       if(clients.size>=32){val first=clients.keys.first();clients.remove(first)?.connectionPool?.evictAll()};clients[key]=client;return client
     }
   }
   internal class HttpFailure(val status:Int,message:String):IOException(message)
-  private fun request(method:String,endpoint:String,path:String?=null,body:RequestBody?=null,headers:Map<String,String> = emptyMap(),authenticate:Boolean=true,extra:Map<String,String> = emptyMap(),retryGroup:Boolean=true,recoverRoute:Boolean=true):Response {
+  private fun request(method:String,endpoint:String,path:String?=null,body:RequestBody?=null,headers:Map<String,String> = emptyMap(),authenticate:Boolean=true,extra:Map<String,String> = emptyMap(),retryGroup:Boolean=true,recoverRoute:Boolean=true,observe:Boolean=true):Response {
     valid(config);require(config.optString("groupId").matches(Regex("[0-9a-f]{64}"))&&config.optString("groupPeerId").matches(Regex("[0-9a-f]{64}"))){"独立连接已移除，请通过设备组连接"};require(endpoint.startsWith("/api/v1/")&&!endpoint.contains("?")&&!endpoint.contains("#")){"非法接口路径"}
     if(authenticate&&config.optString("groupId").isNotEmpty()&&recoverRoute)config=GroupConnections.resolve(config)
     val url=config.getString("url").toHttpUrl().newBuilder().encodedPath(endpoint).apply{if(path!=null)addQueryParameter("path",path);extra.forEach{(k,v)->addQueryParameter(k,v)}}.build()
@@ -61,15 +61,15 @@ internal class RhFilesConnection(private var config:JSONObject) {
     headers.forEach{(k,v)->builder.header(k,v)}
     val requestStart=android.os.SystemClock.elapsedRealtime()
     val response=try{ReadHttp.execute(client(config).newCall(builder.build()))}catch(e:IOException){
-      GroupConnections.requestFailed(config,ConnectionBudget.classify(e),android.os.SystemClock.elapsedRealtime()-requestStart,method !in listOf("GET","HEAD"))
+      if(observe)GroupConnections.requestFailed(config,ConnectionBudget.classify(e),android.os.SystemClock.elapsedRealtime()-requestStart,method !in listOf("GET","HEAD"))
       if(authenticate&&recoverRoute&&config.optString("groupId").isNotEmpty()){
         GroupConnections.failed(config)
         // An ambiguous write may already have committed: never replay it. tus
         // recovery explicitly checks HEAD/offset before resending staged bytes.
-        if(method in listOf("GET","HEAD")){config=GroupConnections.resolve(config,"read_recovery",true);return request(method,endpoint,path,body,headers,authenticate,extra,retryGroup,false)}
+        if(method in listOf("GET","HEAD")){config=GroupConnections.resolve(config,"read_recovery",true);return request(method,endpoint,path,body,headers,authenticate,extra,retryGroup,false,observe)}
       };if(authenticate&&method !in listOf("GET","HEAD"))throw IOException("操作结果未确认，为避免重复执行未自动重试；请刷新目标核对并查看连接诊断",e);throw e
     }
-    if(authenticate)GroupConnections.observed(config,if(response.isSuccessful)"response_received"else"http_${response.code}",android.os.SystemClock.elapsedRealtime()-requestStart)
+    if(authenticate&&observe)GroupConnections.observed(config,if(response.isSuccessful)"response_received"else"http_${response.code}",android.os.SystemClock.elapsedRealtime()-requestStart)
     // A service restart discards RAM sessions, not group trust. HTTP 401 is an
     // authentication rejection before file dispatch. Retry only replayable
     // bodies once; tus offsets still guard any partially staged PATCH.
@@ -143,7 +143,7 @@ internal class RhFilesConnection(private var config:JSONObject) {
     repeat(200){
       lease();check(System.nanoTime()<deadline){"远端操作结果未确认；没有重复发送操作，请核对目标及回收站"}
       val start=System.nanoTime()
-      val response=try{request("GET","/api/v1/operations/$id")}catch(e:HttpFailure){throw IOException("远端操作回执不可用（HTTP ${e.status}）；没有重复发送操作，请核对目标及回收站",e)}catch(e:IOException){if(++failures>=3)throw IOException("远端操作结果未确认；没有重复发送操作，请核对目标及回收站",e);null}
+      val response=try{request("GET","/api/v1/operations/$id",recoverRoute=false,observe=false)}catch(e:HttpFailure){throw IOException("远端操作结果未确认（回执不可用 HTTP ${e.status}）；没有重复发送操作，请核对目标及回收站",e)}catch(e:IOException){if(++failures>=3)throw IOException("远端操作结果未确认；没有重复发送操作，请核对目标及回收站",e);null}
       if(response!=null){require(response.header(header)==id){response.close();"远端任务标识不匹配，未重复操作"};result(response)?.let{return it};failures=0}
       // New hosts wait on completion. Bound polling against older hosts too.
       val elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)

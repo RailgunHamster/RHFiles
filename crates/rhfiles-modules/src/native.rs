@@ -2,9 +2,10 @@
 //! may implement only some operations and leave the others with the platform.
 use crate::{
     cordis::{Descriptor, PluginInfo, Services},
-    rhfiles_module_call_v1, Bytes, RequestV1, ServiceV1, BAD_ABI, V1,
+    rhfiles_module_call_v1, Bytes, RequestV1, ServiceV1, BAD_ABI, MANIFEST_OP, V1,
 };
 use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::c_void,
     mem::size_of,
     sync::{Arc, OnceLock, RwLock},
@@ -14,15 +15,146 @@ pub type Factory = unsafe extern "C" fn(*mut ServiceV1, usize) -> i32;
 static MOUNTS: OnceLock<RwLock<Services<Factory>>> = OnceLock::new();
 static UPDATES: OnceLock<RwLock<Arc<Generation>>> = OnceLock::new();
 
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+const MAX_DYNAMIC_COMMANDS: usize = 512;
+
 #[derive(Default)]
-pub struct Generation(Services<Factory>);
+pub struct Generation {
+    services: Services<Factory>,
+    dynamic_commands: HashMap<String, (String, Factory)>,
+    restart_required: BTreeSet<String>,
+}
 impl Generation {
     pub fn get(&self, name: &str) -> Option<Factory> {
-        self.0.with_named(name, |factory| *factory)
+        self.services.with_named(name, |factory| *factory)
     }
     pub fn snapshot(&self, scope: &str) -> Vec<PluginInfo> {
-        self.0.snapshot(scope)
+        self.services.snapshot(scope)
     }
+    pub fn requires_restart(&self, id: &str) -> bool {
+        self.restart_required.contains(id)
+    }
+}
+
+#[derive(Default)]
+struct PluginManifest {
+    commands: Vec<String>,
+    requires_restart: bool,
+}
+
+fn valid_command_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn parse_manifest(bytes: &[u8]) -> Result<PluginManifest, String> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err("Plugin manifest exceeds size limit".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "Plugin manifest is not UTF-8")?;
+    let mut i = 0usize;
+    let raw = text.as_bytes();
+    let skip_ws = |pos: &mut usize| {
+        while *pos < raw.len() && raw[*pos].is_ascii_whitespace() {
+            *pos += 1;
+        }
+    };
+    let read_str = |pos: &mut usize| -> Result<String, String> {
+        skip_ws(pos);
+        if raw.get(*pos) != Some(&b'"') {
+            return Err("Expected JSON string in plugin manifest".into());
+        }
+        *pos += 1;
+        let start = *pos;
+        while *pos < raw.len() {
+            let b = raw[*pos];
+            if b == b'\\' || b < 0x20 {
+                return Err("Unsupported escape or control character in plugin manifest".into());
+            }
+            if b == b'"' {
+                let s = &text[start..*pos];
+                *pos += 1;
+                return Ok(s.to_owned());
+            }
+            *pos += 1;
+        }
+        Err("Unterminated string in plugin manifest".into())
+    };
+    let expect_byte = |pos: &mut usize, expected: u8| -> Result<(), String> {
+        skip_ws(pos);
+        if raw.get(*pos) == Some(&expected) {
+            *pos += 1;
+            Ok(())
+        } else {
+            Err("Malformed JSON in plugin manifest".into())
+        }
+    };
+
+    expect_byte(&mut i, b'{')?;
+    let mut out = PluginManifest::default();
+    let mut seen_commands = false;
+    let mut seen_restart = false;
+    skip_ws(&mut i);
+    if raw.get(i) != Some(&b'}') {
+        loop {
+            let key = read_str(&mut i)?;
+            expect_byte(&mut i, b':')?;
+            skip_ws(&mut i);
+            match key.as_str() {
+                "commands" if !seen_commands => {
+                    seen_commands = true;
+                    expect_byte(&mut i, b'[')?;
+                    skip_ws(&mut i);
+                    if raw.get(i) != Some(&b']') {
+                        loop {
+                            let cmd = read_str(&mut i)?;
+                            if !valid_command_name(&cmd) {
+                                return Err(format!("Invalid dynamic command name: {cmd}"));
+                            }
+                            if out.commands.len() >= MAX_DYNAMIC_COMMANDS {
+                                return Err("Plugin manifest exceeds command limit".into());
+                            }
+                            out.commands.push(cmd);
+                            skip_ws(&mut i);
+                            if raw.get(i) == Some(&b',') {
+                                i += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    expect_byte(&mut i, b']')?;
+                }
+                "requiresRestart" if !seen_restart => {
+                    seen_restart = true;
+                    if text[i..].starts_with("true") {
+                        out.requires_restart = true;
+                        i += 4;
+                    } else if text[i..].starts_with("false") {
+                        out.requires_restart = false;
+                        i += 5;
+                    } else {
+                        return Err("Invalid requiresRestart boolean in plugin manifest".into());
+                    }
+                }
+                _ => return Err(format!("Unexpected or duplicate manifest field: {key}")),
+            }
+            skip_ws(&mut i);
+            if raw.get(i) == Some(&b',') {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    expect_byte(&mut i, b'}')?;
+    skip_ws(&mut i);
+    if i != raw.len() {
+        return Err("Trailing data in plugin manifest".into());
+    }
+    Ok(out)
 }
 
 /// # Safety
@@ -32,11 +164,38 @@ pub unsafe fn prepare_generation(
     factories: &[(String, Factory)],
 ) -> Result<Arc<Generation>, String> {
     let mut next = Services::default();
+    let mut dynamic_commands = HashMap::new();
+    let mut restart_required = BTreeSet::new();
     for (id, factory) in factories {
         let factory = *factory;
         next.register(Descriptor::new(id), factory)?;
+        match call(factory, MANIFEST_OP, b"") {
+            None => {}
+            Some(Reply::Json(bytes)) => {
+                let manifest = parse_manifest(&bytes)?;
+                if manifest.requires_restart {
+                    restart_required.insert(id.clone());
+                }
+                for cmd in manifest.commands {
+                    if dynamic_commands.contains_key(&cmd) {
+                        return Err(format!("Duplicate dynamic command {cmd}"));
+                    }
+                    dynamic_commands.insert(cmd, (id.clone(), factory));
+                }
+            }
+            Some(Reply::Error(err)) => {
+                return Err(format!("Plugin {id} manifest failed: {err}"));
+            }
+            Some(Reply::Binary(_)) => {
+                return Err(format!("Plugin {id} returned non-JSON manifest"));
+            }
+        }
     }
-    Ok(Arc::new(Generation(next)))
+    Ok(Arc::new(Generation {
+        services: next,
+        dynamic_commands,
+        restart_required,
+    }))
 }
 
 pub fn activate_generation(next: Arc<Generation>) {
@@ -44,6 +203,30 @@ pub fn activate_generation(next: Arc<Generation>) {
         .get_or_init(Default::default)
         .write()
         .expect("native plugin generation") = next;
+}
+
+pub fn dynamic_owner(operation: &str) -> Option<(String, Factory)> {
+    UPDATES
+        .get()?
+        .read()
+        .ok()?
+        .dynamic_commands
+        .get(operation)
+        .cloned()
+}
+
+pub fn dynamic_catalog() -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::<String, Vec<String>>::new();
+    let Some(updates) = UPDATES.get().and_then(|lock| lock.read().ok()) else {
+        return out;
+    };
+    for (cmd, (plugin_id, _)) in &updates.dynamic_commands {
+        out.entry(plugin_id.clone()).or_default().push(cmd.clone());
+    }
+    for cmds in out.values_mut() {
+        cmds.sort_unstable();
+    }
+    out
 }
 
 /// # Safety
@@ -150,6 +333,10 @@ pub fn mounted(name: &str) -> Option<Factory> {
     if let Some(factory) = UPDATES.get().and_then(|lock| lock.read().ok()?.get(name)) {
         return Some(factory);
     }
+    mounted_core(name)
+}
+
+pub fn mounted_core(name: &str) -> Option<Factory> {
     let core = mounts().read().ok()?;
     core.with_named(name, |factory| *factory)
 }

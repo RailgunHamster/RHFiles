@@ -28,6 +28,19 @@ pub fn owner(path: &str) -> Option<&str> {
             | "rhvideo-shared.html"
             | "rhvideo-player.html"
             | "rhvideo-operations.json" => Some("rhvideo"),
+            _ if path.ends_with(".html") || path.ends_with(".json") => {
+                if path.starts_with("rhvideo") {
+                    Some("rhvideo")
+                } else if path.starts_with("pdf") {
+                    Some("pdf")
+                } else if path.starts_with("file-viewer") {
+                    Some("media-viewer")
+                } else if path.starts_with("save-dialog") || path.starts_with("integration-picker") {
+                    Some("file-dialogs")
+                } else {
+                    Some("browser")
+                }
+            }
             _ => None,
         };
     }
@@ -75,6 +88,11 @@ pub fn owner(path: &str) -> Option<&str> {
             | "bcmap"
             | "pfb"
             | "bin"
+            | "html"
+            | "gif"
+            | "ico"
+            | "webp"
+            | "icc"
     ) {
         return None;
     }

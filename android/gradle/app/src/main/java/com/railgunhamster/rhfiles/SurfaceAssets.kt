@@ -12,6 +12,7 @@ internal object SurfaceNative {
     external fun pin(data: String, scope: String): Long
     external fun read(session: Long, name: String): ByteArray?
     external fun close(session: Long)
+    external fun readManaged(data: String, group: String): ByteArray?
 }
 
 internal class SurfaceAssets(context: Context, private val scope: String) : Closeable {

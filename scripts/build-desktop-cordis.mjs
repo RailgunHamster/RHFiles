@@ -15,11 +15,15 @@ const args=['build','--locked',...components.flatMap(name=>['-p',name])];
 if(release) args.push('--release');
 if(triple) args.push('--target',triple);
 execFileSync('cargo',args,{cwd:repo,stdio:'inherit'});
+const runtimeArgs=['build','--locked','-p','rhfiles-tauri','--lib'];
+if(release) runtimeArgs.push('--release');
+if(triple) runtimeArgs.push('--target',triple);
+execFileSync('cargo',runtimeArgs,{cwd:repo,stdio:'inherit'});
 if(platform){
     const dir=path.resolve(repo,process.env.CARGO_TARGET_DIR||'target',triple||'',release?'release':'debug');
     const output=path.join(repo,'src-tauri/cordis-seeds',platform);
     mkdirSync(output,{recursive:true});
-    for (const component of components) {
+    for (const component of [...components,'rhfiles-tauri-lib']) {
         const stem=component.replaceAll('-','_');
         const filename=platform==='windows'?stem+'.dll':'lib'+stem+'.dylib';
         copyFileSync(path.join(dir,filename),path.join(output,filename));
