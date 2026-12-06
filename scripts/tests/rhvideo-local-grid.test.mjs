@@ -24,7 +24,7 @@ test('one frozen, muted, changed, slow or missing-track input invalidates the en
   for(const elapsedMs of [4999,10000]){const data=receipt();data.clock.elapsedMs=elapsedMs;assert.throws(()=>verifyLocalGridReceipt(log(data),3));}
 });
 test('local controls are compile-time QA and opt-in only, without RHVideo transport/effects/clock substitutions',()=>{
-  const native=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoLocalClockProbe.kt'),gradle=read('android/gradle/app/build.gradle.kts'),host=read('scripts/testing/rhvideo-local-grid.mjs');
+  const native=read('android/managed/rhvideo/RhVideoLocalClockProbe.kt'),gradle=read('android/gradle/app/build.gradle.kts'),host=read('scripts/testing/rhvideo-local-grid.mjs');
   assert.match(gradle,/buildConfigField\("boolean", "RHVIDEO_QA_LOCAL_CLOCK", providers\.gradleProperty\("rhfilesRhVideoProbe"\)\.isPresent\.toString\(\)\)/);
   assert.match(native,/check\(BuildConfig\.RHVIDEO_QA_LOCAL_CLOCK&&NativeAutomation\.enabled\(activity\)\)/);
   assert.match(native,/DefaultRenderersFactory\(activity\)\.setEnableDecoderFallback\(true\)/);

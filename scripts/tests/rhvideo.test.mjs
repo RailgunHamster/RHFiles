@@ -40,8 +40,8 @@ test('library omits promotional copy and mobile playback stays native',()=>{
   assert.doesNotMatch(html+js,/内容在服务器|体验在这里|让每一段内容|慢慢浏览，留住/);
   assert.match(js,/platform:mobile\?'android'/);
   assert.match(js,/action\('back'/);
-  const activity=fs.readFileSync(new URL('../../android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoActivity.kt',import.meta.url),'utf8');
-  assert.match(activity,/PlaybackActivity::class/);assert.match(activity,/main&&source===web/);
+  const activity=fs.readFileSync(new URL('../../android/managed/ui-rhvideo/RhVideoActivityDelegate.kt',import.meta.url),'utf8');
+  assert.match(activity,/PlaybackActivity::class/);assert.match(activity,/main\s*&&\s*source\s*===\s*web/);
   assert.doesNotMatch(activity,/addJavascriptInterface|loadUrl\(.*server|allowFileAccess=true/);
   const main=fs.readFileSync(new URL('../../android/gradle/app/src/main/java/com/railgunhamster/rhfiles/MainActivity.kt',import.meta.url),'utf8');
   assert.match(main,/val uiCommands=setOf\([^\n]+"rhvideo.open"/);

@@ -65,6 +65,6 @@ test('retired independent password server is not callable from the shipped Andro
  const rust=read('android/src-tauri/src/lib.rs'),handler=rust.slice(rust.indexOf('.invoke_handler('));assert.doesNotMatch(handler,/server::(?:get_reverse_server_status|start_reverse_server|stop_reverse_server)/);
  assert.match(read('android/manifest/AndroidManifest.xml'),/DeviceFileService[^>]*exported="false"[^>]*foregroundServiceType="connectedDevice"/);
  assert.match(read('android/manifest/AndroidManifest.xml'),/DeviceFileService[^>]*stopWithTask="true"/);
- const bridge=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/GroupServiceAuthority.kt');assert.match(bridge,/@Keep/);assert.match(bridge,/DeviceGroups\.serverOperation/);
- const native=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/DeviceFileServer.kt');assert.match(native,/START_NOT_STICKY/);assert.match(native,/storage\.local/);assert.doesNotMatch(native,/PARTIAL_WAKE_LOCK/);
+ const bridge=read('android/managed/device-groups/GroupServiceAuthority.kt');assert.match(bridge,/@Keep/);assert.match(bridge,/DeviceGroups\.serverOperation/);
+ const native=read('android/managed/device-groups/DeviceFileServer.kt')+'\n'+read('android/managed/device-groups/DeviceFileServiceDelegate.kt');assert.match(native,/START_NOT_STICKY/);assert.match(native,/storage\.local/);assert.doesNotMatch(native,/PARTIAL_WAKE_LOCK/);
 });

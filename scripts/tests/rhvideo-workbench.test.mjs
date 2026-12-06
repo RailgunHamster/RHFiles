@@ -237,7 +237,7 @@ test("invalid media IDs and excessive paging cannot reach media resolution", asy
 test("both clients package every worker dependency and the same operation manifest", () => {
   const sync = JSON.parse(fs.readFileSync("android/surface-assets.json", "utf8")).desktop,
     activity = fs.readFileSync(
-      "android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoActivity.kt",
+      "android/managed/ui-rhvideo/RhVideoActivityDelegate.kt",
       "utf8",
     );
   for (const file of [

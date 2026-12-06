@@ -70,18 +70,21 @@ test('unknown or failed Android process receipts remain errors, without any clos
 });
 
 test('native close completion follows actual cleanup and destruction; queries stay off the main thread',()=>{
-  const activity=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoActivity.kt');
-  const close=activity.slice(activity.indexOf('"close"->{'),activity.indexOf('"play"->{',activity.indexOf('"close"->{')));
-  assert.match(close,/RhVideoCloseReceipts\.begin/);assert.match(close,/closeReceipt=admitted\.ticket;finish\(\)/);assert.match(close,/return@execute/);
+  const proxy=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoActivity.kt');
+  const activity=read('android/managed/ui-rhvideo/RhVideoActivityDelegate.kt');
+  const close=activity.slice(activity.indexOf('"close" -> {'),activity.indexOf('"play" -> {',activity.indexOf('"close" -> {')));
+  assert.match(close,/RhVideoCloseReceipts\.begin/);assert.match(close,/closeReceipt\s*=\s*admitted\.ticket\s*[\n;]\s*rhHost\.finish\(\)/);assert.match(close,/return@execute/);
   assert.doesNotMatch(close,/\.finish\(true\)|Thread\.sleep|\.get\(/);
+  const proxyDestroy=proxy.slice(proxy.indexOf('override fun onDestroy()'));
+  assert(proxyDestroy.indexOf('delegate.onDestroy()')<proxyDestroy.indexOf('super.onDestroy()'));
   const destroy=activity.slice(activity.indexOf('override fun onDestroy()'));
-  assert(destroy.indexOf('web.destroy()')<destroy.indexOf('super.onDestroy()'));assert(destroy.indexOf('super.onDestroy()')<destroy.indexOf('receipt?.finish('));
-  assert.match(destroy,/receipt\?\.finish\(cleaned&&destroyed&&isFinishing&&!isChangingConfigurations\)/);
+  assert(destroy.indexOf('web.destroy()')<destroy.indexOf('receipt?.finish('));
+  assert.match(destroy,/receipt\?\.finish\(cleaned\s*&&\s*destroyed\s*&&\s*host\.isFinishing\s*&&\s*!host\.isChangingConfigurations\)/);
   const main=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/MainActivity.kt');
   const ui=main.match(/val uiCommands=setOf\(([^\n]+)\)/)?.[1];assert(ui);assert(!ui.includes('automation.receipt'));
   const automation=read('android/managed/automation/CordisAutomation.kt');
   assert.match(automation,/m\.action\("automation.receipt"\) \{ _, args ->\s*check\(NativeAutomation\.enabled\(this\)\)/);
-  assert.match(activity,/action=="automation.receipt"[^]*?RhVideoCloseReceipts\.read\(args\)[^]*?return@execute[^]*?client\.validateContext/);
+  assert.match(activity,/action\s*==\s*"automation\.receipt"[^]*?RhVideoCloseReceipts\.read\(args\)[^]*?return@execute[^]*?client\.validateContext/);
   assert.match(client,/api\.provideRunLookup\(query=>mobile\?window\.RHVideoNative\.request\('automation.receipt',query\)/);
   const probe=read('android/gradle/app/src/androidTest/java/com/railgunhamster/rhfiles/RhVideoInstrumentation.java');
   assert.match(probe,/destroyedActivities\.contains\(producer\)&&producer\.isDestroyed\(\)/);

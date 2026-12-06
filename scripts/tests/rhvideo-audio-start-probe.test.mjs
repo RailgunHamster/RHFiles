@@ -5,10 +5,10 @@ import vm from 'node:vm';
 import {parse} from 'acorn';
 const read=relative=>fs.readFileSync(new URL('../../'+relative,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 test('audio start experiment is an explicit probe build and defaults to unchanged platform output',()=>{
-  const gradle=read('android/gradle/app/build.gradle.kts'),grid=read('android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoGridActivity.kt');
+  const gradle=read('android/gradle/app/build.gradle.kts'),grid=read('android/managed/ui-rhvideo-grid/RhVideoGridActivityDelegate.kt');
   assert.match(gradle,/rhVideoAudioStartMs == null \|\| \(providers\.gradleProperty\("rhfilesRhVideoProbe"\)\.isPresent && rhVideoAudioStartMs in 1\.\.100\)/);
   assert.match(gradle,/buildConfigField\("int", "RHVIDEO_QA_AUDIO_START_MS", \(rhVideoAudioStartMs \?: 0\)\.toString\(\)\)/);
-  assert.match(grid,/if\(BuildConfig\.RHVIDEO_QA_AUDIO_START_MS==0\)DefaultRenderersFactory\(this\)else/);
+  assert.match(grid,/if\s*\(BuildConfig\.RHVIDEO_QA_AUDIO_START_MS\s*==\s*0\)\s*\{\s*DefaultRenderersFactory\(host\)/);
 });
 test('experimental grid output cannot be mistaken for default playback acceptance',()=>{
   const probe=read('android/gradle/app/src/androidTest/java/com/railgunhamster/rhfiles/RhVideoInstrumentation.java'),runner=read('scripts/testing/rhvideo-android.mjs');

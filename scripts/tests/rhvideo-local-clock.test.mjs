@@ -22,11 +22,11 @@ test('local playback control uses the actual file-open API and never queries dur
   assert.doesNotMatch(source,/\['install'|setPlaybackSpeed|command:'seek'|command:'volume'|VIRTUAL_TIME|setVirtualTimePolicy/);
 });
 test('ordinary timeline reporting reads one position without manufacturing a full-length clipping end',()=>{
-  const activity=fs.readFileSync(new URL('../../android/gradle/app/src/main/java/com/railgunhamster/rhfiles/PlaybackActivity.kt',import.meta.url),'utf8');
-  const state=activity.slice(activity.indexOf('internal fun automationState()'),activity.indexOf('internal fun automationControl('));
-  assert.match(state,/val currentPosition=engine\.currentPosition/);assert.match(state,/put\("positionMs",currentPosition\)/);assert.match(state,/rhQueuePosition\(w,local,currentPosition\)/);
+  const activity=fs.readFileSync(new URL('../../android/managed/ui-playback/PlaybackActivityDelegate.kt',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const state=activity.slice(activity.indexOf('override fun automationState()'),activity.indexOf('override fun automationControl('));
+  assert.match(state,/val currentPosition\s*=\s*engine\.currentPosition/);assert.match(state,/put\("positionMs",\s*currentPosition\)/);assert.match(state,/rhQueuePosition\(w,\s*local,\s*currentPosition\)/);
   const item=activity.slice(activity.indexOf('private fun rhItem('),activity.indexOf('private fun rebuildRhWindow('));
-  assert.match(item,/if\(w\.ends\[i\]>=0\)clipping\.setEndPositionMs\(w\.ends\[i\]\)/);
+  assert.match(item,/if\s*\(w\.ends\[i\]\s*>=\s*0\)\s*clipping\.setEndPositionMs\(w\.ends\[i\]\)/);
   assert.doesNotMatch(item,/duration|totalMs|setEndPositionMs\(engine/,'A metadata or decoded duration must not silently truncate an open-ended source');
   const java=fs.readFileSync(new URL('../../android/gradle/app/src/androidTest/java/com/railgunhamster/rhfiles/RhVideoInstrumentation.java',import.meta.url),'utf8');
   assert.match(java,/getLong\("segmentEndMs"\)==-1&&before\.getLong\("queuePositionMs"\)==before\.getLong\("positionMs"\)/);

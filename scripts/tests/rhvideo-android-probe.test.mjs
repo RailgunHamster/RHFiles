@@ -101,13 +101,15 @@ test('grid continuity observes real time and frames while WebView timers are sus
   assert.match(source,/JSONObject first=checkGridContinuity\(waitGrid\(3,false\)\)/);
 });
 test('ordinary grid resizing retains codecs but keeps real background and explicit recreation release paths',()=>{
-  const manifest=fs.readFileSync(new URL('../../android/manifest/AndroidManifest.xml',import.meta.url),'utf8'),grid=fs.readFileSync(new URL('../../android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoGridActivity.kt',import.meta.url),'utf8');
+  const manifest=fs.readFileSync(new URL('../../android/manifest/AndroidManifest.xml',import.meta.url),'utf8'),proxy=fs.readFileSync(new URL('../../android/gradle/app/src/main/java/com/railgunhamster/rhfiles/RhVideoGridActivity.kt',import.meta.url),'utf8'),grid=fs.readFileSync(new URL('../../android/managed/ui-rhvideo-grid/RhVideoGridActivityDelegate.kt',import.meta.url),'utf8');
   const declaration=manifest.match(/<activity[^>]+android:name="\.RhVideoGridActivity"[^>]+>/)?.[0];assert(declaration);
   assert.match(declaration,/android:configChanges="orientation\|screenSize\|smallestScreenSize\|screenLayout"/);
+  assert.match(proxy,/super\.onConfigurationChanged\(newConfig\)/);
+  assert.match(proxy,/super\.onStop\(\)/);
   const resize=grid.slice(grid.indexOf('override fun onConfigurationChanged('),grid.indexOf('private fun updatePages('));
-  assert.match(resize,/super\.onConfigurationChanged\(newConfig\)/);assert.match(resize,/height=adjustmentHeight\(\)/);assert.match(resize,/grid\.requestLayout\(\)/);
+  assert.match(resize,/height\s*=\s*adjustmentHeight\(\)/);assert.match(resize,/grid\.requestLayout\(\)/);
   assert.doesNotMatch(resize,/releasePlayers\(|startPlayers\(|createEngine\(/);
-  assert.match(grid,/override fun onStop\(\)\{handler\.removeCallbacks\(update\);releasePlayers\(\);super\.onStop\(\)\}/);
+  assert.match(grid,/override fun onStop\(\)\s*\{\s*handler\.removeCallbacks\(update\)\s*releasePlayers\(\)\s*\}/);
 });
 
 test('common favorite picture tools require seven fully reachable targets and actual zoom/fit taps',()=>{
