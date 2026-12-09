@@ -17,6 +17,24 @@ fn hidden_command(program: &str) -> Command {
     command
 }
 
+fn entry_is_dir(entry: &std::fs::DirEntry, metadata: &std::fs::Metadata) -> bool {
+    if metadata.is_dir() {
+        return true;
+    }
+    let file_type = metadata.file_type();
+    if !file_type.is_symlink() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if file_type.is_symlink_dir() {
+            return true;
+        }
+    }
+    std::fs::metadata(entry.path()).is_ok_and(|target| target.is_dir())
+}
+
 pub fn list_dir(path: &Path) -> std::io::Result<Vec<FileEntry>> {
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(path)? {
@@ -28,10 +46,11 @@ pub fn list_dir(path: &Path) -> std::io::Result<Vec<FileEntry>> {
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
+        let is_dir = entry_is_dir(&entry, &metadata);
         let name = entry.file_name().to_string_lossy().into_owned();
         let (is_hidden, is_system) = attribute_flags(&metadata);
         let is_dot = is_dot_name(&name);
-        let extension = if metadata.is_dir() {
+        let extension = if is_dir {
             String::new()
         } else {
             Path::new(&name)
@@ -43,7 +62,7 @@ pub fn list_dir(path: &Path) -> std::io::Result<Vec<FileEntry>> {
             name,
             path: entry.path(),
             extension,
-            is_dir: metadata.is_dir(),
+            is_dir,
             is_hidden,
             is_system,
             is_dot,
@@ -92,7 +111,7 @@ pub fn get_dir_tree(path: &Path) -> std::io::Result<Vec<FileEntry>> {
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        if !metadata.is_dir() {
+        if !entry_is_dir(&entry, &metadata) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -2163,5 +2182,131 @@ mod vcs_verso_tests {
         let src_map = parse_git_porcelain_for_dir(porcelain, "src-tauri/src/");
         assert_eq!(src_map.get("lib.rs").map(String::as_str), Some("modified"));
         assert_eq!(src_map.get("vcs.rs").map(String::as_str), Some("added"));
+    }
+}
+
+#[cfg(test)]
+mod mount_point_tests {
+    use super::*;
+
+    struct TempCleanup(std::path::PathBuf);
+    impl Drop for TempCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn list_dir_and_get_dir_tree_recognize_mount_point_junctions() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rhfiles-mount-point-test-{}-{unique}",
+            std::process::id()
+        ));
+        let _cleanup = TempCleanup(root.clone());
+        let parent = root.join("parent");
+        let target_volume = root.join("target_volume");
+        let engine = parent.join("engine");
+        let plain_file = parent.join("plain.txt");
+
+        std::fs::create_dir_all(&parent).expect("create parent dir");
+        std::fs::create_dir_all(&target_volume).expect("create target dir");
+        std::fs::write(target_volume.join("inside.txt"), b"inside").expect("write target file");
+        std::fs::write(&plain_file, b"plain").expect("write plain file");
+
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&engine)
+            .arg(&target_volume)
+            .status()
+            .expect("invoke mklink /J");
+        assert!(status.success(), "mklink /J failed");
+
+        let link_meta = std::fs::symlink_metadata(&engine).expect("symlink_metadata on junction");
+        assert!(link_meta.file_type().is_symlink());
+        assert!(!link_meta.is_dir());
+
+        let listed = list_dir(&parent).expect("list parent directory");
+        let engine_entry = listed
+            .iter()
+            .find(|entry| entry.name == "engine")
+            .expect("junction present in list_dir");
+        assert!(engine_entry.is_dir);
+        assert_eq!(engine_entry.extension, "");
+        assert!(!engine_entry.is_hidden);
+        assert!(!engine_entry.is_system);
+
+        let plain_entry = listed
+            .iter()
+            .find(|entry| entry.name == "plain.txt")
+            .expect("plain file present in list_dir");
+        assert!(!plain_entry.is_dir);
+        assert_eq!(plain_entry.extension, "txt");
+
+        let tree = get_dir_tree(&parent).expect("get_dir_tree on parent");
+        let tree_engine = tree
+            .iter()
+            .find(|entry| entry.name == "engine")
+            .expect("junction present in get_dir_tree");
+        assert!(tree_engine.is_dir);
+
+        let inside = list_dir(&engine).expect("list inside junction");
+        assert_eq!(inside.len(), 1);
+        assert_eq!(inside[0].name, "inside.txt");
+
+        // Detached / broken mount point or junction must still be listed as a directory
+        // without failing enumeration of the parent folder.
+        std::fs::remove_dir_all(&target_volume).expect("remove target volume");
+        let listed_broken = list_dir(&parent).expect("list parent with broken junction");
+        let broken_engine = listed_broken
+            .iter()
+            .find(|entry| entry.name == "engine")
+            .expect("broken junction still present in list_dir");
+        assert!(broken_engine.is_dir);
+        assert_eq!(broken_engine.extension, "");
+
+        let _ = std::fs::remove_dir(&engine);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_dir_and_get_dir_tree_recognize_dir_symlinks() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rhfiles-symlink-test-{}-{unique}",
+            std::process::id()
+        ));
+        let _cleanup = TempCleanup(root.clone());
+        let parent = root.join("parent");
+        let target_dir = root.join("target_dir");
+        let target_file = root.join("target_file.txt");
+        let dir_link = parent.join("engine");
+        let file_link = parent.join("note.txt");
+
+        std::fs::create_dir_all(&parent).expect("create parent dir");
+        std::fs::create_dir_all(&target_dir).expect("create target dir");
+        std::fs::write(&target_file, b"hello").expect("write target file");
+        std::os::unix::fs::symlink(&target_dir, &dir_link).expect("create dir symlink");
+        std::os::unix::fs::symlink(&target_file, &file_link).expect("create file symlink");
+
+        let listed = list_dir(&parent).expect("list parent");
+        let dir_entry = listed.iter().find(|e| e.name == "engine").expect("dir link");
+        assert!(dir_entry.is_dir);
+        assert_eq!(dir_entry.extension, "");
+
+        let file_entry = listed.iter().find(|e| e.name == "note.txt").expect("file link");
+        assert!(!file_entry.is_dir);
+        assert_eq!(file_entry.extension, "txt");
+
+        let tree = get_dir_tree(&parent).expect("get_dir_tree");
+        assert!(tree.iter().any(|e| e.name == "engine" && e.is_dir));
+        assert!(!tree.iter().any(|e| e.name == "note.txt"));
     }
 }

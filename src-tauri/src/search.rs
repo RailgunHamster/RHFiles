@@ -659,6 +659,23 @@ fn is_dot_result(name: &str) -> bool {
     name.starts_with('.') && name != "." && name != ".."
 }
 
+fn search_entry_is_dir(entry: &std::fs::DirEntry, file_type: &std::fs::FileType) -> bool {
+    if file_type.is_dir() {
+        return true;
+    }
+    if !file_type.is_symlink() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if file_type.is_symlink_dir() {
+            return true;
+        }
+    }
+    std::fs::metadata(entry.path()).is_ok_and(|target| target.is_dir())
+}
+
 fn filesystem_search(
     root: &Path,
     query: &str,
@@ -706,8 +723,9 @@ fn filesystem_search(
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            let is_dir = file_type.is_dir();
-            if is_dir && !file_type.is_symlink() {
+            let is_symlink = file_type.is_symlink();
+            let is_dir = search_entry_is_dir(&entry, &file_type);
+            if is_dir && !is_symlink {
                 queue.push_back((entry.path(), None));
             }
 
@@ -910,5 +928,45 @@ mod tests {
         assert!(results.iter().any(|entry| entry.name == "中国资料.txt"));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn fallback_search_marks_mount_point_junction_as_dir_without_cycling() {
+        let temp = crate::test_support::TestDir::new("search-junction");
+        let parent = temp.0.join("parent");
+        let target_dir = temp.0.join("target_dir");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::create_dir_all(&target_dir).unwrap();
+
+        let engine = parent.join("engine");
+        let loop_back = parent.join("loop_back");
+
+        let mk_engine = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&engine)
+            .arg(&target_dir)
+            .status()
+            .expect("invoke mklink /J for engine");
+        assert!(mk_engine.success(), "mklink /J engine failed");
+
+        let mk_loop = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&loop_back)
+            .arg(&temp.0)
+            .status()
+            .expect("invoke mklink /J for loop_back");
+        assert!(mk_loop.success(), "mklink /J loop_back failed");
+
+        let results = filesystem_search(&temp.0, "engine", 20).unwrap();
+        let found = results
+            .iter()
+            .find(|entry| entry.name == "engine")
+            .expect("engine junction returned by search");
+        assert!(found.is_dir);
+        assert_eq!(found.extension, "");
+
+        let _ = std::fs::remove_dir(&engine);
+        let _ = std::fs::remove_dir(&loop_back);
     }
 }
