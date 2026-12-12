@@ -288,6 +288,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ESC closes all overlays
   RHFilesUI.listen(document,"keydown", e => {
     if (e.key === "Escape") {
+      if (typeof isMediaWaterfallOpen === 'function' && isMediaWaterfallOpen()) return;
       if (document.body.classList.contains('preview-fullscreen-active')) {
         togglePreviewFullscreen(false);
         e.preventDefault();

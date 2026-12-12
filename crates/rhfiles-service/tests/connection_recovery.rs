@@ -314,3 +314,42 @@ async fn manual_retry_can_recover_while_automatic_calls_are_cooling_down() {
     assert_eq!(r.endpoint, Some(url));
     assert!(r.steps.iter().any(|s| s.code == "manual_retry_allowed"), "{r:?}");
 }
+
+#[tokio::test]
+async fn staggered_probe_bypasses_hung_primary_endpoint_promptly() {
+    let f = setup();
+    let hung = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hung_url = format!("https://{}", hung.local_addr().unwrap());
+    let hold = tokio::spawn(async move {
+        if let Ok((_socket, _)) = hung.accept().await {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+    let live_url = f.server.status().endpoints[0].clone();
+    let host = f.server.groups();
+    host.advertise(Server {
+        fingerprint: f.server.status().fingerprint,
+        endpoints: vec![hung_url, live_url.clone()],
+    })
+    .unwrap();
+    f.client.merge(&f.id, &host.packet(&f.id).unwrap()).unwrap();
+    let c = Connector::new(f.client.clone());
+    let r = c.connect(&f.id, &f.peer, None, "file_request").await;
+    hold.abort();
+    assert_eq!(r.outcome, "connected", "{r:?}");
+    assert_eq!(r.endpoint, Some(live_url));
+    assert!(r.duration_ms < 2000, "expected staggered race under 2s, got {r:?}");
+}
+
+#[tokio::test]
+async fn inline_session_capabilities_skips_extra_capabilities_roundtrip() {
+    let f = setup();
+    let c = Connector::new(f.client.clone());
+    let r = c.connect(&f.id, &f.peer, None, "file_request").await;
+    assert_eq!(r.outcome, "connected", "{r:?}");
+    assert!(c.cached_capabilities(&f.id, &f.peer).is_some());
+    assert!(
+        !r.steps.iter().any(|s| s.method == "capabilities"),
+        "expected capabilities inlined into /api/v1/groups/session: {r:?}"
+    );
+}

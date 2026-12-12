@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="css/file-choice.css">
 <link rel="stylesheet" href="css/codex-polish.css">
 <link rel="stylesheet" href="css/recycle.css">
+<link rel="stylesheet" href="css/media-waterfall.css">
 </head>
 <body>
 
@@ -160,6 +161,9 @@
 
     <button class="tb" id="btn-disk-usage" onclick="showDiskUsageDialog()" data-i18n-title="tb.diskUsage" title="Disk usage">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1"/><path d="M8 8V1.8A6.2 6.2 0 0 1 14.2 8H8z" fill="currentColor" opacity=".28"/><path d="M8 8l4.4 4.4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+    </button>
+    <button class="tb" id="btn-media-waterfall" onclick="openMediaWaterfall()" data-i18n-title="tb.mediaWaterfall" title="Media Waterfall Preview (Ctrl+Shift+M)">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="1.5" width="5.5" height="7" rx="1" stroke="currentColor" stroke-width="1.1"/><rect x="9" y="1.5" width="5.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1"/><rect x="1.5" y="10.2" width="5.5" height="4.3" rx="1" stroke="currentColor" stroke-width="1.1"/><rect x="9" y="7.7" width="5.5" height="6.8" rx="1" stroke="currentColor" stroke-width="1.1"/></svg>
     </button>
     <button class="tb" id="btn-preview" onclick="togglePreviewPane()" data-i18n-title="tb.preview" title="Preview Pane">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="1" stroke="currentColor" stroke-width="1"/><path d="M10 2v12" stroke="currentColor" stroke-width=".8" opacity=".4"/><circle cx="5.5" cy="6.5" r="1.5" stroke="currentColor" stroke-width=".8"/><path d="M1 12l3-3 2 2 2-2.5 3 3" stroke="currentColor" stroke-width=".8" stroke-linejoin="round" fill="none"/></svg>
@@ -674,6 +678,8 @@
 <script src="js/selection.js"></script>
 <script src="js/media.js"></script>
 <script src="js/file-media.js"></script>
+<script src="js/media-waterfall-layout.js"></script>
+<script src="js/media-waterfall.js"></script>
 <script src="js/documents.js"></script>
 <script src="js/nearby-ui.js"></script><script src="js/nearby.js"></script><script src="js/settings-autosave.js"></script><script src="js/device-groups-ui.js"></script><script src="js/lan-service.js"></script>
 <script src="js/conflict.js"></script>

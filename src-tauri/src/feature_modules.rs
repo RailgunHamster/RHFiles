@@ -162,6 +162,9 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
         "media" => [
             crate::media::detect_ffmpeg,
             crate::media::convert_media,
+            crate::media_waterfall::scan_media_tree,
+            crate::media_waterfall::cancel_media_tree_scan,
+            crate::media_waterfall::get_media_waterfall_thumb,
         ],
         "nearby" => [
             crate::nearby::nearby_start,

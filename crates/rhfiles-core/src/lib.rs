@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 pub mod config;
 pub mod enumerator;
+pub mod media_scan;
 pub mod operations;
 #[cfg(target_os = "macos")]
 pub mod macos;

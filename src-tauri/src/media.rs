@@ -224,14 +224,13 @@ fn render_video_frame(
 /// Renders a representative frame for the file-manager thumbnail grid. Frames
 /// are sampled a little way into the video and the brightest one wins, so a
 /// black fade-in or a black first frame does not produce an empty-looking
-/// thumbnail. Returns the PNG bytes as base64, like the image thumbnails.
-pub fn generate_video_thumbnail(
+/// thumbnail. Returns the PNG bytes.
+pub fn generate_video_thumbnail_bytes(
     app: &tauri::AppHandle,
     configured_path: Option<&str>,
     video: &Path,
     size: u32,
-) -> Result<String, String> {
-    use base64::Engine;
+) -> Result<Vec<u8>, String> {
     static THUMB_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let executable = resolve_ffmpeg(app, configured_path)?;
     let target = size.clamp(32, 512);
@@ -259,6 +258,21 @@ pub fn generate_video_thumbnail(
     }
     let _ = std::fs::remove_file(&temp);
     let (_, bytes) = best.ok_or(last_error)?;
+    Ok(bytes)
+}
+
+/// Renders a representative frame for the file-manager thumbnail grid. Frames
+/// are sampled a little way into the video and the brightest one wins, so a
+/// black fade-in or a black first frame does not produce an empty-looking
+/// thumbnail. Returns the PNG bytes as base64, like the image thumbnails.
+pub fn generate_video_thumbnail(
+    app: &tauri::AppHandle,
+    configured_path: Option<&str>,
+    video: &Path,
+    size: u32,
+) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = generate_video_thumbnail_bytes(app, configured_path, video, size)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 

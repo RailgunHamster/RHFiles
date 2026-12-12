@@ -1,6 +1,6 @@
 use super::{
     Entry, Error, Node, Root, Storage, components, entry_for, metadata_revision, object_id,
-    scan_entries, valid_name, within,
+    valid_name, within,
 };
 use crate::model::Result;
 #[cfg(windows)]
@@ -21,6 +21,9 @@ fn blocked() -> Error {
 }
 
 fn check_path(root: &Root, relative: &Path) -> Result<()> {
+    if root.excluded.is_empty() {
+        return Ok(());
+    }
     if root
         .excluded
         .iter()
@@ -438,19 +441,85 @@ impl Storage {
         }
         let node = self.read_node(path)?;
         let directory = node.open_dir()?;
-        scan_entries(
-            &directory,
-            &format!("/{}", parts.join("/")),
-            |name, child| {
+        let base = format!("/{}", parts.join("/"));
+        let has_excluded = !node.root.excluded.is_empty();
+        let mut names = Vec::new();
+        for item in directory.entries()? {
+            let item = item?;
+            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if valid_name(&name).is_err() {
+                continue;
+            }
+            names.push(name);
+        }
+        let stat_name = |directory: &Dir, name: &str| -> Result<Entry> {
+            let child = format!("{base}/{name}");
+            if has_excluded {
                 check_path(&node.root, &node.relative.join(name))?;
-                let meta = directory.symlink_metadata(name)?;
-                if meta.file_type().is_symlink() {
-                    return self.device_stat(child);
+            }
+            let meta = directory.symlink_metadata(name)?;
+            if meta.file_type().is_symlink() {
+                return self.device_stat(&child);
+            }
+            check_ordinary(&node.root, &meta)?;
+            Ok(entry_for(&meta, &child, None, false))
+        };
+        let stat_ref = &stat_name;
+        let dir_ref = &directory;
+        let mut entries = if names.len() < 128 {
+            names
+                .into_iter()
+                .filter_map(|name| stat_name(&directory, &name).ok())
+                .collect::<Vec<_>>()
+        } else {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .clamp(2, 4)
+                .min(names.len());
+            let chunk_size = (names.len() + workers - 1) / workers;
+            let shards: Vec<Vec<Entry>> = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for chunk in names.chunks(chunk_size) {
+                    handles.push(scope.spawn(move || {
+                        let mut out = Vec::with_capacity(chunk.len());
+                        for name in chunk {
+                            if let Ok(entry) = stat_ref(dir_ref, name) {
+                                out.push(entry);
+                            }
+                        }
+                        out
+                    }));
                 }
-                check_ordinary(&node.root, &meta)?;
-                Ok(entry_for(&meta, child, None, false))
-            },
-        )
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or_default())
+                    .collect()
+            });
+            shards.into_iter().flatten().collect()
+        };
+        if entries.len() > 100000 {
+            return Err(Error::new("too_large", "目录超过十万项，请缩小共享范围"));
+        }
+        let mut bytes = 0usize;
+        for entry in &entries {
+            bytes += entry.path.len() + entry.name.len() + entry.revision.len() + 128;
+            if bytes > 32 * 1024 * 1024 {
+                return Err(Error::new(
+                    "too_large",
+                    "目录元数据超过 32 MiB，请缩小共享范围",
+                ));
+            }
+        }
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(entries)
     }
 }
 
@@ -572,5 +641,35 @@ mod tests {
                 .iter()
                 .all(|entry| entry.link_target_available == Some(false))
         );
+    }
+
+    #[test]
+    fn large_device_list_merges_and_sorts_parallel_shards_identically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let share = base.join("shared");
+        let state = base.join("state");
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir(share.join("z-folder")).unwrap();
+        std::fs::create_dir(share.join("a-folder")).unwrap();
+        for i in 0..160 {
+            std::fs::write(share.join(format!("file-{i:03}.txt")), b"x").unwrap();
+        }
+        let storage = Storage::protected(
+            &[ShareConfig {
+                name: "Files".into(),
+                path: share,
+            }],
+            &state,
+            &[],
+        )
+        .unwrap();
+        let entries = storage.device_list("/Files").unwrap();
+        assert_eq!(entries.len(), 162);
+        assert!(entries[0].is_dir && entries[0].name == "a-folder");
+        assert!(entries[1].is_dir && entries[1].name == "z-folder");
+        assert!(!entries[2].is_dir && entries[2].name == "file-000.txt");
+        assert!(!entries[161].is_dir && entries[161].name == "file-159.txt");
     }
 }

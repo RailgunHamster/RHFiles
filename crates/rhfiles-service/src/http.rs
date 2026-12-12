@@ -434,6 +434,63 @@ async fn handle(s: Arc<State>, r: Request) -> Result<Response> {
     Ok(receipt.wait_response(Duration::from_millis(150)).await)
 }
 
+fn capabilities_json(s: &State, permissions: Permissions) -> serde_json::Value {
+    serde_json::json!({
+        "protocol": 1,
+        "name": "RHFiles",
+        "permissions": permissions,
+        "features": ["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","direct-stream-upload","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","webdav-client-grant","symlink-mutations","conditional-uploads"],
+        "recycleBin": cfg!(windows),
+        "windowsCompatibility": s.compatibility.lock().unwrap().clone(),
+        "overwrite": false,
+        "webdav": "/dav/",
+        "uploads": "/api/v1/uploads",
+        "maxUpload": MAX_UPLOAD
+    })
+}
+
+fn hash_listing(entries: &[Entry]) -> String {
+    let mut hasher = ring::digest::Context::new(&ring::digest::SHA256);
+    hasher.update(&(entries.len() as u64).to_le_bytes());
+    for entry in entries {
+        hasher.update(&(entry.path.len() as u32).to_le_bytes());
+        hasher.update(entry.path.as_bytes());
+        hasher.update(&(entry.revision.len() as u32).to_le_bytes());
+        hasher.update(entry.revision.as_bytes());
+        let flags = (entry.is_dir as u8)
+            | ((entry.readonly as u8) << 1)
+            | ((entry.is_hidden as u8) << 2)
+            | ((entry.is_system as u8) << 3);
+        hasher.update(&[flags]);
+        hasher.update(&entry.size.to_le_bytes());
+        hasher.update(&entry.modified_ms.to_le_bytes());
+        hasher.update(&entry.created_ms.to_le_bytes());
+        match &entry.link_revision {
+            Some(rev) => {
+                hasher.update(&[1]);
+                hasher.update(&(rev.len() as u32).to_le_bytes());
+                hasher.update(rev.as_bytes());
+            }
+            None => hasher.update(&[0]),
+        }
+        hasher.update(&[match entry.link_target_available {
+            Some(true) => 2,
+            Some(false) => 1,
+            None => 0,
+        }]);
+        for space in [entry.total_bytes, entry.free_bytes] {
+            match space {
+                Some(v) => {
+                    hasher.update(&[1]);
+                    hasher.update(&v.to_le_bytes());
+                }
+                None => hasher.update(&[0]),
+            }
+        }
+    }
+    crate::content::hex_digest(hasher.finish())
+}
+
 async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
     let path = r.uri().path().to_owned();
     let method = r.method().clone();
@@ -503,10 +560,20 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
             s.groups
                 .authenticate(&p.group_id, &p.packet, &p.proof, &p.nonce, &fingerprint)?;
         let credential = s.auth.group_session(s.groups.clone(), &p.group_id, &peer)?;
-        return Ok(Json(
-            serde_json::json!({"credential":credential,"packet":s.groups.packet(&p.group_id)?,"serverProof":s.groups.server_proof(&p.group_id,&p.nonce,&fingerprint)?}),
-        )
-        .into_response());
+        let capabilities = s
+            .groups
+            .access(&p.group_id, &peer, true)
+            .ok()
+            .map(|permissions| capabilities_json(&s, permissions));
+        let mut body = serde_json::json!({
+            "credential": credential,
+            "packet": s.groups.packet(&p.group_id)?,
+            "serverProof": s.groups.server_proof(&p.group_id, &p.nonce, &fingerprint)?
+        });
+        if let Some(caps) = capabilities {
+            body["capabilities"] = caps;
+        }
+        return Ok(Json(body).into_response());
     }
     let mut a = s
         .auth
@@ -667,14 +734,14 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
     // directory link. Only link-aware clients can mutate paths through links.
     let legacy = header(&r, "X-RHFiles-Link-Operations") != Some("1");
     match (method.as_str(),path.as_str()) {
-        ("GET","/api/v1/capabilities")=>Ok(Json(serde_json::json!({"protocol":1,"name":"RHFiles","permissions":a.permissions,"features":["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","direct-stream-upload","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","webdav-client-grant","symlink-mutations","conditional-uploads"],"recycleBin":cfg!(windows),"windowsCompatibility":s.compatibility.lock().unwrap().clone(),"overwrite":false,"webdav":"/dav/","uploads":"/api/v1/uploads","maxUpload":MAX_UPLOAD})).into_response()),
+        ("GET","/api/v1/capabilities")=>Ok(Json(capabilities_json(&s, a.permissions)).into_response()),
         ("GET","/api/v1/list")=>{
             let q:ListQuery=query(&r)?;if q.limit==0||q.limit>2000{return Err(bad("limit 必须在 1–2000 之间"));}
             let cached=s.cache.lock().unwrap().get(&q.path).filter(|c|header(&r,"Cache-Control")!=Some("no-cache")&&c.0.elapsed()<Duration::from_secs(2)).cloned();
             let (_,revision,entries)=if let Some(c)=cached{c}else{
                 let storage=s.storage.clone();let path=q.path.clone();let entries=tokio::task::spawn_blocking(move||storage.device_list(&path)).await.map_err(|_|Error::new("internal","读取目录失败"))??;
                 a.check(false,false)?;
-                let revision=format!("{:x}",Sha256::digest(serde_json::to_vec(&entries).unwrap()));let c=(Instant::now(),revision,Arc::new(entries));
+                let revision=hash_listing(&entries);let c=(Instant::now(),revision,Arc::new(entries));
                 let mut cache=s.cache.lock().unwrap();let bytes=|entries:&Vec<Entry>|entries.iter().map(|e|e.path.len()+e.name.len()+e.revision.len()+128).sum::<usize>();
                 if cache.len()>=64||cache.values().map(|v|bytes(&v.2)).sum::<usize>()+bytes(&c.2)>64*1024*1024{cache.clear();}cache.insert(q.path.clone(),c.clone());c
             };

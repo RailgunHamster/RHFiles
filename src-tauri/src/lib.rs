@@ -10,6 +10,7 @@ mod file_dialog_integration;
 mod file_ops;
 mod folder_merge;
 mod media;
+mod media_waterfall;
 mod documents;
 mod network;
 mod network_locations;

@@ -19,6 +19,8 @@ mod join;
 pub use file_client::{DevicePath, FileLease, FileRequest, FileResponse, file_revision};
 pub use join::{INVITATION_PREFIX, join_invitation};
 
+const PROBE_STAGGER: Duration = Duration::from_millis(250);
+const MAX_CONCURRENT_PROBES: usize = 3;
 pub const TOTAL: Duration = Duration::from_secs(15);
 pub const MAX_ATTEMPTS: usize = 6;
 fn cooldown(count: u32) -> Duration {
@@ -87,6 +89,24 @@ pub struct Report {
     #[serde(default)]
     pub route_type: Option<String>,
 }
+fn push_step(
+    steps: &mut Vec<Step>,
+    method: &str,
+    endpoint: Option<&str>,
+    outcome: &str,
+    code: &str,
+    start: Instant,
+) {
+    if steps.len() < 40 {
+        steps.push(Step {
+            method: method.into(),
+            endpoint: endpoint.map(str::to_owned),
+            outcome: outcome.into(),
+            code: code.into(),
+            duration_ms: start.elapsed().as_millis() as u64,
+        });
+    }
+}
 impl Report {
     fn step(
         &mut self,
@@ -96,15 +116,7 @@ impl Report {
         code: &str,
         start: Instant,
     ) {
-        if self.steps.len() < 40 {
-            self.steps.push(Step {
-                method: method.into(),
-                endpoint: endpoint.map(str::to_owned),
-                outcome: outcome.into(),
-                code: code.into(),
-                duration_ms: start.elapsed().as_millis() as u64,
-            });
-        }
+        push_step(&mut self.steps, method, endpoint, outcome, code, start);
     }
 }
 /// A monotonically bounded budget. A network change never renews it.
@@ -209,7 +221,7 @@ impl Drop for ActiveConnection<'_> {
         }
     }
 }
-fn network(endpoint: &str) -> Vec<String> {
+fn network_with_ifaces(endpoint: &str, ifaces: &[if_addrs::Interface]) -> Vec<String> {
     // UDP connect only asks the OS to select a route: no datagram is sent.
     // Unrelated Hyper-V/IMS/virtual adapters must not invalidate this route.
     let selected = address(endpoint).and_then(|target| {
@@ -222,14 +234,16 @@ fn network(endpoint: &str) -> Vec<String> {
         socket.connect(target).ok()?;
         Some(socket.local_addr().ok()?.ip())
     });
-    let mut values = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
+    let mut values = ifaces
+        .iter()
         .filter(|a| Some(a.ip()) == selected)
         .map(|a| format!("{}:{:?}", a.name, a.addr))
         .collect::<Vec<_>>();
     values.sort();
     values
+}
+fn network(endpoint: &str) -> Vec<String> {
+    network_with_ifaces(endpoint, &if_addrs::get_if_addrs().unwrap_or_default())
 }
 fn member(groups: &Groups, group: &str, peer: &str) -> Result<Server, String> {
     groups.peer_server(group, peer).map_err(|e| e.to_string())
@@ -340,15 +354,16 @@ async fn reply(request: reqwest::RequestBuilder) -> Result<Value, String> {
     }
     serde_json::from_slice(&bytes).map_err(|_| "invalid_response".into())
 }
-async fn phase(
+async fn phase_steps(
     request: reqwest::RequestBuilder,
-    report: &mut Report,
+    steps: &mut Vec<Step>,
     method: &str,
     endpoint: &str,
 ) -> Result<Value, String> {
     let start = Instant::now();
     let result = reply(request).await;
-    report.step(
+    push_step(
+        steps,
         method,
         Some(endpoint),
         if result.is_ok() {
@@ -392,6 +407,246 @@ pub fn terminal(code: &str) -> bool {
             | "identity_mismatch"
     )
 }
+struct ProbeResult {
+    method: &'static str,
+    url: String,
+    attempt_no: usize,
+    start: Instant,
+    attempt_network: Vec<String>,
+    steps: Vec<Step>,
+    outcome: Result<Route, String>,
+}
+
+async fn handshake_static(
+    groups: Arc<Groups>,
+    group: String,
+    peer: String,
+    server: Server,
+    endpoint: String,
+    attempt_network: Vec<String>,
+    steps: &mut Vec<Step>,
+) -> Result<Route, String> {
+    Server {
+        fingerprint: server.fingerprint.clone(),
+        endpoints: vec![endpoint.clone()],
+    }
+    .validate()
+    .map_err(|_| "invalid_endpoint")?;
+    member(&groups, &group, &peer)?;
+    let client = client(&server.fingerprint)?;
+    let challenge = phase_steps(
+        client
+            .post(format!("{endpoint}/api/v1/groups/challenge"))
+            .json(&json!({"groupId":group,"deviceId":groups.device_id()})),
+        steps,
+        "challenge",
+        &endpoint,
+    )
+    .await?;
+    let nonce = challenge["nonce"].as_str().ok_or("invalid_challenge")?;
+    let result = phase_steps(
+        client.post(format!("{endpoint}/api/v1/groups/session")).json(&json!({
+            "groupId": group,
+            "nonce": nonce,
+            "packet": groups.packet(&group).map_err(|_| "authorization_revoked")?,
+            "proof": groups.proof(&group, nonce, &server.fingerprint).map_err(|_| "authorization_revoked")?
+        })),
+        steps,
+        "session",
+        &endpoint,
+    )
+    .await?;
+    verify(
+        serde_json::from_value(result["serverProof"].clone())
+            .map_err(|_| "invalid_identity_proof")?,
+        &group,
+        nonce,
+        &server.fingerprint,
+        &peer,
+    )?;
+    let packet: Packet =
+        serde_json::from_value(result["packet"].clone()).map_err(|_| "invalid_response")?;
+    groups
+        .merge(&group, &packet)
+        .map_err(|_| "invalid_identity_proof")?;
+    let advertised = member(&groups, &group, &peer)?;
+    if !advertised.endpoints.contains(&endpoint) || advertised.fingerprint != server.fingerprint {
+        return Err("endpoint_not_signed".into());
+    }
+    let username = result["credential"]["username"]
+        .as_str()
+        .ok_or("invalid_response")?
+        .to_string();
+    let password = result["credential"]["password"]
+        .as_str()
+        .ok_or("invalid_response")?
+        .to_string();
+    let capabilities = if let Some(caps) = result.get("capabilities").filter(|v| v.is_object()) {
+        caps.clone()
+    } else {
+        phase_steps(
+            client
+                .get(format!("{endpoint}/api/v1/capabilities"))
+                .basic_auth(&username, Some(&password)),
+            steps,
+            "capabilities",
+            &endpoint,
+        )
+        .await?
+    };
+    let now = Instant::now();
+    Ok(Route {
+        endpoint,
+        fingerprint: server.fingerprint,
+        client,
+        username,
+        password,
+        network: attempt_network,
+        network_checked: now,
+        verified: now,
+        usable: true,
+        capabilities: Some(capabilities),
+    })
+}
+
+fn order_candidates(
+    manual: Option<&str>,
+    cached: Option<&Route>,
+    mut remembered: Vec<Remembered>,
+    signed_endpoints: &[String],
+    ifaces: &[if_addrs::Interface],
+) -> VecDeque<(&'static str, String)> {
+    let mut raw: Vec<(&'static str, String)> = Vec::new();
+    if let Some(url) = manual {
+        raw.push(("manual", url.trim_end_matches('/').into()));
+    }
+    if let Some(route) = cached {
+        raw.push(("last_success", route.endpoint.trim_end_matches('/').into()));
+    }
+    remembered.sort_by_key(|v| std::cmp::Reverse(v.at));
+    for v in remembered {
+        raw.push(("last_success", v.endpoint.trim_end_matches('/').into()));
+    }
+    let mut signed: Vec<(u8, usize, String)> = signed_endpoints
+        .iter()
+        .enumerate()
+        .map(|(i, url)| (endpoint_rank(url, ifaces), i, url.trim_end_matches('/').into()))
+        .collect();
+    signed.sort_by_key(|(rank, i, _)| (*rank, *i));
+    for (_, _, url) in signed {
+        raw.push(("known_address", url));
+    }
+    let mut seen = HashSet::new();
+    let mut ordered = VecDeque::new();
+    for (method, url) in raw {
+        if seen.insert(url.clone()) {
+            ordered.push_back((method, url));
+        }
+    }
+    ordered
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch_next_candidate(
+    groups: &Arc<Groups>,
+    group: &str,
+    peer: &str,
+    server: &Server,
+    remote_addresses: bool,
+    ifaces: &[if_addrs::Interface],
+    candidates: &mut VecDeque<(&'static str, String)>,
+    budget: &mut Budget,
+    r: &mut Report,
+    in_flight: &mut tokio::task::JoinSet<ProbeResult>,
+    manual_in_flight: &mut bool,
+) -> bool {
+    while let Some((method, url)) = candidates.pop_front() {
+        if remote_addresses
+            && loopback(&url)
+            && !matches!(method, "manual" | "last_success" | "warm_retry")
+        {
+            r.step(method, Some(&url), "skipped", "remote_loopback_ignored", Instant::now());
+            continue;
+        }
+        if !matches!(method, "manual" | "last_success" | "warm_retry")
+            && address(&url).is_some_and(|target| {
+                !target.ip().is_loopback() && ifaces.iter().any(|a| a.ip() == target.ip())
+            })
+        {
+            r.step(method, Some(&url), "skipped", "remote_self_address_ignored", Instant::now());
+            continue;
+        }
+        let admitted = if method == "warm_retry" {
+            budget.retry(&url)
+        } else {
+            budget.admit(&url)
+        };
+        if !admitted {
+            r.step(
+                method,
+                Some(&url),
+                "skipped",
+                if budget.seen.contains(&url) {
+                    "duplicate"
+                } else {
+                    "budget_exhausted"
+                },
+                Instant::now(),
+            );
+            if budget.remaining().is_zero() || budget.attempts >= MAX_ATTEMPTS {
+                return false;
+            }
+            continue;
+        }
+        let attempt_no = budget.attempts;
+        let timeout = budget.remaining().min(Duration::from_secs(
+            if attempt_no == 1 || method == "last_success" {
+                6
+            } else {
+                3
+            },
+        ));
+        let attempt_network = network_with_ifaces(&url, ifaces);
+        let groups_cloned = groups.clone();
+        let group_owned = group.to_string();
+        let peer_owned = peer.to_string();
+        let server_cloned = server.clone();
+        let network_cloned = attempt_network.clone();
+        if method == "manual" {
+            *manual_in_flight = true;
+        }
+        in_flight.spawn(async move {
+            let start = Instant::now();
+            let mut steps = Vec::new();
+            let outcome = tokio::time::timeout(
+                timeout,
+                handshake_static(
+                    groups_cloned,
+                    group_owned,
+                    peer_owned,
+                    server_cloned,
+                    url.clone(),
+                    network_cloned,
+                    &mut steps,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| Err("timeout".into()));
+            ProbeResult {
+                method,
+                url,
+                attempt_no,
+                start,
+                attempt_network,
+                steps,
+                outcome,
+            }
+        });
+        return true;
+    }
+    false
+}
+
 impl Connector {
     pub fn new(groups: Arc<Groups>) -> Self {
         let remembered =
@@ -444,85 +699,6 @@ impl Connector {
             h.pop_front();
         }
         h.push_back(report);
-    }
-    async fn handshake(
-        &self,
-        group: &str,
-        peer: &str,
-        server: &Server,
-        endpoint: &str,
-        report: &mut Report,
-    ) -> Result<Route, String> {
-        Server {
-            fingerprint: server.fingerprint.clone(),
-            endpoints: vec![endpoint.into()],
-        }
-        .validate()
-        .map_err(|_| "invalid_endpoint")?;
-        member(&self.groups, group, peer)?;
-        let client = client(&server.fingerprint)?;
-        let challenge = phase(
-            client
-                .post(format!("{endpoint}/api/v1/groups/challenge"))
-                .json(&json!({"groupId":group,"deviceId":self.groups.device_id()})),
-            report,
-            "challenge",
-            endpoint,
-        )
-        .await?;
-        let nonce = challenge["nonce"].as_str().ok_or("invalid_challenge")?;
-        let result = phase(client.post(format!("{endpoint}/api/v1/groups/session")).json(&json!({"groupId":group,"nonce":nonce,
-            "packet":self.groups.packet(group).map_err(|_| "authorization_revoked")?,
-            "proof":self.groups.proof(group, nonce, &server.fingerprint).map_err(|_| "authorization_revoked")?})),report,"session",endpoint).await?;
-        verify(
-            serde_json::from_value(result["serverProof"].clone())
-                .map_err(|_| "invalid_identity_proof")?,
-            group,
-            nonce,
-            &server.fingerprint,
-            peer,
-        )?;
-        let packet: Packet =
-            serde_json::from_value(result["packet"].clone()).map_err(|_| "invalid_response")?;
-        self.groups
-            .merge(group, &packet)
-            .map_err(|_| "invalid_identity_proof")?;
-        let advertised = member(&self.groups, group, peer)?;
-        if !advertised.endpoints.contains(&endpoint.to_string())
-            || advertised.fingerprint != server.fingerprint
-        {
-            return Err("endpoint_not_signed".into());
-        }
-        let username = result["credential"]["username"]
-            .as_str()
-            .ok_or("invalid_response")?
-            .to_string();
-        let password = result["credential"]["password"]
-            .as_str()
-            .ok_or("invalid_response")?
-            .to_string();
-        let capabilities = phase(
-            client
-                .get(format!("{endpoint}/api/v1/capabilities"))
-                .basic_auth(&username, Some(&password)),
-            report,
-            "capabilities",
-            endpoint,
-        )
-        .await?;
-        let now = Instant::now();
-        Ok(Route {
-            endpoint: endpoint.into(),
-            fingerprint: server.fingerprint.clone(),
-            client,
-            username,
-            password,
-            network: network(endpoint),
-            network_checked: now,
-            verified: now,
-            usable: true,
-            capabilities: Some(capabilities),
-        })
     }
     /// Manual connect and file-read callers use the same bounded resolver. An
     /// optional manual private address is a hint, never new trust.
@@ -644,39 +820,46 @@ impl Connector {
             report.certainty = "confirmed".into();
             report.endpoint = Some(route.endpoint.clone());
             report.route_type = Some(route_type(&route.endpoint).into());
-            let mut remembered = self.remembered.lock().unwrap();
-            if remembered.len() >= 128 {
-                let oldest = remembered
-                    .iter()
-                    .min_by_key(|(_, v)| v.at)
-                    .map(|(k, _)| k.clone());
-                if let Some(oldest) = oldest {
-                    remembered.remove(&oldest);
-                }
-            }
-            remembered.insert(
-                format!(
-                    "{key}:{}:{}",
-                    route.fingerprint,
-                    route_type(&route.endpoint)
-                ),
-                Remembered {
-                    endpoint: route.endpoint.clone(),
-                    at: now_ms(),
-                },
+            let hist_key = format!(
+                "{key}:{}:{}",
+                route.fingerprint,
+                route_type(&route.endpoint)
             );
-            if self
-                .groups
-                .save_connection_history(&serde_json::to_value(&*remembered).unwrap_or_default())
-                .is_err()
-            {
-                report.step(
-                    "history",
-                    None,
-                    "failed",
-                    "history_not_saved",
-                    Instant::now(),
+            let now = now_ms();
+            let mut remembered = self.remembered.lock().unwrap();
+            let persist_history = remembered.get(&hist_key).is_none_or(|prev| {
+                prev.endpoint != route.endpoint || now.saturating_sub(prev.at) >= 3_600_000
+            });
+            if persist_history {
+                if remembered.len() >= 128 && !remembered.contains_key(&hist_key) {
+                    let oldest = remembered
+                        .iter()
+                        .min_by_key(|(_, v)| v.at)
+                        .map(|(k, _)| k.clone());
+                    if let Some(oldest) = oldest {
+                        remembered.remove(&oldest);
+                    }
+                }
+                remembered.insert(
+                    hist_key,
+                    Remembered {
+                        endpoint: route.endpoint.clone(),
+                        at: now,
+                    },
                 );
+                if self
+                    .groups
+                    .save_connection_history(&serde_json::to_value(&*remembered).unwrap_or_default())
+                    .is_err()
+                {
+                    report.step(
+                        "history",
+                        None,
+                        "failed",
+                        "history_not_saved",
+                        Instant::now(),
+                    );
+                }
             }
             let mut routes = self.routes.lock().unwrap();
             if routes.len() >= 128 {
@@ -780,8 +963,7 @@ impl Connector {
             );
         }
         let cached = self.routes.lock().unwrap().get(key).cloned();
-        let mut candidates = VecDeque::new();
-        if let Some(url) = manual {
+        if let Some(url) = manual.as_ref() {
             if (Server {
                 fingerprint: server.fingerprint.clone(),
                 endpoints: vec![url.clone()],
@@ -794,13 +976,9 @@ impl Connector {
                 r.step("manual", None, "failed", "invalid_endpoint", Instant::now());
                 return None;
             }
-            candidates.push_back(("manual", url.trim_end_matches('/').into()));
-        }
-        if let Some(route) = &cached {
-            candidates.push_back(("last_success", route.endpoint.clone()));
         }
         let prefix = format!("{key}:{}:", server.fingerprint);
-        let mut remembered = self
+        let remembered = self
             .remembered
             .lock()
             .unwrap()
@@ -808,288 +986,306 @@ impl Connector {
             .filter(|(k, _)| k.starts_with(&prefix))
             .map(|(_, v)| v.clone())
             .collect::<Vec<_>>();
-        remembered.sort_by_key(|v| std::cmp::Reverse(v.at));
-        candidates.extend(remembered.into_iter().map(|v| ("last_success", v.endpoint)));
         let ifaces = if_addrs::get_if_addrs().unwrap_or_default();
-        let mut signed = server.endpoints.clone();
-        signed.sort_by_key(|url| endpoint_rank(url, &ifaces));
-        candidates.extend(signed.into_iter().map(|v| ("known_address", v)));
-        candidates.make_contiguous().sort_by_key(|(method, url)| {
-            if *method == "manual" {
-                0
-            } else {
-                1 + endpoint_rank(url, &ifaces)
-            }
-        });
+        let mut candidates = order_candidates(
+            manual.as_deref(),
+            cached.as_ref(),
+            remembered,
+            &server.endpoints,
+            &ifaces,
+        );
         let mut discovered = false;
         let mut peers_queried = false;
         let mut network_waited = false;
         let mut warm_retried = false;
         let remote_addresses = server.endpoints.iter().any(|s| !loopback(s));
+        let mut in_flight = tokio::task::JoinSet::new();
+        let mut manual_in_flight = false;
+        let mut next_stagger = tokio::time::Instant::now() + PROBE_STAGGER;
         loop {
-            // Reserve space/time for discovery instead of spending the entire
-            // budget knocking on up to sixteen obsolete addresses.
-            if !peers_queried && (budget.attempts >= 3 || candidates.is_empty()) {
-                peers_queried = true;
-                let online = self
-                    .routes
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(k, v)| {
-                        k.starts_with(&format!("{group}:"))
-                            && k.as_str() != key
-                            && v.usable
-                            && v.verified.elapsed() < Duration::from_secs(300)
-                            && v.network == network(&v.endpoint)
-                    })
-                    .take(2)
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect::<Vec<_>>();
-                if online.is_empty() {
-                    r.step(
-                        "trusted_peers",
-                        None,
-                        "skipped",
-                        "no_online_peer",
-                        Instant::now(),
-                    );
-                }
-                for (other_key, route) in online {
-                    if budget.remaining().is_zero() || budget.attempts >= MAX_ATTEMPTS {
-                        break;
+            if in_flight.is_empty() {
+                // Reserve space/time for discovery instead of spending the entire
+                // budget knocking on up to sixteen obsolete addresses.
+                if !peers_queried && (budget.attempts >= 3 || candidates.is_empty()) {
+                    peers_queried = true;
+                    let online = self
+                        .routes
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(k, v)| {
+                            k.starts_with(&format!("{group}:"))
+                                && k.as_str() != key
+                                && v.usable
+                                && v.verified.elapsed() < Duration::from_secs(300)
+                                && v.network == network(&v.endpoint)
+                        })
+                        .take(2)
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect::<Vec<_>>();
+                    if online.is_empty() {
+                        r.step(
+                            "trusted_peers",
+                            None,
+                            "skipped",
+                            "no_online_peer",
+                            Instant::now(),
+                        );
                     }
-                    let start = Instant::now();
-                    let other = other_key.split(':').nth(1).unwrap_or("");
-                    if member(&self.groups, group, other).is_err() {
-                        continue;
-                    }
-                    budget.attempts += 1;
-                    match tokio::time::timeout(
-                        budget.remaining().min(Duration::from_secs(1)),
-                        reply(
-                            route
-                                .client
-                                .get(format!("{}/api/v1/groups/state", route.endpoint))
-                                .basic_auth(&route.username, Some(&route.password)),
-                        ),
-                    )
-                    .await
-                    {
-                        Ok(Ok(v)) => {
-                            let merged = serde_json::from_value::<Packet>(v)
-                                .ok()
-                                .is_some_and(|p| self.groups.merge(group, &p).is_ok());
-                            r.step(
-                                "trusted_peers",
-                                Some(&route.endpoint),
-                                if merged { "succeeded" } else { "failed" },
-                                if merged {
-                                    "signed_packet_received"
-                                } else {
-                                    "invalid_identity_proof"
-                                },
-                                start,
-                            );
-                            if let Ok(s) = member(&self.groups, group, peer) {
-                                for url in s.endpoints {
-                                    if !budget.seen.contains(&url) {
-                                        candidates.push_front(("trusted_peers", url));
+                    for (other_key, route) in online {
+                        if budget.remaining().is_zero() || budget.attempts >= MAX_ATTEMPTS {
+                            break;
+                        }
+                        let start = Instant::now();
+                        let other = other_key.split(':').nth(1).unwrap_or("");
+                        if member(&self.groups, group, other).is_err() {
+                            continue;
+                        }
+                        budget.attempts += 1;
+                        match tokio::time::timeout(
+                            budget.remaining().min(Duration::from_secs(1)),
+                            reply(
+                                route
+                                    .client
+                                    .get(format!("{}/api/v1/groups/state", route.endpoint))
+                                    .basic_auth(&route.username, Some(&route.password)),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(v)) => {
+                                let merged = serde_json::from_value::<Packet>(v)
+                                    .ok()
+                                    .is_some_and(|p| self.groups.merge(group, &p).is_ok());
+                                r.step(
+                                    "trusted_peers",
+                                    Some(&route.endpoint),
+                                    if merged { "succeeded" } else { "failed" },
+                                    if merged {
+                                        "signed_packet_received"
+                                    } else {
+                                        "invalid_identity_proof"
+                                    },
+                                    start,
+                                );
+                                if let Ok(s) = member(&self.groups, group, peer) {
+                                    for url in s.endpoints {
+                                        let url = url.trim_end_matches('/').to_string();
+                                        if !budget.seen.contains(&url) {
+                                            candidates.push_front(("trusted_peers", url));
+                                        }
                                     }
                                 }
                             }
-                        }
-                        _ => r.step(
-                            "trusted_peers",
-                            Some(&route.endpoint),
-                            "failed",
-                            "peer_unresponsive",
-                            start,
-                        ),
-                    }
-                }
-            }
-            if !discovered && (budget.attempts >= 3 || candidates.is_empty()) {
-                discovered = true;
-                let start = Instant::now();
-                if budget.remaining() > Duration::from_millis(100) && budget.attempts < MAX_ATTEMPTS
-                {
-                    let fp = server.fingerprint.clone();
-                    let duration = budget.remaining().min(Duration::from_secs(2));
-                    match tokio::task::spawn_blocking(move || crate::discovery::find(&fp, duration))
-                        .await
-                    {
-                        Ok(Ok(found)) => {
-                            r.step(
-                                "mdns",
-                                None,
-                                if found.is_empty() {
-                                    "inconclusive"
-                                } else {
-                                    "succeeded"
-                                },
-                                if found.is_empty() {
-                                    "no_matching_announcement"
-                                } else {
-                                    "untrusted_hints_received"
-                                },
+                            _ => r.step(
+                                "trusted_peers",
+                                Some(&route.endpoint),
+                                "failed",
+                                "peer_unresponsive",
                                 start,
-                            );
-                            for url in found.into_iter().rev() {
-                                candidates.push_front(("mdns", url));
-                            }
-                        }
-                        _ => r.step("mdns", None, "failed", "discovery_unavailable", start),
-                    }
-                } else {
-                    r.step("mdns", None, "skipped", "budget_exhausted", start);
-                }
-            }
-            let Some((method, url)) = candidates.pop_front() else {
-                break;
-            };
-            if remote_addresses
-                && loopback(&url)
-                && !matches!(method, "manual" | "last_success" | "warm_retry")
-            {
-                r.step(
-                    method,
-                    Some(&url),
-                    "skipped",
-                    "remote_loopback_ignored",
-                    Instant::now(),
-                );
-                continue;
-            }
-            if !matches!(method, "manual" | "last_success" | "warm_retry")
-                && address(&url).is_some_and(|target| {
-                    !target.ip().is_loopback() && ifaces.iter().any(|a| a.ip() == target.ip())
-                })
-            {
-                r.step(
-                    method,
-                    Some(&url),
-                    "skipped",
-                    "remote_self_address_ignored",
-                    Instant::now(),
-                );
-                continue;
-            }
-            if !(if method == "warm_retry" {
-                budget.retry(&url)
-            } else {
-                budget.admit(&url)
-            }) {
-                r.step(
-                    method,
-                    Some(&url),
-                    "skipped",
-                    if budget.seen.contains(&url) {
-                        "duplicate"
-                    } else {
-                        "budget_exhausted"
-                    },
-                    Instant::now(),
-                );
-                if budget.remaining().is_zero() || budget.attempts >= MAX_ATTEMPTS {
-                    break;
-                }
-                continue;
-            }
-            let start = Instant::now();
-            let attempt_network = network(&url);
-            let outcome = tokio::time::timeout(
-                budget.remaining().min(Duration::from_secs(
-                    if budget.attempts == 1 || method == "last_success" {
-                        6
-                    } else {
-                        3
-                    },
-                )),
-                self.handshake(group, peer, &server, &url, r),
-            )
-            .await
-            .unwrap_or_else(|_| Err("timeout".into()));
-            if network(&url) != attempt_network {
-                r.step(
-                    method,
-                    Some(&url),
-                    "cancelled",
-                    "local_network_changed",
-                    start,
-                );
-                if !network_waited && budget.remaining() > Duration::from_millis(300) {
-                    network_waited = true;
-                    r.step(
-                        "network",
-                        None,
-                        "waiting",
-                        "waiting_network",
-                        Instant::now(),
-                    );
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    // Same URL on a new link is a different route attempt; the
-                    // attempt counter and total deadline are NOT reset.
-                    budget.seen.clear();
-                    candidates.push_front((method, url));
-                    continue;
-                }
-                r.outcome = "network_changed".into();
-                r.certainty = "confirmed".into();
-                break;
-            }
-            match outcome {
-                Ok(route) => {
-                    let changed = cached.as_ref().is_some_and(|c| c.endpoint != url)
-                        || !server.endpoints.contains(&url);
-                    r.step(
-                        method,
-                        Some(&url),
-                        "succeeded",
-                        if changed {
-                            "address_changed_verified"
-                        } else {
-                            "identity_verified"
-                        },
-                        start,
-                    );
-                    for skipped in ["trusted_peers", "mdns", "udp", "manual_help"] {
-                        if !r.steps.iter().any(|s| s.method == skipped) {
-                            r.step(
-                                skipped,
-                                None,
-                                "skipped",
-                                "already_connected",
-                                Instant::now(),
-                            );
+                            ),
                         }
                     }
-                    return Some(route);
                 }
-                Err(code) => {
-                    r.step(method, Some(&url), "failed", &code, start);
-                    if terminal(&code) {
-                        r.outcome = "authorization_rejected".into();
-                        r.certainty = "confirmed".into();
-                        return None;
-                    }
-                    if !warm_retried
-                        && retryable(&code)
-                        && (budget.attempts == 1 || method == "last_success")
-                        && budget.remaining() > Duration::from_millis(500)
+                if !discovered && (budget.attempts >= 3 || candidates.is_empty()) {
+                    discovered = true;
+                    let start = Instant::now();
+                    if budget.remaining() > Duration::from_millis(100)
                         && budget.attempts < MAX_ATTEMPTS
                     {
-                        warm_retried = true;
-                        r.step(
-                            "warm_retry",
-                            Some(&url),
-                            "waiting",
-                            "bounded_transport_retry",
-                            Instant::now(),
-                        );
-                        tokio::time::sleep(Duration::from_millis(200 + now_ms() % 151)).await;
-                        candidates.push_front(("warm_retry", url));
+                        let fp = server.fingerprint.clone();
+                        let duration = budget.remaining().min(Duration::from_secs(2));
+                        match tokio::task::spawn_blocking(move || crate::discovery::find(&fp, duration))
+                            .await
+                        {
+                            Ok(Ok(found)) => {
+                                r.step(
+                                    "mdns",
+                                    None,
+                                    if found.is_empty() {
+                                        "inconclusive"
+                                    } else {
+                                        "succeeded"
+                                    },
+                                    if found.is_empty() {
+                                        "no_matching_announcement"
+                                    } else {
+                                        "untrusted_hints_received"
+                                    },
+                                    start,
+                                );
+                                for url in found.into_iter().rev() {
+                                    candidates.push_front(("mdns", url));
+                                }
+                            }
+                            _ => r.step("mdns", None, "failed", "discovery_unavailable", start),
+                        }
+                    } else {
+                        r.step("mdns", None, "skipped", "budget_exhausted", start);
                     }
+                }
+                if !candidates.is_empty() {
+                    if matches!(candidates.front(), Some(("warm_retry", _))) && candidates.len() == 1
+                    {
+                        tokio::time::sleep(Duration::from_millis(120 + now_ms() % 101)).await;
+                    }
+                    if launch_next_candidate(
+                        &self.groups,
+                        group,
+                        peer,
+                        &server,
+                        remote_addresses,
+                        &ifaces,
+                        &mut candidates,
+                        budget,
+                        r,
+                        &mut in_flight,
+                        &mut manual_in_flight,
+                    ) {
+                        next_stagger = tokio::time::Instant::now() + PROBE_STAGGER;
+                        continue;
+                    }
+                }
+                if in_flight.is_empty() {
+                    break;
+                }
+            }
+
+            let can_stagger = !manual_in_flight
+                && !candidates.is_empty()
+                && in_flight.len() < MAX_CONCURRENT_PROBES
+                && budget.attempts < MAX_ATTEMPTS
+                && !budget.remaining().is_zero()
+                && candidates.front().is_some_and(|(m, _)| *m != "warm_retry");
+
+            tokio::select! {
+                joined = in_flight.join_next(), if !in_flight.is_empty() => {
+                    let Some(Ok(probe)) = joined else {
+                        continue;
+                    };
+                    if probe.method == "manual" {
+                        manual_in_flight = false;
+                    }
+                    for step in probe.steps {
+                        if r.steps.len() < 40 {
+                            r.steps.push(step);
+                        }
+                    }
+                    if probe.outcome.is_err() && network(&probe.url) != probe.attempt_network {
+                        r.step(
+                            probe.method,
+                            Some(&probe.url),
+                            "cancelled",
+                            "local_network_changed",
+                            probe.start,
+                        );
+                        if !network_waited && budget.remaining() > Duration::from_millis(300) {
+                            network_waited = true;
+                            in_flight.abort_all();
+                            r.step("network", None, "waiting", "waiting_network", Instant::now());
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            // Same URL on a new link is a different route attempt; the
+                            // attempt counter and total deadline are NOT reset.
+                            budget.seen.clear();
+                            candidates.push_front((probe.method, probe.url));
+                            continue;
+                        }
+                        r.outcome = "network_changed".into();
+                        r.certainty = "confirmed".into();
+                        in_flight.abort_all();
+                        break;
+                    }
+                    match probe.outcome {
+                        Ok(route) => {
+                            in_flight.abort_all();
+                            let changed = cached.as_ref().is_some_and(|c| c.endpoint != probe.url)
+                                || !server.endpoints.contains(&probe.url);
+                            r.step(
+                                probe.method,
+                                Some(&probe.url),
+                                "succeeded",
+                                if changed {
+                                    "address_changed_verified"
+                                } else {
+                                    "identity_verified"
+                                },
+                                probe.start,
+                            );
+                            for skipped in ["trusted_peers", "mdns", "udp", "manual_help"] {
+                                if !r.steps.iter().any(|s| s.method == skipped) {
+                                    r.step(
+                                        skipped,
+                                        None,
+                                        "skipped",
+                                        "already_connected",
+                                        Instant::now(),
+                                    );
+                                }
+                            }
+                            return Some(route);
+                        }
+                        Err(code) => {
+                            r.step(probe.method, Some(&probe.url), "failed", &code, probe.start);
+                            if terminal(&code) {
+                                in_flight.abort_all();
+                                r.outcome = "authorization_rejected".into();
+                                r.certainty = "confirmed".into();
+                                return None;
+                            }
+                            if !warm_retried
+                                && retryable(&code)
+                                && code != "timeout"
+                                && (probe.attempt_no == 1 || probe.method == "last_success")
+                                && budget.remaining() > Duration::from_millis(500)
+                                && budget.attempts < MAX_ATTEMPTS
+                            {
+                                warm_retried = true;
+                                r.step(
+                                    "warm_retry",
+                                    Some(&probe.url),
+                                    "waiting",
+                                    "bounded_transport_retry",
+                                    Instant::now(),
+                                );
+                                candidates.push_back(("warm_retry", probe.url));
+                            }
+                            if !manual_in_flight
+                                && in_flight.len() < MAX_CONCURRENT_PROBES
+                                && candidates.front().is_some_and(|(m, _)| *m != "warm_retry")
+                                && launch_next_candidate(
+                                    &self.groups,
+                                    group,
+                                    peer,
+                                    &server,
+                                    remote_addresses,
+                                    &ifaces,
+                                    &mut candidates,
+                                    budget,
+                                    r,
+                                    &mut in_flight,
+                                    &mut manual_in_flight,
+                                )
+                            {
+                                next_stagger = tokio::time::Instant::now() + PROBE_STAGGER;
+                            }
+                        }
+                    }
+                }
+                () = tokio::time::sleep_until(next_stagger), if can_stagger => {
+                    let _ = launch_next_candidate(
+                        &self.groups,
+                        group,
+                        peer,
+                        &server,
+                        remote_addresses,
+                        &ifaces,
+                        &mut candidates,
+                        budget,
+                        r,
+                        &mut in_flight,
+                        &mut manual_in_flight,
+                    );
+                    next_stagger = tokio::time::Instant::now() + PROBE_STAGGER;
                 }
             }
         }
@@ -1229,5 +1425,54 @@ mod tests {
         }
         assert_eq!(r.steps.len(), 40);
         assert!(!serde_json::to_string(&r).unwrap().contains("password"));
+    }
+    #[test]
+    fn candidate_ordering_prefers_manual_then_last_success_then_ranked_known_addresses() {
+        let ifaces = vec![];
+        let cached = Route {
+            endpoint: "https://100.64.0.9:39129/".into(),
+            fingerprint: "f".repeat(64),
+            client: client(&"f".repeat(64)).unwrap(),
+            username: "u".into(),
+            password: "p".into(),
+            network: vec![],
+            network_checked: Instant::now(),
+            verified: Instant::now(),
+            usable: true,
+            capabilities: None,
+        };
+        let remembered = vec![
+            Remembered {
+                endpoint: "https://192.168.1.5:39129".into(),
+                at: 100,
+            },
+            Remembered {
+                endpoint: "https://100.64.0.10:39129".into(),
+                at: 200,
+            },
+        ];
+        let signed = vec![
+            "https://127.0.0.1:39129".into(),
+            "https://192.168.1.20:39129".into(),
+            "https://100.64.0.9:39129".into(),
+        ];
+        let ordered = order_candidates(
+            Some("https://192.168.9.9:39129/"),
+            Some(&cached),
+            remembered,
+            &signed,
+            &ifaces,
+        );
+        assert_eq!(
+            ordered.into_iter().collect::<Vec<_>>(),
+            vec![
+                ("manual", "https://192.168.9.9:39129".into()),
+                ("last_success", "https://100.64.0.9:39129".into()),
+                ("last_success", "https://100.64.0.10:39129".into()),
+                ("last_success", "https://192.168.1.5:39129".into()),
+                ("known_address", "https://192.168.1.20:39129".into()),
+                ("known_address", "https://127.0.0.1:39129".into()),
+            ]
+        );
     }
 }

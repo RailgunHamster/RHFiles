@@ -240,16 +240,13 @@ impl Group {
         let _ = self.verified_servers.set(servers);
         Ok(self.verified_servers.get().expect("verified servers initialized"))
     }
-    fn merge(&mut self, incoming: &Packet) -> Result<()> {
+    fn merge(&mut self, incoming: &Packet) -> Result<bool> {
         let group_id = self.packet.group_id()?;
         if incoming.group_id()? != group_id {
             return Err(bad("不是同一个设备组"));
         }
         let mut accepted = self.members()?.clone();
-        // A cloned document may carry the previous cache. Never reuse it after
-        // accepting new certificates, including another approval of a peer.
-        self.verified_members.take();
-        self.verified_servers.take();
+        let mut changed = false;
         // Existing accepted keys are independent local trust anchors. Removing
         // an introducer stops its NEW introductions, not previously accepted peers.
         let mut pending = Vec::new();
@@ -281,6 +278,7 @@ impl Group {
                     if !accepted.contains_key(&subject) {
                         self.packet.members.push(certificate.clone());
                         accepted.insert(subject, c.clone());
+                        changed = true;
                     }
                     progress = true;
                     false
@@ -314,6 +312,14 @@ impl Group {
             if !accepted.contains_key(&id) || self.blocked.contains_key(&id) {
                 continue;
             }
+            if self
+                .packet
+                .servers
+                .iter()
+                .any(|v| v.payload == advertisement.payload && v.signature == advertisement.signature)
+            {
+                continue;
+            }
             let old = self
                 .packet
                 .servers
@@ -322,13 +328,21 @@ impl Group {
             if let Some(index) = old {
                 if self.packet.servers[index].read()?.seq < c.seq {
                     self.packet.servers[index] = advertisement.clone();
+                    changed = true;
                 }
             } else {
                 self.packet.servers.push(advertisement.clone());
+                changed = true;
             }
         }
-        self.packet.group_id()?;
-        Ok(())
+        if changed {
+            // A cloned document may carry the previous cache. Never reuse it after
+            // accepting new certificates, including another approval of a peer.
+            self.verified_members.take();
+            self.verified_servers.take();
+            self.packet.group_id()?;
+        }
+        Ok(changed)
     }
     fn member(&self, key: &str) -> Result<Claims> {
         if self.left || self.blocked.contains_key(key) {
@@ -509,11 +523,14 @@ impl Groups {
             signature: B64.encode(&signature),
         })
     }
-    fn change<T>(&self, mutate: impl FnOnce(&mut Document) -> Result<T>) -> Result<T> {
+    fn change_if<T>(&self, mutate: impl FnOnce(&mut Document) -> Result<(bool, T)>) -> Result<T> {
         if self.backend.is_some() { return Err(bad("外部设备组必须由本机设备组管理界面修改")); }
         let mut doc = self.doc.lock().map_err(|_| bad("设备组状态不可用"))?;
         let mut next = doc.clone();
-        let result = mutate(&mut next)?;
+        let (changed, result) = mutate(&mut next)?;
+        if !changed {
+            return Ok(result);
+        }
         next.version = next
             .version
             .checked_add(1)
@@ -525,6 +542,9 @@ impl Groups {
         save(&self.data.join("groups.json"), &bytes)?;
         *doc = next;
         Ok(result)
+    }
+    fn change<T>(&self, mutate: impl FnOnce(&mut Document) -> Result<T>) -> Result<T> {
+        self.change_if(|doc| mutate(doc).map(|value| (true, value)))
     }
     pub fn request(&self, name: &str) -> Result<Signed> {
         text(name)?;
@@ -616,7 +636,7 @@ impl Groups {
                 .members
                 .retain(|v| !v.read().is_ok_and(|c| key_id(&c.key) == subject));
             packet.members.push(certificate);
-            g.merge(&packet)?;
+            let _ = g.merge(&packet)?;
             // Rebind approval to this request without remotely rewriting any
             // already pinned member's role in existing local trust stores.
             Ok(packet)
@@ -627,7 +647,7 @@ impl Groups {
         self.change(|doc| {
             if let Some(existing) = doc.groups.get_mut(&id) {
                 existing.member(&self.device_id())?;
-                existing.merge(&packet)?;
+                let _ = existing.merge(&packet)?;
                 return Ok(id);
             }
             if doc.groups.len() >= 16 {
@@ -664,7 +684,7 @@ impl Groups {
             // this absent group. Other devices' refusals and existing groups'
             // blocked entries stay intact, including a previous self-removal.
             group.blocked.remove(&self.device_id());
-            group.merge(&packet)?;
+            let _ = group.merge(&packet)?;
             group.member(&self.device_id())?;
             doc.groups.insert(id.clone(), group);
             doc.refusals.remove(&self.device_id());
@@ -680,12 +700,12 @@ impl Groups {
         Ok(g.packet.clone())
     }
     pub fn merge(&self, id: &str, packet: &Packet) -> Result<()> {
-        self.change(|doc| {
+        self.change_if(|doc| {
             let g = doc.groups.get_mut(id).ok_or_else(|| bad("设备组不存在"))?;
             if g.left {
                 return Err(Error::new("forbidden", "本机已退出此组，不能自动重新加入"));
             }
-            g.merge(packet)
+            Ok((g.merge(packet)?, ()))
         })
     }
     pub fn access(&self, id: &str, peer: &str, files: bool) -> Result<Permissions> {
@@ -870,7 +890,7 @@ impl Groups {
                     .servers
                     .retain(|v| !v.read().is_ok_and(|v| v.key == c.key));
                 packet.servers.push(self.sign(&c)?);
-                g.merge(&packet)?;
+                let _ = g.merge(&packet)?;
             }
             Ok(())
         })
@@ -913,15 +933,15 @@ impl Groups {
         Ok((key, name))
     }
     fn accept_verified(&self, id: &str, packet: &Packet, key: &str) -> Result<String> {
-        self.change(|doc| {
+        self.change_if(|doc| {
             let g = doc
                 .groups
                 .get_mut(id)
                 .ok_or_else(|| bad("本机没有加入此设备组"))?;
-            g.merge(packet)?;
+            let changed = g.merge(packet)?;
             let member = g.member(key)?;
             g.member(&self.device_id())?;
-            Ok(member.name)
+            Ok((changed, member.name))
         })
     }
     /// Bind the TLS endpoint back to its group public key; another member

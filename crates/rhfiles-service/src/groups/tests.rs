@@ -390,3 +390,39 @@ fn failed_forget_persistence_does_not_remove_group_or_revoke_sessions() {
     assert_eq!(a.state().unwrap(), before);
     assert!(a.session_access(&id, &a.device_id(), true, Some(&session)).is_ok());
 }
+
+#[test]
+fn noop_merge_does_not_rewrite_groups_file_or_bump_version() {
+    let (data, a) = node();
+    let (_b_dir, b) = node();
+    let id = a.create("Home", "A", Permissions::default()).unwrap();
+    add(&a, &b, &id, false);
+    b.advertise(Server {
+        fingerprint: "f".repeat(64),
+        endpoints: vec!["https://192.168.1.10:39129".into()],
+    })
+    .unwrap();
+    a.merge(&id, &b.packet(&id).unwrap()).unwrap();
+    let groups_file = data.path().join("groups.json");
+    let before_version = a.state().unwrap()["version"].as_u64().unwrap();
+    let before_bytes = std::fs::read(&groups_file).unwrap();
+    std::fs::remove_file(&groups_file).unwrap();
+    // Re-merging identical packet must succeed without writing groups.json or bumping version.
+    a.merge(&id, &b.packet(&id).unwrap()).unwrap();
+    assert_eq!(a.state().unwrap()["version"].as_u64().unwrap(), before_version);
+    assert!(!groups_file.exists());
+    // Tampered packet still fails validation.
+    let mut bad = b.packet(&id).unwrap();
+    bad.servers[0].signature = "AA".into();
+    assert!(a.merge(&id, &bad).is_err());
+    // Newer advertisement persists and bumps version.
+    std::fs::write(&groups_file, &before_bytes).unwrap();
+    b.advertise(Server {
+        fingerprint: "f".repeat(64),
+        endpoints: vec!["https://100.64.0.2:39129".into()],
+    })
+    .unwrap();
+    a.merge(&id, &b.packet(&id).unwrap()).unwrap();
+    assert_eq!(a.state().unwrap()["version"].as_u64().unwrap(), before_version + 1);
+    assert!(groups_file.exists());
+}

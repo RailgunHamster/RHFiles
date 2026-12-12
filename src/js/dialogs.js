@@ -1224,6 +1224,7 @@ const TOOLBAR_BUTTONS = [
   { id: "btn-layout-cards", labelKey: 'tb.cards' },
   { id: "btn-layout-columns", labelKey: 'tb.columns' },
   { id: "btn-disk-usage", labelKey: 'tb.diskUsage' },
+  { id: "btn-media-waterfall", labelKey: 'tb.mediaWaterfall' },
   { id: "btn-preview", labelKey: 'tb.preview' },
   { id: "btn-dual", labelKey: 'tb.dualPane' },
   { id: "btn-theme", labelKey: 'tb.theme' },
@@ -1249,10 +1250,14 @@ function loadToolbarConfig() {
         if (!config.visible.includes('btn-nearby')) config.visible.push('btn-nearby');
         config.version=4;localStorage.setItem('rhfiles-toolbar',JSON.stringify(config));
       }
+      if ((config.version || 1) < 5) {
+        if (!config.visible.includes('btn-media-waterfall')) config.visible.push('btn-media-waterfall');
+        config.version=5;localStorage.setItem('rhfiles-toolbar',JSON.stringify(config));
+      }
       return config;
     }
   } catch(e) {}
-  return { version: 4, visible: TOOLBAR_BUTTONS.map(b => b.id) };
+  return { version: 5, visible: TOOLBAR_BUTTONS.map(b => b.id) };
 }
 
 function applyToolbarConfig() {

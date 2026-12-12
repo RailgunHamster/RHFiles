@@ -1933,6 +1933,7 @@ function showContextMenu(x, y, isRight) {
   const items = [
     { label: t('ctx.open'), icon:"open", shortcut:"Enter", action: () => { if (singleSelection) { if (sel[0].is_dir) { if (isRight) rpNavigateTo(sel[0].path); else navigateTo(sel[0].path); } else openFileHandler(sel[0].path); } }, disabled: !singleSelection },
     { label: t('ctx.preview'), icon:"preview", shortcut:"Space", action: () => previewSelected(isRight), disabled: !singleSelection },
+    { label: t('ctx.mediaWaterfall'), icon:"preview", hidden: !singleDir || singleDir.archive_entry || /^(?:home|recycle|ftp|remote|rhfiles-device):/i.test(singleDir.path), action: () => openMediaWaterfall(singleDir.path) },
     { label: t('ctx.newTab'), icon:"tab", action: () => addTab(singleDir.path), hidden: !singleDir },
     { label: t('ctx.openWith'), icon:"window", submenu: openWithSubmenu, disabled: !singleSelection },
     { label: t('ctx.convertFormat'), icon:"convert", action: () => showMediaConvertDialog(singleFile, isRight), hidden: !conversionKind },
@@ -2179,6 +2180,7 @@ function showPathContextMenu(x, y, path, isDir, isRight) {
     { label: t('ctx.openCmd'), icon: 'cmd', action: () => runContextCommand('open_terminal', {path: terminalPath, terminal: 'cmd'}, 'CMD') },
     { label: t('ctx.openPowerShell'), icon: 'powershell', action: () => runContextCommand('open_terminal', {path: terminalPath, terminal: 'powershell'}, 'PowerShell') },
     { label: t('diskUsage.analyze'), icon: 'disk', hidden: !isDir, action: () => showDiskUsageDialog(path) },
+    { label: t('ctx.mediaWaterfall'), icon: 'preview', hidden: !isDir || /^(?:home|recycle|ftp|remote|rhfiles-device):/i.test(path), action: () => openMediaWaterfall(path) },
     { label: isFavoriteFolder(path) ? t('favorites.remove') : t('favorites.add'), icon: 'star', hidden: !isDir, action: () => toggleFavoriteFolder(path, favoriteDisplayName(path)) },
     { label: '-' },
     { label: t('ctx.properties'), icon: 'properties', action: () => showPropertiesDialog(path) },
@@ -2207,6 +2209,7 @@ function showBlankListContextMenu(x, y, isRight) {
     { label: t('ctx.openCmd'), icon: 'cmd', action: () => runContextCommand('open_terminal', {path, terminal: 'cmd'}, 'CMD') },
     { label: t('ctx.openPowerShell'), icon: 'powershell', action: () => runContextCommand('open_terminal', {path, terminal: 'powershell'}, 'PowerShell') },
     { label: t('diskUsage.analyze'), icon: 'disk', action: () => showDiskUsageDialog(path) },
+    { label: t('ctx.mediaWaterfall'), icon: 'preview', hidden: !!(isRight ? G.rp : getTab()).archivePath || /^(?:home|recycle|ftp|remote|rhfiles-device):/i.test(path), action: () => openMediaWaterfall(path) },
     { label: isFavoriteFolder(path) ? t('favorites.removeCurrent') : t('favorites.addCurrent'), icon: 'star', action: () => toggleFavoriteFolder(path, favoriteDisplayName(path)) },
     { label: t('ctx.properties'), icon: 'properties', action: () => showPropertiesDialog(path) },
   ]);
@@ -2215,7 +2218,7 @@ function showBlankListContextMenu(x, y, isRight) {
 
 function showApplicationContextMenu(event) {
   event.preventDefault();
-  if (event.target.closest('.context-menu, .ctx-submenu')) return;
+  if (event.target.closest('.context-menu, .ctx-submenu, #media-waterfall-overlay')) return;
   if(event.target.closest('#sidebar-recycle')){
     event.stopPropagation();recycleShowSidebarMenu(event.clientX,event.clientY);return;
   }
