@@ -5,3 +5,4 @@
 /src/vendor/pdfjs/** -text
 /android/web/vendor/pdfjs/** -text
 *.sh text eol=lf
+*.plist text eol=lf
