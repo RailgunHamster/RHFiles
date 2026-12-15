@@ -268,7 +268,7 @@ test('real libVLC decodes a streamed MP4 into a native Win32 surface without HTM
     await invoke(player,'player.control',{command:'volume',value:37});await invoke(player,'player.control',{command:'rate',value:1.25});
     const preloaded=await playerEvaluate(player,"playerInvoke('next')");assert.equal(preloaded.preloaded,true,'next must consume a real decoded native preload');assert.equal(preloaded.volume,37);assert.equal(preloaded.rate,1.25);assert.deepEqual((await invoke(player,'ui.contract')).missing,[]);
     await invoke(view,'volume.set',{value:0});assert.equal((await invoke(player,'player.state')).decoderVolume,0);assert.equal((await invoke(player,'player.state')).volume,37);
-    await invoke(view,'volume.set',{value:60});assert.equal((await invoke(player,'player.state')).decoderVolume,22,'master gain multiplies rather than replaces local gain');
+    await invoke(view,'volume.set',{value:60});assert.equal((await invoke(player,'player.state')).decoderVolume,30,'master gain multiplies and curves rather than replacing local gain');
     const late=await invoke(player,'player.next',{expectedId:beforeNext.queue.id,expectedRevision:beforeNext.queue.revision});assert.equal(late.stale,true);assert.equal(late.queue.index,1,'a delayed auto-next must not skip a second item');
     let afterNext;
     await until(async()=>{afterNext=await playerEvaluate(player,"playerInvoke('state')");return afterNext.queue?.index===1&&afterNext.title.includes('海边');},'next video in native queue').catch(error=>{console.log(JSON.stringify({preloaded,afterNext}));throw error;});

@@ -178,7 +178,7 @@ test('native grid gain is independent for each real audio output, not only the U
     assert(initial.cells.every(c=>c.volume===100&&!c.muted),'reference defaults all cells to audible; it does not silently mute every cell except the first');
     console.log(JSON.stringify({initialAudio:initial.cells.map(c=>({requested:c.volume,master:c.masterVolume,actual:c.decoderVolume,state:c.state}))}));
     if(initial.cells.every(c=>c.decoderVolume<0)){t.skip('This runner has no available audio output endpoint; no audible-output claim');return;}
-    assert(initial.cells.every(c=>Math.abs(c.decoderVolume-Math.floor(c.volume*(c.masterVolume??50)/100))<=3),'each initial decoder gain must honor its own mute/volume and the page gain');
+    assert(initial.cells.every(c=>{const p=(c.volume*(c.masterVolume??50))/10000;const expected=p<=0?0:Math.round(100*Math.cbrt((Math.pow(50,p)-1)/49));return Math.abs(c.decoderVolume-expected)<=3;}),'each initial decoder gain must honor its own mute/volume and the page gain');
     await invoke(view,'volume.set',{value:100});
     await invoke(view,'grid.control',{target:0,command:'volume',value:0});
     await invoke(view,'grid.control',{target:1,command:'volume',value:50});await sleep(200);

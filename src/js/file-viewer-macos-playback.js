@@ -1,5 +1,6 @@
 /* The macOS file viewer uses the platform's WebKit media decoder. */
 const RHFilesMacPlayback=(()=>{
+  function toGain(percent){return typeof RHFilesVolume!=='undefined'?RHFilesVolume.percentToGain(percent):percent/100;}
   function create({source,invoke,wake}){
     let active=null;
     function clear(){
@@ -17,11 +18,12 @@ const RHFilesMacPlayback=(()=>{
       const node=document.createElement('video');
       node.playsInline=true;
       node.preload='auto';
-      node.volume=(session.videoVolume??100)/100;
+      const initialVolume=session.videoVolume??100;
+      node.volume=toGain(initialVolume);
       Object.assign(node.style,{display:'block',width:'100%',height:'100%',objectFit:'contain'});
       const entry=session.entries[session.index];
       const listeners=new AbortController();
-      const input=active={node,listeners,entry,session,started:performance.now(),firstFrameMs:null,failed:false};
+      const input=active={node,listeners,entry,session,volume:initialVolume,started:performance.now(),firstFrameMs:null,failed:false};
       const signal=listeners.signal;
       const events=['loadedmetadata','loadeddata','play','playing','pause','ended','seeked','waiting','error'];
       for(const event of events)RHFilesUI.listen(node,event,()=>{
@@ -37,14 +39,14 @@ const RHFilesMacPlayback=(()=>{
       }).catch(()=>{if(active===input){input.failed=true;wake();}});
     }
     function snapshot(){
-      const {node,session,entry,firstFrameMs,failed}=active;
+      const {node,session,entry,volume,firstFrameMs,failed}=active;
       const ready=node.readyState>=1;
       const frames=node.getVideoPlaybackQuality?.().totalVideoFrames||0;
       const error=failed||node.error;
       return {opened:ready||!!error,inputId:session.selection,engine:'WebKit',title:entry.name,
         state:error?7:node.ended?6:node.paused?(ready?4:1):3,pauseRequested:node.paused,
         durationMs:Number.isFinite(node.duration)?Math.round(node.duration*1000):0,positionMs:Math.round(node.currentTime*1000),
-        rate:node.playbackRate,volume:Math.round(node.volume*100),renderedFrames:frames||Number(firstFrameMs!==null),
+        rate:node.playbackRate,volume,decoderVolume:Math.round(node.volume*1000)/10,renderedFrames:frames||Number(firstFrameMs!==null),
         startup:{phase:firstFrameMs!==null?'ready':ready?'firstFrame':'source',elapsedMs:firstFrameMs}};
     }
     async function request(action,args){
@@ -71,7 +73,7 @@ const RHFilesMacPlayback=(()=>{
         case 'volume':
           if(!Number.isInteger(value)||value<0||value>100)throw Error('音量超出范围 / Volume out of range');
           await invoke('video.volume',{generation:args.generation,selection:args.selection,value});
-          if(active===input)node.volume=value/100;
+          if(active===input){input.volume=value;node.volume=toGain(value);}
           break;
         default:throw Error('Unknown video control');
       }

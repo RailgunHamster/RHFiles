@@ -1145,7 +1145,14 @@
       video.autoplay = true;
       video.playsInline = true;
       if (typeof previewVolumePercent === 'function') {
-        video.volume = previewVolumePercent() / 100;
+        const percent = previewVolumePercent();
+        video.volume = typeof previewVolumeGain === 'function' ? previewVolumeGain(percent) : percent / 100;
+        if (typeof previewVolumeFromGain === 'function' && typeof setPreviewVolume === 'function') {
+          video.addEventListener('volumechange', () => {
+            const next = previewVolumeFromGain(video.volume);
+            if (next !== previewVolumePercent()) setPreviewVolume(next, { persist: true });
+          });
+        }
       }
       RHFilesUI.listen(video, 'error', () => {
         if (state.lightboxIndex === index && !lb.hidden) {

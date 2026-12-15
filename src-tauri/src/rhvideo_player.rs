@@ -213,8 +213,28 @@ pub fn check_grid_input(args:&Value)->Result<(),String>{
     crate::rhvideo::grid_input::check(args,&grid.players.iter().map(|p|p.input_id).collect::<Vec<_>>())
 }
 static PAGE_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(20);
+const PERCEPTUAL_VOLUME_BASE: f64 = 50.0;
+fn perceptual_volume_amplitude(level: f64) -> f64 {
+    if !level.is_finite() || level <= 0.0 {
+        return 0.0;
+    }
+    if level >= 1.0 {
+        return 1.0;
+    }
+    (PERCEPTUAL_VOLUME_BASE.powf(level) - 1.0) / (PERCEPTUAL_VOLUME_BASE - 1.0)
+}
+fn vlc_perceptual_volume(level: f64) -> i32 {
+    let amplitude = perceptual_volume_amplitude(level);
+    if amplitude <= 0.0 {
+        0
+    } else {
+        (100.0 * amplitude.cbrt()).round().clamp(1.0, 100.0) as i32
+    }
+}
 fn effective_volume(local: i32) -> i32 {
-    (local.clamp(0,100) as u32 * PAGE_VOLUME.load(std::sync::atomic::Ordering::Acquire) / 100) as i32
+    let local = local.clamp(0, 100) as f64 / 100.0;
+    let master = PAGE_VOLUME.load(std::sync::atomic::Ordering::Acquire).min(100) as f64 / 100.0;
+    vlc_perceptual_volume(local * master)
 }
 pub fn page_volume(value: u32) -> Result<Value, String> {
     if value > 100 { return Err("页面音量范围是 0–100".into()); }
@@ -732,7 +752,18 @@ struct Engine {
     startup_trace:Option<crate::rhvideo_trace::Binding>,
 }
 impl Engine {
-    fn output_gain(&self)->i32{let local=if self.muted||self.hold_audio.load(std::sync::atomic::Ordering::Relaxed){0}else{self.requested_volume};if self.shared_gain{local.clamp(0,100)}else{effective_volume(local)}}
+    fn output_gain(&self) -> i32 {
+        let local = if self.muted || self.hold_audio.load(std::sync::atomic::Ordering::Relaxed) {
+            0
+        } else {
+            self.requested_volume.clamp(0, 100)
+        };
+        if self.shared_gain {
+            vlc_perceptual_volume(local as f64 / 100.0)
+        } else {
+            effective_volume(local)
+        }
+    }
     /// Resume a paused input, or report that its terminal state requires a new input.
     fn resume_input(&self) -> Result<bool, String> {
         let restore_target = self.paused_preview.lock().map_err(|_| "暂停画面恢复不可用")?
@@ -2265,4 +2296,50 @@ mod input_tests{
         assert!(!independent_active(&json!({"state":4})));
         assert!(!independent_active(&json!({"state":5,"seekError":"恢复失败"})));
         assert!(independent_active(&json!({"state":5})),"a transient decoder startup state is not proof of idle");
+    }
+
+    #[cfg(test)]
+    mod volume_curve_tests {
+        use super::*;
+
+        #[test]
+        fn vlc_curve_matches_anchors_and_avoids_low_end_silence_cliff() {
+            assert_eq!(vlc_perceptual_volume(0.0), 0);
+            assert_eq!(vlc_perceptual_volume(0.01), 9);
+            assert_eq!(vlc_perceptual_volume(0.05), 16);
+            assert_eq!(vlc_perceptual_volume(0.10), 21);
+            assert_eq!(vlc_perceptual_volume(0.20), 29);
+            assert_eq!(vlc_perceptual_volume(0.50), 50);
+            assert_eq!(vlc_perceptual_volume(1.0), 100);
+
+            let mut prev = 0;
+            for pct in 1..=100 {
+                let gain = vlc_perceptual_volume(pct as f64 / 100.0);
+                assert!(gain >= 9, "positive percentage {pct}% must stay above DirectSound silence floor: {gain}");
+                assert!(gain >= prev, "curve must be monotonic at {pct}% ({prev} -> {gain})");
+                prev = gain;
+            }
+        }
+
+        #[test]
+        fn effective_volume_multiplies_master_and_local_before_curving() {
+            let previous = PAGE_VOLUME.swap(20, std::sync::atomic::Ordering::SeqCst);
+            struct Restore(u32);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    PAGE_VOLUME.store(self.0, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            let _restore = Restore(previous);
+
+            assert_eq!(effective_volume(0), 0);
+            assert!(effective_volume(4) > 0, "low local * master should not truncate to 0");
+            assert_eq!(effective_volume(37), 19);
+
+            PAGE_VOLUME.store(60, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(effective_volume(37), 30);
+
+            PAGE_VOLUME.store(0, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(effective_volume(37), 0);
+        }
     }

@@ -162,6 +162,18 @@ function previewVolumePercent() {
   return Math.min(100, Math.max(0, Math.round(value)));
 }
 
+function previewVolumeGain(percent) {
+  return typeof RHFilesVolume !== 'undefined'
+    ? RHFilesVolume.percentToGain(percent)
+    : Math.min(100, Math.max(0, Number(percent) || 0)) / 100;
+}
+
+function previewVolumeFromGain(gain) {
+  return typeof RHFilesVolume !== 'undefined'
+    ? RHFilesVolume.gainToPercent(gain)
+    : Math.round(Math.min(1, Math.max(0, Number(gain) || 0)) * 100);
+}
+
 function setPreviewVolume(percent, options) {
   const value = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
   G.settings.previewVolume = value;
@@ -170,8 +182,9 @@ function setPreviewVolume(percent, options) {
   if (label) label.textContent = value + '%';
   const slider = document.getElementById('settings-preview-volume');
   if (slider && Number(slider.value) !== value) slider.value = String(value);
+  const gain = previewVolumeGain(value);
   document.querySelectorAll('#preview-content audio, #preview-content video').forEach(el => {
-    el.volume = value / 100;
+    if (previewVolumeFromGain(el.volume) !== value) el.volume = gain;
   });
 }
 
@@ -179,12 +192,13 @@ function setPreviewVolume(percent, options) {
 // remembers later manual adjustments so the next preview starts at that level.
 function applyPreviewVolume() {
   const percent = previewVolumePercent();
+  const gain = previewVolumeGain(percent);
   document.querySelectorAll('#preview-content audio, #preview-content video').forEach(el => {
-    el.volume = percent / 100;
+    el.volume = gain;
     if (el.dataset.volumeBound === '1') return;
     el.dataset.volumeBound = '1';
     el.addEventListener('volumechange', () => {
-      const next = Math.round(el.volume * 100);
+      const next = previewVolumeFromGain(el.volume);
       if (next !== previewVolumePercent()) setPreviewVolume(next, { persist: true });
     });
   });
