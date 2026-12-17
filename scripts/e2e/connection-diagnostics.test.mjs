@@ -9,7 +9,7 @@ test('real Windows group connection, read-only diagnostic UI and remote revocati
     const id=await group(a,'create',{name:'连接恢复 QA',deviceName:'Windows Host'}),peer=(await group(a,'state')).deviceId;
     const request=await group(b,'request',{deviceName:'Windows Client'});const approval=await group(a,'approve',{id,uri:request.uri});await group(b,'join',{uri:approval.uri,confirmed:true});
     const report=await group(b,'connect',{id,peer,endpoint:'https://127.0.0.1:'+status.port});assert.equal(report.outcome,'connected');assert.equal(report.certainty,'confirmed');
-    assert.ok(report.steps.some(s=>s.method==='capabilities'&&s.outcome==='succeeded'));assert.ok(report.steps.some(s=>s.method==='mdns'&&s.code==='already_connected'));
+    assert.ok(report.steps.some(s=>s.method==='session'&&s.outcome==='succeeded'));assert.ok(!report.steps.some(s=>s.method==='capabilities'));assert.ok(report.steps.some(s=>s.method==='mdns'&&s.code==='already_connected'));
     await b.evaluate("setLang('zh');openSettings();switchSettingsSection('lan');true");
     await until(()=>b.evaluate("!!document.querySelector('.dg-diagnostics')"),'diagnostic details');
     await b.evaluate("document.querySelector('.dg-diagnostics').open=true;document.querySelector('.dg-diagnostics').scrollIntoView();true");
