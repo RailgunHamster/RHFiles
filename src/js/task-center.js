@@ -1,9 +1,44 @@
 // task-center.js — concurrent, task-scoped file-operation progress
 
 const _operationTasks = new Map();
+const _operationAutoDismissTimers = new Map();
 let _operationTaskSequence = 0;
 let _legacyProgressTaskId = null;
 let _operationCenterCollapsed = localStorage.getItem('rhfiles-operation-center-collapsed') === '1';
+
+function getSuccessNoticeDurationMs() {
+  const raw = typeof G !== 'undefined' && G && G.settings ? Number(G.settings.noticeDurationMs) : NaN;
+  if (!Number.isFinite(raw)) return 15000;
+  return raw <= 0 ? 0 : raw;
+}
+
+function clearOperationAutoDismiss(taskId) {
+  const timer = _operationAutoDismissTimers.get(taskId);
+  if (timer != null) {
+    clearTimeout(timer);
+    _operationAutoDismissTimers.delete(taskId);
+  }
+}
+
+function scheduleOperationAutoDismiss(taskId) {
+  clearOperationAutoDismiss(taskId);
+  const task = _operationTasks.get(taskId);
+  if (!task || task.status !== 'complete') return;
+  const duration = getSuccessNoticeDurationMs();
+  if (duration <= 0) return;
+  const timer = setTimeout(function() {
+    _operationAutoDismissTimers.delete(taskId);
+    dismissOperationTask(taskId);
+  }, duration);
+  _operationAutoDismissTimers.set(taskId, timer);
+}
+
+function rescheduleCompletedOperationTasks() {
+  _operationTasks.forEach(function(task, taskId) {
+    if (task.status === 'complete') scheduleOperationAutoDismiss(taskId);
+    else clearOperationAutoDismiss(taskId);
+  });
+}
 
 function createOperationTaskId() {
   if (globalThis.crypto && globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
@@ -187,6 +222,7 @@ function toggleOperationCenter(forceExpanded) {
 function dismissOperationTask(taskId) {
   const task = _operationTasks.get(taskId);
   if (!task || task.status === 'running') return;
+  clearOperationAutoDismiss(taskId);
   _operationTasks.delete(taskId);
   if (_legacyProgressTaskId === taskId) _legacyProgressTaskId = null;
   renderOperationCenter();
@@ -194,7 +230,10 @@ function dismissOperationTask(taskId) {
 
 function clearFinishedOperationTasks() {
   _operationTasks.forEach(function(task, taskId) {
-    if (task.status !== 'running') _operationTasks.delete(taskId);
+    if (task.status !== 'running') {
+      clearOperationAutoDismiss(taskId);
+      _operationTasks.delete(taskId);
+    }
   });
   if (_legacyProgressTaskId && !_operationTasks.has(_legacyProgressTaskId)) {
     _legacyProgressTaskId = null;
@@ -245,6 +284,7 @@ function showProgress(title, options) {
     createdAt: existing ? existing.createdAt : Date.now(),
     updatedAt: Date.now(),
   };
+  clearOperationAutoDismiss(taskId);
   _operationTasks.set(taskId, task);
   _legacyProgressTaskId = taskId;
   renderOperationCenter();
@@ -303,6 +343,8 @@ function completeOperationTask(taskId, options) {
   task.error = options.error ? String(options.error) : '';
   task.updatedAt = Date.now();
   renderOperationCenter();
+  if (task.status === 'complete') scheduleOperationAutoDismiss(taskId);
+  else clearOperationAutoDismiss(taskId);
   if(typeof resumeAutomaticUpdate==='function')queueMicrotask(resumeAutomaticUpdate);
 }
 

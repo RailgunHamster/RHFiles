@@ -2683,7 +2683,7 @@ function showNotice(msg) {
   clearTimeout(toast._timer);
   toast._timer = permanent
     ? null
-    : setTimeout(() => { toast.style.opacity = "0"; }, Number.isFinite(duration) && duration > 0 ? duration : 5000);
+    : setTimeout(() => { toast.style.opacity = "0"; }, Number.isFinite(duration) && duration > 0 ? duration : 15000);
 }
 
 // --- 7z availability ---

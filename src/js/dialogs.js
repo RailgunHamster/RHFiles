@@ -277,6 +277,44 @@ function resetArchiveToolConfig(tool) {
   if (mode) mode.textContent = t('settings.archiveAutoDetect');
 }
 
+const NOTICE_DURATION_PRESETS = [
+  [1000, 'settings.noticeDuration1s'],
+  [2000, 'settings.noticeDuration2s'],
+  [5000, 'settings.noticeDuration5s'],
+  [10000, 'settings.noticeDuration10s'],
+  [15000, 'settings.noticeDuration15s'],
+  [30000, 'settings.noticeDuration30s'],
+  [60000, 'settings.noticeDuration60s'],
+  [120000, 'settings.noticeDuration120s'],
+  [180000, 'settings.noticeDuration180s'],
+  [360000, 'settings.noticeDuration360s'],
+  [0, 'settings.noticeDurationPermanent'],
+];
+
+function buildNoticeDurationOptions(currentValue) {
+  const numeric = Number(currentValue);
+  const current = Number.isFinite(numeric) && numeric >= 0 ? numeric : 15000;
+  const presets = NOTICE_DURATION_PRESETS.slice();
+  if (current > 0 && !presets.some(([ms]) => ms === current)) {
+    const secs = Math.max(1, Math.round(current / 1000));
+    const idx = presets.findIndex(([ms]) => ms === 0 || ms > current);
+    const entry = [current, null, t('tasks.seconds', { count: secs })];
+    if (idx < 0) presets.push(entry); else presets.splice(idx, 0, entry);
+  }
+  return presets.map(([ms, key, fallbackLabel]) => {
+    const selected = (ms === 0 ? current === 0 : current === ms) ? ' selected' : '';
+    const label = key ? t(key) : fallbackLabel;
+    return '<option value="' + ms + '"' + selected + '>' + esc(label) + '</option>';
+  }).join('');
+}
+
+function setNoticeDurationMs(rawValue) {
+  const numeric = Number(rawValue);
+  G.settings.noticeDurationMs = Number.isFinite(numeric) && numeric >= 0 ? numeric : 15000;
+  saveSettings();
+  if (typeof rescheduleCompletedOperationTasks === 'function') rescheduleCompletedOperationTasks();
+}
+
 function openSettings() {
   const dlg = document.getElementById("settings-dialog");
   const nav = document.getElementById("settings-nav");
@@ -307,11 +345,8 @@ function openSettings() {
     '<input id="settings-show-system" type="checkbox" onchange="setShowSystem(this.checked)"' + (G.showSystem?' checked':'') + '></div>' +
     '<div class="settings-feature-note"><span>' + t('settings.showWindowsHiddenHelp') + '</span></div>' +
     '<div class="settings-row"><label for="settings-notice-duration">' + t('settings.noticeDuration') + '</label>' +
-    '<select id="settings-notice-duration" onchange="G.settings.noticeDurationMs=Number(this.value);saveSettings()">' +
-      '<option value="2000"' + (Number(G.settings.noticeDurationMs)===2000?" selected":"") + '>' + t('settings.noticeDuration2s') + '</option>' +
-      '<option value="5000"' + (Number(G.settings.noticeDurationMs)===5000?" selected":"") + '>' + t('settings.noticeDuration5s') + '</option>' +
-      '<option value="10000"' + (Number(G.settings.noticeDurationMs)===10000?" selected":"") + '>' + t('settings.noticeDuration10s') + '</option>' +
-      '<option value="0"' + (!Number(G.settings.noticeDurationMs)?" selected":"") + '>' + t('settings.noticeDurationPermanent') + '</option>' +
+    '<select id="settings-notice-duration" onchange="setNoticeDurationMs(this.value)">' +
+      buildNoticeDurationOptions(G.settings.noticeDurationMs) +
     '</select></div>' +
     '<div class="settings-feature-note"><span>' + t('settings.noticeDurationHelp') + '</span></div>' +
     '<div class="settings-row"><label for="settings-confirm-delete">' + t('settings.confirmDelete') + '</label>' +

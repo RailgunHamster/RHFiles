@@ -149,11 +149,18 @@ Object.assign(_builtinEn, {
   'settings.showSystem': 'Show protected operating system files',
   'settings.showWindowsHiddenHelp': 'These two mirror Explorer\'s \u201cHidden items\u201d and \u201cHide protected operating system files\u201d check boxes. Both stay off by default, which matches Explorer\'s default view.',
   'settings.noticeDuration': 'Hide success notices after',
+  'settings.noticeDuration1s': '1 second',
   'settings.noticeDuration2s': '2 seconds',
-  'settings.noticeDuration5s': '5 seconds (default)',
+  'settings.noticeDuration5s': '5 seconds',
   'settings.noticeDuration10s': '10 seconds',
+  'settings.noticeDuration15s': '15 seconds (default)',
+  'settings.noticeDuration30s': '30 seconds',
+  'settings.noticeDuration60s': '60 seconds (1 minute)',
+  'settings.noticeDuration120s': '120 seconds (2 minutes)',
+  'settings.noticeDuration180s': '180 seconds (3 minutes)',
+  'settings.noticeDuration360s': '360 seconds (6 minutes)',
   'settings.noticeDurationPermanent': 'Keep until dismissed',
-  'settings.noticeDurationHelp': 'Applies to the notices shown in the corner (copy, move, and other completed actions). Errors always stay until dismissed.',
+  'settings.noticeDurationHelp': 'Applies to completed task cards and success notices in the bottom-right corner. Errors and warnings always stay until dismissed.',
   'confirm.networkDeleteHint': 'Network locations have no Recycle Bin: these items will be deleted permanently.',
   'address.suggestHistory': 'Recent',
   'address.suggestFolder': 'Folder',
@@ -1291,7 +1298,7 @@ function loadSettings() {
     shortcuts: {},
     confirmRecycleDelete: true,
     typeSearchTimeoutMs: 10000,
-    noticeDurationMs: 5000,
+    noticeDurationMs: 15000,
     previewDefaultOpen: true,
     previewVolume: 100,
     globalSearchEnabled: true,
@@ -1335,7 +1342,7 @@ function loadSettings() {
     const storedNotice = Number(stored.noticeDurationMs);
     settings.noticeDurationMs = Number.isFinite(storedNotice) && storedNotice >= 0
       ? storedNotice
-      : 5000;
+      : 15000;
     const storedVolume = Number(stored.previewVolume);
     settings.previewVolume = Number.isFinite(storedVolume)
       ? Math.min(100, Math.max(0, Math.round(storedVolume)))

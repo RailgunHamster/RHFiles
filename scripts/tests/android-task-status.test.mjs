@@ -11,13 +11,20 @@ const require=createRequire(import.meta.url);
 function fixture(jobs){
   const source=fs.readFileSync(path.join(sourceRoot,'android/web/js/features.js'),'utf8');
   const declarations=parse(source,{ecmaVersion:'latest'}).body[0].declarations[0].init.callee.body.body;
+  const paintChipFn=declarations.find(n=>n.type==='FunctionDeclaration'&&n.id.name==='paintTaskChip');
   const fn=declarations.find(n=>n.type==='FunctionDeclaration'&&n.id.name==='pollJobs');
-  const chip={hidden:true,textContent:''},calls=[],ctx=vm.createContext({
+  const makeNode=(tag,cls,text)=>({tag,cls,textContent:text||'',children:[],attributes:{},setAttribute(k,v){this.attributes[k]=v;},append(...n){this.children.push(...n)},replaceChildren(...n){this.children=n;this.textContent=n.map(c=>c.textContent||'').join(' ');}});
+  const chip=makeNode('button','native-task-chip');chip.hidden=true;
+  const calls=[],ctx=vm.createContext({
     api:{tasksAvailable:()=>false,featuresAvailable:()=>true,native:async command=>{calls.push(command);return structuredClone(jobs);},indexStatus:async()=>({indexing:true})},
     app:{state:{route:{screen:'home'}}},lastJobs:[],active:j=>['queued','scanning','running','paused'].includes(j.state),
-    states:{running:'进行中'},fmt:{size:()=>''},$:()=>chip,refreshedJobs:new Set(),paintJobs:()=>{},androidTasks:{},
+    names:{copy:'复制',move:'移动'},states:{running:'进行中',queued:'排队',scanning:'计算大小',paused:'已暂停'},
+    fmt:{size:()=>'',displayPath:p=>p,displayPathText:p=>p},ui:{el:makeNode,toast:()=>{}},
+    document:{createElement:tag=>makeNode(tag)},
+    $:()=>chip,refreshedJobs:new Set(),trackedJobs:new Map(),jobsSeeded:false,pollPromise:null,pollAgain:false,
+    scheduleJobPoll:()=>{},paintJobs:()=>{},androidTasks:{},
   });
-  vm.runInContext(source.slice(fn.start,fn.end),ctx);
+  vm.runInContext(source.slice(paintChipFn.start,paintChipFn.end)+'\n'+source.slice(fn.start,fn.end),ctx);
   return {chip,calls,poll:()=>vm.runInContext('pollJobs()',ctx)};
 }
 test('completed file tasks never leave a needs-attention banner',async()=>{
@@ -30,8 +37,8 @@ test('historical failures stay in history without creating a pending-work banner
   await f.poll();assert.equal(f.chip.hidden,true);assert.equal(f.chip.textContent,'');assert.equal(jobs.length,2);
 });
 test('failures do not mask active tasks and running-to-failed hides the active banner',async()=>{
-  const jobs=[{id:'old',state:'failed'},{id:'active',state:'running'}],f=fixture(jobs);
-  await f.poll();assert.equal(f.chip.hidden,false);assert.match(f.chip.textContent,/文件任务 1/);
+  const jobs=[{id:'old',state:'failed'},{id:'active',op:'copy',state:'running'}],f=fixture(jobs);
+  await f.poll();assert.equal(f.chip.hidden,false);assert.match(f.chip.attributes['aria-label']||'',/复制/);
   jobs[1].state='failed';await f.poll();assert.equal(f.chip.hidden,true);assert.equal(f.chip.textContent,'');
 });
 test('failed and interrupted records only show results, with no replay/cancel/acknowledge buttons',()=>{
