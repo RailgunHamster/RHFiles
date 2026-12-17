@@ -137,6 +137,7 @@ const workbench=(()=>{
       acquire(source,label){trusted(source);if(lock)return false;lock={source,label};broadcast('rhfiles-pane-task',label);return true;},
       release(source){trusted(source);if(lock?.source===source){lock=null;broadcast('rhfiles-pane-task',null);broadcast('rhfiles-files-changed');}},
       refreshOther(source){trusted(source);const other=peer(source);other?.refresh();},
+      notifyJobs(source){trusted(source);broadcast('rhfiles-jobs-changed',null);},
       windowLayout(source){trusted(source);return detailFor(frames[indexOf(source)]);},
       fullscreen(source,enabled){trusted(source);setFullscreen(frames[indexOf(source)],!!enabled);},
     };

@@ -203,6 +203,11 @@ try{
   check(await p.locator('#paste-bar').isVisible(),'Copy immediately shows persistent destination bar');
   await row(p,'备份').click();
   check((await p.locator('#paste-destination').innerText()).includes('备份'),'Paste destination follows navigation');
+  check(await p.locator('#browse-actions').isVisible()&&await p.locator('#btn-new').isEnabled()&&await p.evaluate(()=>{
+    const paste=document.getElementById('paste-bar').getBoundingClientRect(),btn=document.getElementById('btn-new').getBoundingClientRect();
+    const hit=document.elementFromPoint(btn.left+btn.width/2,btn.top+btn.height/2);
+    return paste.bottom<=btn.top+1&&!!hit&&!!hit.closest('#btn-new');
+  }),'New folder button stays visible and unobstructed while copy is pending');
   await capture(p,'plus-paste');await p.click('#btn-paste');await p.waitForFunction(()=>document.getElementById('task-bar').hidden);
   check(await p.locator('#filelist .name').count()===2,'All selected files copied to destination');
   check(await p.locator('#paste-bar').isHidden(),'Completed paste clears pending operation');
@@ -212,7 +217,7 @@ try{
   check(await p.locator('.pending-cut').count()===0,'Cancel restores cut visuals');
   for(const operation of ['复制','移动']){
     await more(p,'notes.txt');await choose(p,operation);await p.goBack();await tile(p,'storage-0').waitFor();
-    check(await p.locator('#paste-bar').isVisible(),operation+': returning Home preserves pending paste');
+    check(await p.locator('#paste-bar').isVisible()&&await p.locator('#browse-actions').isHidden(),operation+': returning Home preserves pending paste');
     check(await p.evaluate(()=>rhfilesHandleBack())===true,operation+': Home Back consumes cancellation rather than exiting');
     await p.waitForFunction(()=>document.getElementById('paste-bar').hidden);
     check(await p.evaluate(()=>rhfilesHandleBack())===false,operation+': only a later Back can leave Home');
@@ -232,6 +237,12 @@ try{
   check(await row(p,'改名.txt').count()===0,'Confirmed deletion removes selected entry');
   await p.click('#btn-new');await choose(p,'文件夹');await p.locator('.sheet-form input').fill('新目录');await p.locator('.sheet-form button[type=submit]').click();await row(p,'新目录').waitFor();
   check(true,'New folder is a direct browser action');
+  await more(p,'photo.jpg');await choose(p,'复制');await row(p,'新目录').click();await p.waitForFunction(()=>document.getElementById('title').textContent==='新目录');
+  await p.click('#btn-new');await choose(p,'文件夹');await p.locator('.sheet-form input').fill('复制目标');await p.locator('.sheet-form button[type=submit]').click();await row(p,'复制目标').waitFor();
+  check(await p.locator('#paste-bar').isVisible(),'Creating a folder via bottom bar during copy preserves pending clipboard');
+  await row(p,'复制目标').click();await p.click('#btn-paste');await p.waitForFunction(()=>document.getElementById('task-bar').hidden);
+  await row(p,'photo.jpg').waitFor();check(await p.locator('#paste-bar').isHidden(),'Pending copy can be pasted into a newly created folder');
+  await storage(p);
   await more(p,'Download');await choose(p,'添加到收藏');await home(p);await tile(p,'favorites').click();await row(p,'Download').waitFor();
   check(true,'Favorites are reachable from Home');await p.reload();await tile(p,'favorites').click();await row(p,'Download').waitFor();check(true,'Favorites survive reload');
   await row(p,'Download').click();await p.waitForSelector('#filelist .name');await p.click('#btn-search');await p.locator('#search-input').fill('report');await p.waitForSelector('#filelist .name');

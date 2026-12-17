@@ -2,8 +2,8 @@
 const androidFeatures = (() => {
   let app, jobTimer, toolGeneration = 0, mediaController, lastShare = '', lastJobs = [], resumePromise,appIconObserver;
   const appIconLoader=mobileList.thumbnailLoader(entry=>api.native('app.icon',{package:entry.path,maxEdge:64}));
-  const refreshedJobs = new Set();
-  let backCancelPending=false;
+  const refreshedJobs = new Set(), trackedJobs = new Map();
+  let backCancelPending=false, jobsSeeded=false, pollPromise=null, pollAgain=false;
   const $ = id => document.getElementById(id);
   const textFile = name => /\.(txt|md|csv|log|json|xml|ini|cfg|toml|ya?ml|js|ts|rs|py|java|kt|c|h|cpp|css|html|sh)$/i.test(name);
   const active = j => ['queued','scanning','running','paused'].includes(j.state);
@@ -40,27 +40,140 @@ const androidFeatures = (() => {
       try {await submit(values);if(root.isConnected)ui.closeSheet();}catch(err){error.textContent=err.message || String(err);}finally{send.disabled=false;}
     },undefined,"android.web.js.features.form.79df2d74496f");panel().append(root);return root;
   }
-  async function enqueue(op,args) {
-    const id=await api.native('job.start',{op,args});ui.toast('已加入文件任务');await pollJobs();return id;
+  function scheduleJobPoll() {
+    clearTimeout(jobTimer);
+    if (!api.featuresAvailable() || document.hidden) return;
+    const fast = trackedJobs.size > 0 || lastJobs.some(active);
+    jobTimer = setTimeout(() => { pollJobs().catch(() => {}); }, fast ? 400 : 1500);
+  }
+  function paintTaskChip(running) {
+    const chip = $('native-task-chip');
+    if (!chip) return;
+    chip.hidden = !running.length;
+    if (!running.length) { chip.replaceChildren(); return; }
+    const activeJob = running.find(j => ['running', 'scanning', 'paused'].includes(j.state))
+      || running.slice().sort((a, b) => (a.started || 0) - (b.started || 0))[0];
+    const opName = (activeJob.op === 'delete' && activeJob.args?.permanent === false)
+      ? '移入回收站'
+      : (names[activeJob.op] || activeJob.op);
+    const dest = activeJob.args?.destination;
+    const destText = dest ? (app.pathLabel ? app.pathLabel(dest) : fmt.displayPath(dest)) : '';
+    const statePrefix = activeJob.state === 'paused' ? '已暂停 · '
+      : activeJob.state === 'queued' ? '排队中 · '
+      : activeJob.state === 'scanning' ? '准备中 · '
+      : '正在';
+    const titleText = destText ? `${statePrefix}${opName} → ${destText}` : `${statePrefix}${opName}`;
+    const head = ui.el('span', 'native-task-head');
+    if (activeJob.state !== 'paused') head.append(ui.el('span', 'spinner'));
+    head.append(ui.el('span', 'native-task-title', titleText));
+    if (running.length > 1) head.append(ui.el('span', 'native-task-queue', '排队 +' + (running.length - 1)));
+    let metaText = states[activeJob.state] || '';
+    if (activeJob.op === 'batch-rename' || (activeJob.total <= 0 && activeJob.files > 0)) {
+      metaText = `${activeJob.done || 0}/${activeJob.files} 项`;
+    } else if (activeJob.total > 0) {
+      const pct = Math.min(100, Math.floor((activeJob.bytes || 0) * 100 / activeJob.total));
+      metaText = `${fmt.size(activeJob.bytes || 0)} / ${fmt.size(activeJob.total)} (${pct}%)` + (activeJob.files > 0 ? ` · ${activeJob.done || 0}/${activeJob.files} 项` : '');
+    } else if ((activeJob.bytes || 0) > 0) {
+      metaText = fmt.size(activeJob.bytes);
+    }
+    const progress = document.createElement('progress');
+    progress.className = 'native-task-progress';
+    if (activeJob.op === 'batch-rename') {
+      progress.max = Math.max(1, activeJob.files || 1);
+      progress.value = activeJob.done || 0;
+    } else if (activeJob.total > 0) {
+      progress.max = Math.max(activeJob.total, activeJob.bytes || 0, 1);
+      progress.value = activeJob.bytes || 0;
+    } else if ((activeJob.files || 0) > 0 && (activeJob.done || 0) > 0) {
+      progress.max = Math.max(1, activeJob.files);
+      progress.value = activeJob.done;
+    }
+    chip.replaceChildren(head, ui.el('span', 'native-task-meta', metaText), progress);
+    chip.setAttribute('aria-label', titleText + '，' + metaText + (running.length > 1 ? '，共 ' + running.length + ' 个任务' : ''));
+  }
+  async function enqueue(op, args, options = {}) {
+    const id = await api.native('job.start', { op, args });
+    const count = Array.isArray(args?.sources) ? args.sources.length : Array.isArray(args?.changes) ? args.changes.length : Array.isArray(args?.ids) ? args.ids.length : 1;
+    trackedJobs.set(id, { op, label: options.label || names[op] || op, count });
+    trackTransfer({ id, op, args, state: 'queued', bytes: 0, total: 0, done: 0, files: count, current: '', started: Date.now(), completed: [], outputs: [], failures: [] });
+    const queuedAhead = lastJobs.filter(j => active(j) && j.id !== id).length;
+    const defaultToast = queuedAhead > 0
+      ? `已加入文件任务队列（前方 ${queuedAhead} 个任务）`
+      : '已加入文件任务' + (options.label ? '：' + options.label : '');
+    ui.toast(options.toast || defaultToast);
+    app.paneHost?.()?.notifyJobs?.(window);
+    await pollJobs();
+    return id;
   }
   async function pollJobs() {
-    if(!api.featuresAvailable())return;
-    lastJobs=await api.native('jobs');
-    const running=lastJobs.filter(active);
-    const chip=$('native-task-chip');
-    chip.hidden=!running.length;
-    const first=running[0];
-    const progressText=first?.op==='batch-rename' ? first.done+'/'+first.files+' 项' : first && fmt.size(first.bytes);
-    chip.textContent=first?'文件任务 '+running.length+' · '+states[first.state]+' · '+progressText:'';
-    if(app.state.route.tool==='tasks') paintJobs($('tool-extra'));
-    const completed=lastJobs.filter(j=>(j.state==='completed' || j.op==='batch-rename' && !active(j) && j.done>0) && !refreshedJobs.has(j.id));
-    completed.forEach(j=>refreshedJobs.add(j.id));
-    const changedFiles=completed.filter(j=>j.op!=='cache-open');
-    if(changedFiles.length) {
-      if((app.state.route.screen==='folder' || changedFiles.some(j=>j.op==='batch-rename') && ['library','search'].includes(app.state.route.screen)) && !app.state.task) await app.refresh();
-      const status=await api.indexStatus();
-      if(!status.indexing && changedFiles.some(j=>j.finished>(status.lastFinishedMs || 0))) await api.indexStart({roots:app.state.roots.filter(r=>!api.isVirtual(r.path)).map(r=>r.path)});
-    }
+    if (!api.featuresAvailable()) return;
+    if (pollPromise) { pollAgain = true; return pollPromise; }
+    pollPromise = (async () => {
+      do {
+        pollAgain = false;
+        let jobs = await api.native('jobs');
+        if (!Array.isArray(jobs)) jobs = [];
+        const byId = new Map(jobs.map(j => [j.id, j]));
+        for (const id of [...trackedJobs.keys()]) {
+          if (!byId.has(id)) {
+            try {
+              const single = await api.native('job.status', { id });
+              if (single && single.id) { byId.set(single.id, single); jobs = [single, ...jobs]; }
+              else trackedJobs.delete(id);
+            } catch { trackedJobs.delete(id); }
+          }
+        }
+        lastJobs = jobs;
+        const firstPoll = !jobsSeeded;
+        jobsSeeded = true;
+        const running = lastJobs.filter(active);
+        for (const j of running) {
+          if (!trackedJobs.has(j.id)) trackedJobs.set(j.id, { op: j.op, label: names[j.op] || j.op, count: j.files || 0 });
+        }
+        paintTaskChip(running);
+        if (app.state.route.tool === 'tasks') paintJobs($('tool-extra'));
+        if (firstPoll) {
+          for (const j of lastJobs) {
+            if (!active(j) && !trackedJobs.has(j.id)) refreshedJobs.add(j.id);
+          }
+        }
+        const finished = lastJobs.filter(j => !active(j) && !refreshedJobs.has(j.id));
+        const changedFiles = [];
+        for (const j of finished) {
+          refreshedJobs.add(j.id);
+          const tracked = trackedJobs.get(j.id);
+          trackedJobs.delete(j.id);
+          const mutated = j.op !== 'cache-open' && (j.state === 'completed' || (j.done || 0) > 0 || (j.outputs?.length || 0) > 0 || (j.completed?.length || 0) > 0);
+          if (mutated) changedFiles.push(j);
+          if (tracked && j.op !== 'cache-open') {
+            const opName = (j.op === 'delete' && j.args?.permanent === false) ? '移入回收站' : (names[j.op] || j.op);
+            if (j.state === 'completed') {
+              const doneCount = j.outputs?.length || j.completed?.length || j.done || 0;
+              ui.toast('已完成' + opName + (doneCount ? ' ' + doneCount + ' 项' : ''));
+            } else if (j.state === 'failed') {
+              const failCount = j.failures?.length || 0;
+              const reason = j.failures?.[0]?.message || j.message || '';
+              ui.toast(opName + '未完全完成' + (failCount ? '（失败 ' + failCount + ' 项）' : '') + (reason ? '：' + fmt.displayPathText(reason) : '') + '，可在「文件任务」查看', 4500);
+            } else if (j.state === 'canceled') {
+              ui.toast('已取消' + opName + '任务');
+            }
+          }
+        }
+        if (changedFiles.length) {
+          if (['folder', 'library', 'search', 'favorites'].includes(app.state.route.screen) && !app.state.task) {
+            await app.refresh().catch(() => {});
+          }
+          app.paneHost?.()?.refreshOther?.(window);
+          try {
+            const status = await api.indexStatus();
+            if (!status.indexing && changedFiles.some(j => j.finished > (status.lastFinishedMs || 0))) {
+              await api.indexStart({ roots: app.state.roots.filter(r => !api.isVirtual(r.path)).map(r => r.path) });
+            }
+          } catch {}
+        }
+      } while (pollAgain);
+    })();
+    try { await pollPromise; } finally { pollPromise = null; scheduleJobPoll(); }
   }
   function trackTransfer(job){
     if(!job||!['copy','move'].includes(job.op))return;
@@ -430,16 +543,9 @@ const androidFeatures = (() => {
         }
       }
     }
-    await app.task('正在下载到 ' + dir.label, async () => {
-      const report = await api.copyEntries({ sources: paths, destination: dir.path });
-      const failed = new Set((report.failures || []).map(item => item.path));
-      app.state.selected = new Set(paths.filter(path => failed.has(path)));
-      app.paintSelection?.();
-      const count = report.moved?.length || 0;
-      ui.toast('已下载 ' + count + ' 项到 ' + dir.label + (failed.size ? '，失败 ' + failed.size + ' 项' : ''));
-      app.paneHost?.()?.refreshOther?.(window);
-      app.failures?.('部分文件未下载', report);
-    });
+    await enqueue('copy', { sources: paths, destination: dir.path }, { label: '下载到 ' + dir.label });
+    app.state.selected.clear();
+    app.paintSelection?.();
   }
   async function receiveShares() {
     if(!workbench.primary())return;
@@ -482,10 +588,13 @@ const androidFeatures = (() => {
     window.addEventListener('rhfiles-task',event=>trackTransfer(event.detail));
     window.addEventListener('rhfiles-task-started',event=>trackTransfer({...event.detail,state:'queued'}));
     androidNearby.init(context);
-    const chip=ui.el('button','native-task-chip');chip.id='native-task-chip';chip.hidden=true;RHFilesUI.assign(chip,"click",()=>app.go({screen:'tool',tool:'tasks'}),"android.web.js.features.init.586523348202");$('app').append(chip);
-    if(api.featuresAvailable()){pollJobs().catch(app.error);jobTimer=setInterval(()=>{if(!document.hidden)pollJobs().catch(()=>{});},1500);}
+    const chip=ui.el('button','native-task-chip');chip.id='native-task-chip';chip.hidden=true;RHFilesUI.assign(chip,"click",()=>app.go({screen:'tool',tool:'tasks'}),"android.web.js.features.init.586523348202");
+    const pasteBar=$('paste-bar');if(pasteBar&&pasteBar.parentNode===$('app'))$('app').insertBefore(chip,pasteBar);else $('app').append(chip);
+    if(api.featuresAvailable()){pollJobs().catch(app.error);}
+    window.addEventListener('rhfiles-jobs-changed',()=>{if(!document.hidden&&api.featuresAvailable())pollJobs().catch(()=>{});});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(jobTimer);else if(api.featuresAvailable())pollJobs().catch(()=>{});});
     window.addEventListener('rhfiles-storage-changed',()=>{if(!document.hidden&&api.featuresAvailable())onResume({checkPermissions:false}).catch(app.error);});
     RHFilesUI.listen($('btn-ftp-toggle'),'click',()=>toggleFtp().catch(app.error),undefined,"android.web.js.features.init.56ed6d2140c2");
   }
-  return {init,form,beforeRemoteNavigate,cancelTransfersOnBack,get destinations(){return [...destinations,...(api.nearbyAvailable()?[['nearby','附近互传','nearby','Windows / Android 同网互传']]:[])]},renderTool,entryActions,selectionActions,isDownloadableRemote,remoteDownloadActions,archive,media,download,downloadToDefault,receiveShares,onResume,refreshFtp};
+  return {init,enqueue,pollJobs,form,beforeRemoteNavigate,cancelTransfersOnBack,get destinations(){return [...destinations,...(api.nearbyAvailable()?[['nearby','附近互传','nearby','Windows / Android 同网互传']]:[])]},renderTool,entryActions,selectionActions,isDownloadableRemote,remoteDownloadActions,archive,media,download,downloadToDefault,receiveShares,onResume,refreshFtp};
 })();

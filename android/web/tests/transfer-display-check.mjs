@@ -14,11 +14,12 @@ try{
  await page.goto(fixture.url);await page.locator('[data-tile=storage-0]').click();await page.locator('.entry-more').click();await page.getByRole('button',{name:'移动',exact:true}).click();
  await page.locator('#btn-menu').click();await page.locator('#nav-favorites').getByRole('button',{name:'目标文件夹',exact:true}).click();await page.locator('#btn-paste').waitFor();
  check((await page.locator('#paste-destination').innerText()).includes('家用服务器/中文 + #目录'),'paste destination displays the readable decoded Chinese folder');
- await page.locator('#btn-paste').click();await page.locator('#task-bar').waitFor();
- check((await page.locator('#task-bar').innerText()).includes('正在移动到 家用服务器/中文 + #目录'),'active move label uses Chinese instead of percent escapes');
+ await page.locator('#btn-paste').click();await page.locator('#native-task-chip').waitFor();
+ check(await page.locator('#task-bar').isHidden()&&await page.locator('#btn-new').isEnabled(),'move runs in background queue without locking UI or new-folder button');
+ check((await page.locator('#native-task-chip').innerText()).includes('正在移动 → 家用服务器/中文 + #目录'),'active move progress bar uses Chinese instead of percent escapes');
  check(await page.evaluate(()=>__transfer.calls.some(c=>c.command==='job.start'&&c.args.op==='move'&&c.args.args.destination===__transfer.destination&&c.args.args.sources[0]===__transfer.source)),'backend receives the original encoded URI and unchanged source');
- await page.locator('#btn-menu').click();await page.locator('#nav-home').click();await page.locator('[data-tile=tasks]').click();await page.locator('.task-card').waitFor();
+ await page.locator('#native-task-chip').click();await page.locator('.task-card').waitFor();
  check((await page.locator('.task-card').innerText()).includes('remote://qa/中文 + #目录/测试.txt'),'task progress also decodes paths embedded in a status message');
- await page.evaluate(()=>Object.assign(__transfer.job,{state:'completed',done:1,bytes:10,outputs:[__transfer.destination+'/测试.txt'],completed:[__transfer.source]}));await page.locator('#task-bar').waitFor({state:'hidden'});
+ await page.evaluate(()=>Object.assign(__transfer.job,{state:'completed',done:1,bytes:10,outputs:[__transfer.destination+'/测试.txt'],completed:[__transfer.source]}));await page.locator('#native-task-chip').waitFor({state:'hidden'});
  check(errors.length===0,'no frontend errors: '+errors.join(';'));console.log('PASS '+checks+' transfer display checks');
 }finally{await context.close();await fixture.close()}

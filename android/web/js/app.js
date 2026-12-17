@@ -228,7 +228,7 @@
     $('pane-transfer-actions').hidden=!count||!dual();
     $('copy-to-pane').disabled=$('move-to-pane').disabled=blocked();
     $('filelist').classList.toggle('selecting', count > 0);
-    $('browse-actions').hidden = !isList() || count > 0 || !!pending;
+    $('browse-actions').hidden = !isList() || count > 0;
     $('btn-new').disabled = !currentDirectory() || blocked() || state.busy || !!state.staleError;
     $('list-status').hidden = !isList() || state.busy;
     if(state.staleError&&isList())$('list-status').textContent='未刷新 · 显示上次列表，请刷新后再修改文件';
@@ -812,6 +812,14 @@
     if(other.busy)return ui.toast('另一窗格正在读取，请稍后再试');
     const destination=currentDirectory(other.route);
     if(!await ui.confirm(mode==='cut'?'移动到另一窗格？':'复制到另一窗格？',paths.length+' 项 → '+pathLabel(destination)+'\n文件夹会合并；不会自动覆盖同名文件。',mode==='cut'?'移动':'复制',{danger:false,icon:mode==='cut'?'cut':'copy'}))return;
+    if(api.featuresAvailable()){
+      if(state.staleError){ui.toast('当前列表未刷新，请先刷新成功后再修改文件');return;}
+      const op=mode==='cut'?'move':'copy';
+      const label=(mode==='cut'?'移动到 ':'复制到 ')+pathLabel(destination);
+      await androidFeatures.enqueue(op,{sources:paths,destination},{label});
+      state.selected.clear();paintSelection();
+      return;
+    }
     const start={...state.route};
     // Capture the displayed destination before confirmation; never silently
     // follow the other pane to a different folder during an async dialog.
@@ -829,6 +837,18 @@
   async function paste() {
     if (!state.clipboard || !currentDirectory() || state.busy) return;
     const pending = state.clipboard, destination = currentDirectory();
+    if (api.featuresAvailable()) {
+      if (state.staleError) { ui.toast('当前列表未刷新，请先刷新成功后再修改文件'); return; }
+      const op = pending.mode === 'cut' ? 'move' : 'copy';
+      const label = (pending.mode === 'cut' ? '移动到 ' : '复制到 ') + pathLabel(destination);
+      await androidFeatures.enqueue(op, { sources: pending.paths, destination }, { label });
+      if (state.clipboard === pending) {
+        state.clipboard = null;
+        paneHost()?.clipboard(window, null, pending.revision);
+        renderList(); renderShell();
+      }
+      return;
+    }
     const start = { ...state.route };
     await task(pending.mode === 'cut' ? '正在移动到 ' + pathLabel(destination) : '正在复制到 ' + pathLabel(destination), async () => {
       const report = await (pending.mode === 'cut' ? api.moveEntries : api.copyEntries)({ sources: pending.paths, destination });
@@ -850,6 +870,17 @@
       const recycle=policy.recycle;
       const confirmed = await ui.confirm('删除 ' + paths.length + ' 项？', policy.message+'\n'+paths.slice(0,3).map(fmt.baseName).join('\n'), recycle ? '移入回收站' : '永久删除');
     if (!confirmed) return;
+    if (api.featuresAvailable()) {
+      if (state.staleError) { ui.toast('当前列表未刷新，请先刷新成功后再修改文件'); return; }
+      const revisions=Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]));
+      const op = policy.kind==='local' ? 'trash' : 'delete';
+      const args = policy.kind==='local' ? { sources:paths } : { sources:paths, permanent:!recycle, revisions };
+      const label = (recycle ? '移入回收站 ' : '删除 ') + paths.length + ' 项';
+      await androidFeatures.enqueue(op, args, { label });
+      state.selected.clear();
+      paintSelection();
+      return;
+    }
     const start = { ...state.route };
     await task('正在删除 ' + paths.length + ' 项', async () => {
       const revisions=Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]));
@@ -873,12 +904,11 @@
     if (blocked() || state.busy || state.staleError) throw Error('请先刷新当前列表');
     if (plan.error || !plan.changes.length) throw Error(plan.error || '没有需要修改的名称');
     const route = state.route;
-    const id = await api.native('job.start',{op:'batch-rename',args:{changes:plan.changes}});
+    const id = await androidFeatures.enqueue('batch-rename', { changes:plan.changes }, { label:'批量重命名 '+plan.changes.length+' 项', toast:'批量重命名已加入文件任务' });
     if (route === state.route) {
       for (const change of plan.changes) state.selected.delete(change.path);
       paintSelection();
     }
-    ui.toast('批量重命名已加入文件任务');
     return {jobId:id, count:plan.changes.length};
   }
   async function rename(entry) {
