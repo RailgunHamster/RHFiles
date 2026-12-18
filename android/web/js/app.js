@@ -581,23 +581,49 @@
     container.onscroll = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(paint); } clearTimeout(navigationTimer);navigationTimer=setTimeout(rememberNavigation,100); };
     paint(); paintSelection();
   }
+  function entryVolumeSpace(entry) {
+    if (!entry?.isDir) return null;
+    const total = Number(entry.totalBytes), free = Number(entry.freeBytes);
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0) return null;
+    const clampedFree = Math.min(total, free);
+    const used = Math.max(0, total - clampedFree);
+    const usedPct = Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+    const level = usedPct >= 90 ? 'high' : usedPct >= 75 ? 'warn' : 'normal';
+    return {
+      total, free: clampedFree, used, usedPct, level,
+      summary: '可用 ' + fmt.size(clampedFree) + ' / 共 ' + fmt.size(total) + ' · 已用 ' + usedPct + '%',
+      compact: fmt.size(clampedFree) + ' / ' + fmt.size(total),
+    };
+  }
   function buildNode(entry) {
     const node = ui.el('div', state.view === 'grid' ? 'cell' : 'row');
+    const volumeSpace = entryVolumeSpace(entry);
     node.dataset.path = entry.path; node.dataset.kind = entry.isDir ? 'folder' : entry.kind;
+    node.classList.toggle('has-volume-space', !!volumeSpace);
     const locationInfo = state.route.screen === 'favorites' ? pathLabel(entry.path) : state.route.screen !== 'folder' ? pathLabel(fmt.parentOf(entry.path)) : '';
     node.dataset.signature = rowSignature(entry, locationInfo);
     const displayName=state.route.screen==='favorites'?favoriteLabel(entry):entry.name;
-    node.tabIndex = 0; node.setAttribute('role', 'option'); node.setAttribute('aria-label', displayName);
+    node.tabIndex = 0; node.setAttribute('role', 'option'); node.setAttribute('aria-label', volumeSpace ? displayName + '，' + volumeSpace.summary : displayName);
     node.classList.toggle('selected',state.selected.has(entry.path));node.setAttribute('aria-selected',String(state.selected.has(entry.path)));
     if (state.clipboard?.mode === 'cut' && state.clipboard.paths.includes(entry.path)) node.classList.add('pending-cut');
-    const thumb = ui.el('div', 'thumb'); thumb.innerHTML = ui.icon(entry.isDir ? 'folder' : entry.kind);
+    const thumb = ui.el('div', 'thumb'); thumb.innerHTML = ui.icon(volumeSpace ? 'storage' : entry.isDir ? 'folder' : entry.kind);
     const content=ui.el('div','entry-content');node.append(content);content.append(thumb);
     if (['image','video'].includes(entry.kind)) thumbnail(thumb, entry);
     else if(entry.libraryAlbum&&['image','video'].includes(entry.cover?.kind))thumbnail(thumb,entry.cover);
-    else if(entry.isDir && state.route.screen==='folder') thumbnail(thumb,entry);
+    else if(entry.isDir && !volumeSpace && state.route.screen==='folder') thumbnail(thumb,entry);
     if(entry.kind==='video')thumb.classList.add('video-thumb');
     const meta = ui.el('div', 'meta'); meta.append(ui.el('div', 'name', displayName));
-    if (state.view !== 'grid' || entry.libraryAlbum) meta.append(ui.el('div', 'sub',entry.libraryAlbum?entry.count+' 项 · '+pathLabel(entry.path):(entry.isDir ? '文件夹' : fmt.size(entry.size)) + (entry.modifiedMs ? ' · ' + fmt.date(entry.modifiedMs).split(' ')[0] : '') + (locationInfo ? ' · ' + locationInfo : '')));
+    if (volumeSpace) {
+      meta.append(ui.el('div', 'sub', state.view === 'grid' ? volumeSpace.compact : volumeSpace.summary));
+      const meter = ui.el('div', 'entry-volume-meter');
+      meter.setAttribute('aria-hidden', 'true');
+      const fill = ui.el('span', 'entry-volume-fill ' + volumeSpace.level);
+      fill.style.width = Math.max(volumeSpace.used > 0 ? 2 : 0, volumeSpace.usedPct) + '%';
+      meter.append(fill);
+      meta.append(meter);
+    } else if (state.view !== 'grid' || entry.libraryAlbum) {
+      meta.append(ui.el('div', 'sub',entry.libraryAlbum?entry.count+' 项 · '+pathLabel(entry.path):(entry.isDir ? '文件夹' : fmt.size(entry.size)) + (entry.modifiedMs ? ' · ' + fmt.date(entry.modifiedMs).split(' ')[0] : '') + (locationInfo ? ' · ' + locationInfo : '')));
+    }
     content.append(meta, ui.el('div', 'check'));
     const more = button('更多操作', 'more', () => entryMenu(entry), 'entry-more');
     more.setAttribute('aria-label', entry.name + ' 的更多操作'); more.querySelector('span').remove();
@@ -725,7 +751,13 @@
       ...(state.favorites.some(e=>e.path===entry.path)?[action('修改收藏名称','rename',()=>renameFavorite(entry))]:[]),
       action('复制路径', 'copy', async () => { await ui.copyText(copyablePath(entry.path)); ui.toast('路径已复制'); }),
       ...(state.route.screen === 'folder' || (api.isVirtual(entry.path)&&!entry.parentPath) ? [] : [action('打开所在文件夹', 'folder', () => go(folderRoute(entry.parentPath || fmt.parentOf(entry.path))))]),
-      action('属性', 'info', () => ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, [action('关闭','close',()=>{})], '位置：' + pathLabel(entry.path) + '\n类型：' + (entry.isDir ? '文件夹' : entry.kind) + '\n大小：' + fmt.size(entry.size) + '\n修改时间：' + fmt.date(entry.modifiedMs))),
+      action('属性', 'info', () => {
+        const vol = entryVolumeSpace(entry);
+        const sizeInfo = vol
+          ? '容量：已用 ' + fmt.size(vol.used) + ' / 共 ' + fmt.size(vol.total) + '（可用 ' + fmt.size(vol.free) + '，已用 ' + vol.usedPct + '%）'
+          : '大小：' + fmt.size(entry.size);
+        ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, [action('关闭','close',()=>{})], '位置：' + pathLabel(entry.path) + '\n类型：' + (vol ? '共享磁盘' : entry.isDir ? '文件夹' : entry.kind) + '\n' + sizeInfo + '\n修改时间：' + fmt.date(entry.modifiedMs));
+      }),
       action('删除', 'trash', () => remove([entry.path]), true),
     ];
   }

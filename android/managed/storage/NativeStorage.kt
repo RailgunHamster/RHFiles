@@ -14,9 +14,14 @@ import org.json.JSONObject
 import java.io.*
 
 data class NativeEntry(val path: String, val name: String, val isDir: Boolean, val size: Long = 0,
-  val modified: Long = 0, val flags: Int = 0, val revision:String?=null, val linkRevision:String?=null) {
+  val modified: Long = 0, val flags: Int = 0, val revision:String?=null, val linkRevision:String?=null,
+  val totalBytes: Long? = null, val freeBytes: Long? = null) {
   fun json() = JSONObject().put("path", path).put("name", name).put("isDir", isDir).put("size", size)
     .put("modifiedMs", modified).put("kind", if (isDir) "folder" else kind(name)).put("hidden", name.startsWith('.')).put("flags", flags).put("revision",linkRevision?:revision?:JSONObject.NULL)
+    .apply {
+      if (totalBytes != null && totalBytes > 0L) put("totalBytes", totalBytes)
+      if (freeBytes != null && freeBytes >= 0L) put("freeBytes", freeBytes)
+    }
   companion object {
     fun kind(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
       "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "svg" -> "image"

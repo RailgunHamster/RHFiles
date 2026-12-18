@@ -77,7 +77,8 @@ internal class RhFilesConnection(private var config:JSONObject) {
     if(!response.isSuccessful){val detail=try{JSONObject(String(response.body!!.byteStream().readBytesBounded(16384),Charsets.UTF_8)).optJSONObject("error")?.optString("message")}catch(_:Exception){null};response.close();throw HttpFailure(response.code,"RHFiles：HTTP ${response.code} · "+(detail?:when(response.code){401->"授权已失效，请重新配对";403->"电脑端未授予此权限";409,412->"目标已存在或目录已变化，未覆盖";423->"文件被其他客户端锁定";else->"请求失败"}))};return response
   }
   private fun objectReply(r:Response)=r.use{JSONObject(String(it.body!!.byteStream().readBytesBounded(8*1024*1024),Charsets.UTF_8))}
-  private fun entry(v:JSONObject,path:String)=NativeEntry(path,v.getString("name"),v.getBoolean("isDir"),v.getLong("size"),v.getLong("modifiedMs"),revision=v.optString("revision").takeIf{it.isNotEmpty()&&it!="null"},linkRevision=v.optString("linkRevision").takeIf{it.isNotEmpty()&&it!="null"})
+  private fun optionalBytes(v:JSONObject,key:String):Long?=if(v.has(key)&&!v.isNull(key))v.optLong(key,-1L).takeIf{it>=0L}else null
+  private fun entry(v:JSONObject,path:String)=NativeEntry(path,v.getString("name"),v.getBoolean("isDir"),v.getLong("size"),v.getLong("modifiedMs"),revision=v.optString("revision").takeIf{it.isNotEmpty()&&it!="null"},linkRevision=v.optString("linkRevision").takeIf{it.isNotEmpty()&&it!="null"},totalBytes=optionalBytes(v,"totalBytes")?.takeIf{it>0L},freeBytes=optionalBytes(v,"freeBytes"))
   fun list(relative:String,parent:String):List<NativeEntry> {
     val result=mutableListOf<NativeEntry>();var revision:String?=null
     do {

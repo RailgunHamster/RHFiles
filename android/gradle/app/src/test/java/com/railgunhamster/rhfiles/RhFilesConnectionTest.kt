@@ -65,7 +65,22 @@ class RhFilesConnectionTest {
     val item=JSONObject().put("name","中文 a.txt").put("path","/Files/中文 a.txt").put("isDir",false).put("size",3).put("modifiedMs",1)
     server.enqueue(MockResponse().setBody(JSONObject().put("revision","r1").put("total",1).put("entries",org.json.JSONArray().put(item)).toString()))
     val entries=RhFilesConnection(c).list("Files","remote://test/Files");assertEquals("中文 a.txt",entries.single().name);assertTrue(entries.single().path.contains("%E4%B8%AD"))
+    assertNull(entries.single().totalBytes);assertNull(entries.single().freeBytes)
     val request=server.takeRequest(5,TimeUnit.SECONDS)!!;assertTrue(request.path!!.startsWith("/api/v1/list?"));assertTrue(request.getHeader("Authorization")!!.startsWith("Basic "));assertFalse(request.path!!.contains("private-secret"))
+  }}
+  @Test fun volumeShareListingAndStatPreserveTotalAndFreeBytes(){https{server,c->
+    val cDrive=JSONObject().put("name","C").put("path","/C").put("isDir",true).put("size",0).put("modifiedMs",1).put("totalBytes",512000000000L).put("freeBytes",128000000000L)
+    val folder=JSONObject().put("name","Docs").put("path","/Docs").put("isDir",true).put("size",0).put("modifiedMs",1)
+    server.enqueue(MockResponse().setBody(JSONObject().put("revision","r2").put("total",2).put("entries",org.json.JSONArray().put(cDrive).put(folder)).toString()))
+    val listed=RhFilesConnection(c).list("","remote://test/")
+    assertEquals(2,listed.size)
+    assertEquals(512000000000L,listed[0].totalBytes);assertEquals(128000000000L,listed[0].freeBytes)
+    val json=listed[0].json();assertEquals(512000000000L,json.getLong("totalBytes"));assertEquals(128000000000L,json.getLong("freeBytes"))
+    assertNull(listed[1].totalBytes);assertNull(listed[1].freeBytes)
+    assertFalse(listed[1].json().has("totalBytes"));assertFalse(listed[1].json().has("freeBytes"))
+    server.enqueue(MockResponse().setBody(cDrive.toString()))
+    val st=RhFilesConnection(c).stat("C","remote://test/C")
+    assertEquals(512000000000L,st.totalBytes);assertEquals(128000000000L,st.freeBytes)
   }}
   @Test fun wrongCertificateIsRejectedBeforeHttpCredentialsAreSent(){https{server,c->
     c.put("fingerprint","0".repeat(64));server.enqueue(MockResponse().setBody("should not read"))
