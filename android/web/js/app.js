@@ -284,7 +284,7 @@
       };
       const parts = !path?[]:boundary ? [{name:route.boundaryLabel,path:boundary},...fmt.path2parts(path).filter(p=>p.path.startsWith(boundary+'/'))] : (path.startsWith('remote://') && root) ? remoteParts(path, root) : api.isVirtual(path) ? [{name:route.label || root?.label || '网络 / 授权位置',path}] : root ? [{ name: rootLabel(root), path: root.path }, ...fmt.path2parts(path).filter(p => p.path.startsWith(root.path + '/'))] : fmt.path2parts(path);
       $('crumbs').replaceChildren();
-      if(route.screen==='library')$('crumbs').append(button(labels[route.category],'folder',()=>libraryUp(false),'crumb category-crumb'));
+      if(route.screen==='library')$('crumbs').append(button(labels[route.category],route.category,()=>libraryUp(false),'crumb category-crumb'+(parts.length?'':' current')));
       parts.forEach((part, i) => {
         if (i||route.screen==='library') $('crumbs').append(ui.el('span', 'sep', '›'));
         const b = button(part.name, 'folder', () => go(folderRoute(part.path)), 'crumb' + (i === parts.length - 1 ? ' current' : ''));

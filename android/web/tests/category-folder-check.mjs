@@ -19,7 +19,15 @@ const home=async()=>{if(!await page.locator('#home').isVisible()){await page.loc
 const openCategory=async kind=>{await home();await page.locator('[data-tile='+kind+']').click();await page.locator('#filelist:not([hidden])').waitFor()};
 const operation=async(name,label)=>{await row(name).locator('.entry-more').click();await choose(label)};
 try{
- await page.goto(fixture.url);await page.waitForFunction(()=>window.rhfilesPane?.snapshot().ready);await openCategory('image');await row('A').click();await row('from.jpg').waitFor();
+ await page.goto(fixture.url);await page.waitForFunction(()=>window.rhfilesPane?.snapshot().ready);await openCategory('image');
+ check(await page.evaluate(()=>{
+  const crumb=document.querySelector('#crumbs .category-crumb'),svg=crumb?.querySelector('svg'),label=crumb?.querySelector('span'),bar=document.getElementById('pathbar');
+  if(!crumb||!svg||!label||!bar)return false;
+  const sr=svg.getBoundingClientRect(),lr=label.getBoundingClientRect(),br=bar.getBoundingClientRect();
+  return svg.dataset.symbol==='image'&&crumb.classList.contains('current')&&sr.width<=18&&Math.abs((sr.top+sr.height/2)-(lr.top+lr.height/2))<=1.5&&Math.abs((sr.top+sr.height/2)-(br.top+br.height/2))<=1.5;
+ }),'image category breadcrumb uses the image icon centered with its label');
+ await page.screenshot({path:'test-artifacts/android-category-image-bar.png'});
+ await row('A').click();await row('from.jpg').waitFor();
  check(await page.locator('#pathbar').isVisible(),'category folders expose navigation controls');check(await row('hidden.mp4').count()===0,'image category filters live filesystem contents');check(await page.locator('#btn-up').getAttribute('aria-label')==='返回图片分类','up button explicitly names the category parent');
  await operation('from.jpg','复制');await page.locator('#btn-up').click();await row('B').waitFor();check(await page.locator('#btn-paste').isDisabled(),'aggregate category cannot silently choose a destination');await row('B').click();await row('existing.jpg').waitFor();check(!await page.locator('#btn-paste').isDisabled(),'concrete category folder permits paste');await page.locator('#btn-paste').click();await row('from.jpg').waitFor();
  check(await page.evaluate(()=>__category.calls.some(c=>c.cmd==='copy_entries'&&c.args.destination===__category.root+'/D/B')),'copy targets the exact real album directory');check(await page.evaluate(()=>!__category.calls.some(c=>c.cmd==='index_start')),'pasted matching files appear immediately without rebuilding the index');

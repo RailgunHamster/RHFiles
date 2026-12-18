@@ -17,7 +17,9 @@ svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7;
 .pathbar { display:flex; align-items:center; flex:none; border-block:1px solid var(--line); }
 .pathbar .icon-btn { width:44px; height:44px; }
 .crumbs { display:flex; align-items:center; flex:1; overflow:auto; min-width:0; scrollbar-width:none; gap:2px; }
-.crumb { flex:none; max-width:55vw; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; border:0; background:transparent; padding:12px 6px; font-size:13px; color:var(--muted); }
+.crumb { flex:none; display:inline-flex; align-items:center; gap:5px; max-width:55vw; border:0; background:transparent; padding:10px 6px; font-size:13px; line-height:1.2; color:var(--muted); }
+.crumb>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.crumb>svg { width:16px; height:16px; flex:none; }
 .crumb.current { color:var(--accent); font-weight:550; } .sep { color:var(--muted); }
 .searchbar { display:flex; align-items:center; padding:4px 8px; background:var(--surface); }
 .searchbar input { min-width:0; flex:1; height:48px; background:transparent; border:0; padding:0 12px; color:inherit; user-select:text; }
