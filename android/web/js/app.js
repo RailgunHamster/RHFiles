@@ -732,10 +732,11 @@
     ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, entryActions(entry), note);
   }
   function entryActions(entry){
-    if(entry.libraryAlbum)return [action('查看此分类','folder',()=>activate(entry)),action('打开实际文件夹','open',()=>go({screen:'folder',path:entry.path})),action('复制路径','copy',async()=>{await ui.copyText(copyablePath(entry.path));ui.toast('路径已复制');})];
+    if(entry.libraryAlbum)return [action('查看此分类','folder',()=>activate(entry)),action('瀑布流预览此文件夹','waterfall',()=>openWaterfall(entry.path,entry.name)),action('打开实际文件夹','open',()=>go({screen:'folder',path:entry.path})),action('复制路径','copy',async()=>{await ui.copyText(copyablePath(entry.path));ui.toast('路径已复制');})];
     const remoteDownloads = api.featuresAvailable() ? androidFeatures.remoteDownloadActions([entry.path]) : [];
     return [
       action(entry.isDir ? '打开文件夹' : '打开 / 预览', 'open', () => activate(entry)),
+      ...(entry.isDir ? [action('瀑布流预览此文件夹', 'waterfall', () => openWaterfall(entry.path, favoriteLabel(entry)))] : []),
       ...(!entry.isDir&&entry.kind==='document'&&!androidTextPreview.supports(entry.name)?[action('以文本预览','document',()=>androidTextPreview.open(entry))]:[]),
       ...(entry.isDir?[action('分析空间','chart',()=>go({screen:'tool',tool:'usage',path:entry.path}))]:[]),
       ...(entry.isDir&&canShareFolder(entry.path)?[action('添加为共享目录','server',()=>chooseServerRoots({path:entry.path}))]:[]),
@@ -895,27 +896,27 @@
       failures('部分文件未完成', report);
     });
   }
-  async function remove(paths) {
-    if (blocked() || !paths.length) return;
+  async function remove(paths, extraRevisions = {}) {
+    if (blocked() || !paths.length) return false;
       const localRecycle=api.featuresAvailable()&&paths.every(p=>!api.isVirtual(p));
       const policy=localRecycle?{recycle:true,kind:'local',message:'移入 RHFiles 回收站，可在首页恢复。'}:api.featuresAvailable()?await api.deletePolicy(paths):{recycle:false,kind:'permanent',message:'本次为永久删除，无法撤销。'};
       const recycle=policy.recycle;
       const confirmed = await ui.confirm('删除 ' + paths.length + ' 项？', policy.message+'\n'+paths.slice(0,3).map(fmt.baseName).join('\n'), recycle ? '移入回收站' : '永久删除');
-    if (!confirmed) return;
+    if (!confirmed) return false;
     if (api.featuresAvailable()) {
-      if (state.staleError) { ui.toast('当前列表未刷新，请先刷新成功后再修改文件'); return; }
-      const revisions=Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]));
+      if (state.staleError) { ui.toast('当前列表未刷新，请先刷新成功后再修改文件'); return false; }
+      const revisions={...extraRevisions,...Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]))};
       const op = policy.kind==='local' ? 'trash' : 'delete';
       const args = policy.kind==='local' ? { sources:paths } : { sources:paths, permanent:!recycle, revisions };
       const label = (recycle ? '移入回收站 ' : '删除 ') + paths.length + ' 项';
       await androidFeatures.enqueue(op, args, { label });
       state.selected.clear();
       paintSelection();
-      return;
+      return true;
     }
     const start = { ...state.route };
     await task('正在删除 ' + paths.length + ' 项', async () => {
-      const revisions=Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]));
+      const revisions={...extraRevisions,...Object.fromEntries(state.entries.filter(e=>paths.includes(e.path)&&e.revision).map(e=>[e.path,e.revision]))};
       const report = policy.kind==='local' ? await api.runJob('trash',{sources:paths}) : await api.deleteEntries({ paths, permanent: !recycle,revisions });
       const deleted = new Set(report.deleted || []);
       const position=captureListPosition(deleted);
@@ -927,6 +928,7 @@
       }
       failures('部分文件未删除', report);
     });
+    return true;
   }
   function batchRenamePlan(paths) {
     if (state.busy || state.staleError || blocked()) throw Error('请等待当前操作结束并刷新列表');
@@ -986,8 +988,25 @@
     state.sort = key; state.sortExplicit = true; cache('rhfiles.sort', key); renderList();
     return {sort: state.sort};
   }
+  function openWaterfall(path, label) {
+    const target = path || currentDirectory();
+    if (!target) { ui.toast('请先打开一个文件夹'); return null; }
+    return androidWaterfall.open(target, { label: label || (target === currentDirectory() ? state.route.label : undefined) || folderDisplayName(target) });
+  }
+  function openWaterfallMedia(entry, peers) {
+    const list = Array.isArray(peers) && peers.length ? peers : [entry];
+    if (api.playbackAvailable() && entry.kind === 'video') {
+      return api.playMedia(entry, list).catch(error);
+    }
+    return androidFeatures.media(entry, list);
+  }
   function viewMenu() {
-    ui.openSheet('显示方式', [['list','列表'],['grid','网格']].map(([key,label])=> action((state.view===key?'✓ ':'')+label,'grid',()=>{ state.view=key; cache('rhfiles.view',key); renderList(); })));
+    const options = [['list','列表'],['grid','网格']].map(([key,label])=> action((state.view===key?'✓ ':'')+label,'grid',()=>{ state.view=key; cache('rhfiles.view',key); renderList(); }));
+    const dir = currentDirectory();
+    if (dir) {
+      options.push(action('媒体瀑布流预览（含子文件夹）', 'waterfall', () => openWaterfall(dir)));
+    }
+    ui.openSheet('显示方式', options);
   }
   async function jumpToDeviceWindowsPath(rawInput, explicitRootPath) {
     const currentPath = explicitRootPath || currentDirectory() || '';
@@ -1042,7 +1061,7 @@
     if(currentDirectory()&&!blocked()&&!state.busy&&!state.staleError)options.unshift(action('新建','folder',newMenu));
     if(paneHost())options.unshift({...action('分屏布局','layoutColumns',()=>paneHost().openLayout(window)),id:'pane-layout'});
     if (isList()) options.unshift(action('显示方式','grid',viewMenu), action('排序','sort',sortMenu), ...((state.route.screen==='library'&&!state.route.folder&&state.route.category!=='recent')?[]:[action('全选','copy',()=>{ state.selected = new Set(currentEntries().map(e=>e.path)); paintSelection(); })]));
-    if (currentDirectory()) {const path=currentDirectory();const root=rootFor(path);options.unshift(action('分析当前文件夹','chart',()=>go({screen:'tool',tool:'usage',path})),action(state.favorites.some(e=>e.path===path)?'取消收藏此文件夹':'收藏此文件夹','star',()=>favorite({path,name:state.route.label||folderDisplayName(path),isDir:true})));if(root?.protocol==='rhfiles'||(path.startsWith('remote://')&&mobileList.sharedDriveLetters(deviceRootEntries.get(root?.path||'')).length))options.unshift(action('跳转电脑路径','computer',()=>promptDeviceWindowsPath(root?.path)));if(state.route.screen==='library')options.unshift(action('打开实际文件夹','folder',()=>go(folderRoute(path))));}
+    if (currentDirectory()) {const path=currentDirectory();const root=rootFor(path);options.unshift(action('媒体瀑布流预览（含子文件夹）','waterfall',()=>openWaterfall(path)),action('分析当前文件夹','chart',()=>go({screen:'tool',tool:'usage',path})),action(state.favorites.some(e=>e.path===path)?'取消收藏此文件夹':'收藏此文件夹','star',()=>favorite({path,name:state.route.label||folderDisplayName(path),isDir:true})));if(root?.protocol==='rhfiles'||(path.startsWith('remote://')&&mobileList.sharedDriveLetters(deviceRootEntries.get(root?.path||'')).length))options.unshift(action('跳转电脑路径','computer',()=>promptDeviceWindowsPath(root?.path)));if(state.route.screen==='library')options.unshift(action('打开实际文件夹','folder',()=>go(folderRoute(path))));}
     ui.openSheet('更多选项', options);
   }
   async function runSearch(query) {
@@ -1291,6 +1310,7 @@
     if(androidNearby.back())return true;
     if(ui.isPreviewFullscreen?.()) { ui.setPreviewFullscreen(false); return true; }
     if(ui.isSheetOpen()) { ui.closeSheet(); return true; }
+    if(typeof androidWaterfall!=='undefined'&&androidWaterfall.back())return true;
     if(!$('drawer').hidden && $('drawer').getAttribute?.('aria-hidden')!=='true' && !document.body.classList.contains('wide-layout')) { closeDrawer(); return true; }
     if(state.selected.size) { clearSelection(); return true; }
     if(state.route.tool==='trash'&&androidTrash.back())return true;
@@ -1336,10 +1356,11 @@
     configSync.init({error,go});
     androidFeatures.init({state,go,task,setClipboard,paintSelection,refresh:refreshCurrent,refreshLocations,removeFavoritePrefix,button,action,error,favorite,promptDeviceWindowsPath,internalRoot:internalStorageRoot,defaultDownloadDir,setDefaultDownloadDir,chooseDownloadFolder,pathLabel,failures,paneHost});
     androidUsage.init({state,go,button,action,error,pathLabel,copyablePath});
+    androidWaterfall.init({state,go,folderRoute,button,action,error,pathLabel,folderDisplayName,copyablePath,setClipboard,remove,openMedia:openWaterfallMedia});
     androidUpdates.init({go,error});
     window.rhfilesHandleBack = () => state.permissions ? back() : true;
     window.rhfilesPane={snapshot:()=>({route:{...state.route},busy:state.busy,ready:bootReady}),refresh:()=>refreshCurrent().catch(error)};
-    androidAutomation.install({state,go,back,ready:()=>bootReady,refresh:refreshCurrent,refreshLocations,refreshGroupDevices,paintSelection,activate,setClipboard,paste,remove,rename,batchRenamePlan,startBatchRename,currentDirectory,createEntry,search:runSearch,setSort,refreshServer,startServer,stopServer,chooseServerRoots,serverRoots,serverAutoStart,setServerAutoStart,saveServerShare,removeServerShare,jumpToDeviceWindowsPath,defaultDownloadDir,setDefaultDownloadDir});
+    androidAutomation.install({state,go,back,ready:()=>bootReady,refresh:refreshCurrent,refreshLocations,refreshGroupDevices,paintSelection,activate,setClipboard,paste,remove,rename,batchRenamePlan,startBatchRename,currentDirectory,createEntry,search:runSearch,setSort,refreshServer,startServer,stopServer,chooseServerRoots,serverRoots,serverAutoStart,setServerAutoStart,saveServerShare,removeServerShare,jumpToDeviceWindowsPath,defaultDownloadDir,setDefaultDownloadDir,openWaterfall});
     window.addEventListener('rhfiles-panes-changed',renderShell);
     window.addEventListener('rhfiles-clipboard',event=>{state.clipboard=event.detail;renderList();renderShell();});
     window.addEventListener('rhfiles-pane-task',event=>{peerTask=event.detail;renderShell();});

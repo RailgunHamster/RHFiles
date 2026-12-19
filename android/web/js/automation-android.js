@@ -43,6 +43,9 @@ const androidAutomation=(()=>{
     register('gallery.auto.toggle',apiSchema(),()=>androidGallery.auto('toggle'));
     register('gallery.auto.speed.set',apiSchema({speed:{type:'number',minimum:10,maximum:6000}},['speed']),p=>androidGallery.auto('speed',p.speed));
     register('gallery.control',apiSchema({command:{type:'string',enum:['next','previous','zoomIn','zoomOut','fit','rotate','fullscreen']}},['command']),p=>androidGallery.control(p.command));
+    register('waterfall.state',apiSchema(),()=>androidWaterfall.state(),'read');
+    register('waterfall.open',apiSchema({path:string,label:{type:'string'}},[]),p=>app.openWaterfall(p.path,p.label));
+    register('waterfall.close',apiSchema(),()=>({closed:androidWaterfall.close()}));
     register('files.cacheApk',apiSchema({path:string},['path']),async p=>({jobId:await api.native('job.start',{op:'cache-open',args:p})}),'write','Start a background cache job; inspect tasks.list and install the completed job explicitly');
     register('files.installCachedApk',apiSchema({jobId:string},['jobId']),p=>api.native('cache.install',p),'external','Open the Android system installer for one completed, validated APK cache job');
     register('history.open',apiSchema({id:{type:'string',minLength:1,maxLength:32768}},['id']),p=>androidHistory.open(p.id,app));

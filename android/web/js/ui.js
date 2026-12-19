@@ -21,6 +21,7 @@ const ui = (() => {
     stop:'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h6v6H9z"/>',
     new: '<path d="M12 4v16M4 12h16"/>',
     grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    waterfall: '<rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/>',
     sort: '<path d="M4 6h16M4 12h11M4 18h6"/>',
     refresh: '<path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/>',
     storage: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 12h18M6.5 8h6M7 16h.01M17 16h.01"/><circle cx="17" cy="8" r="1"/>',

@@ -54,6 +54,7 @@ const androidGallery=(()=>{
       let result;try{result=policy.kind==='local'?await api.runJob('trash',{sources:[entry.path]}):await api.deleteEntries({paths:[entry.path],permanent:!policy.recycle,revisions});}finally{view.signal.removeEventListener('abort',abortBusy);abortBusy();}
       if(!(result.deleted||[]).includes(entry.path))throw Error(result.failures?.[0]?.message||'删除结果未确认，请核对目标；未重复发送');
       view.app.state.entries=view.app.state.entries.filter(e=>e.path!==entry.path);
+      if(typeof androidWaterfall!=='undefined')androidWaterfall.removePaths?.([entry.path]);
       const ordered=view.entries.filter(e=>!e.isDir&&e.kind==='image'),at=ordered.findIndex(e=>e.path===entry.path),next=ordered[(at+1)%ordered.length],remaining=view.entries.filter(e=>e.path!==entry.path);
       if(active===view){ui.closeSheet();if(next&&next.path!==entry.path)open(next,remaining,view.app);}
       await view.app.refresh();ui.toast('已删除 '+entry.name);return {deleted:true,path:entry.path};
