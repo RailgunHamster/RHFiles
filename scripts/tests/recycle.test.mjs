@@ -37,7 +37,7 @@ function operations(confirmations=[true,true],overrides={}){
   const c=context({Intl,_lang:'zh',G:{dualOn:false,tabs:[pane],rpTabs:[]},getTab:()=>pane,fmtSize:String,document:{getElementById:()=>null},showNotice:()=>{},
     call:async(name,args)=>{calls.push({name,args});if(name==='recycle_bin_prepare_delete')return {planId:'one-use',count:args.ids.length,names:['owned.txt']};return {completed:[],skipped:[],failed:[]};},
     showConfirmDialog:async config=>{dialogs.push(config);return confirmations.shift();},...overrides});
-  load(c,'recycle.js',['RECYCLE_ROOT','RECYCLE_COPY','recycleBusy','isRecyclePath','recycleRequireLocation','recyclePane','recycleModel','recycleSelectedIds','recycleViewItems','recycleVisibleItems','recycleEntry','recycleRebuild','recycleText','recycleDelete','recycleRestore','recycleSetSelection','recycleSetQuery','recycleSetSort']);
+  load(c,'recycle.js',['RECYCLE_ROOT','RECYCLE_COPY','recycleBusy','isRecyclePath','parseRecycleDevice','makeRemoteRecyclePath','recycleLocationLabel','recycleRequireLocation','recyclePane','recycleModel','recycleSelectedIds','recycleViewItems','recycleVisibleItems','recycleEntry','recycleRebuild','recycleText','recycleDelete','recycleRestore','recycleSetSelection','recycleSetQuery','recycleSetSort']);
   c.recyclePaint=()=>{};c.recyclePaintAll=()=>{};c.recycleViewState=()=>({});
   c.recycleRunOperation=async(ids,restore,keepBoth,plan)=>{calls.push({name:'run',args:{ids:[...ids],restore,keepBoth,plan}});};
   c.state=c.recycleModel(pane);c.pane=pane;
@@ -164,4 +164,33 @@ test('Virtual IDs never reach filesystem, shell or transfer calls, even when nes
   for(const [command,args]of [['open_file',{path:'recycle://id'}],['copy_files',{paths:['C:\\ok','recycle://id'],destination:'D:\\target'}],['file_operation',{nested:{destination:'recycle://'}}]])await assert.rejects(c.call(command,args),/Restore/);
   assert.equal(forwarded.length,0);await c.call('db_add_bookmark',{path:'recycle://'});assert.equal(forwarded.length,1);
   await c.call('write_text_file',{path:'C:\\note.txt',content:'recycle:// is a virtual location'});assert.equal(forwarded.length,2,'Text contents are not mistaken for paths');
+});
+
+test('Remote device Recycle Bin enforces write and delete permissions and routes via deviceBrowser.fs',async()=>{
+  const group='a'.repeat(64),peer='b'.repeat(64);
+  const remotePath=`recycle://device/${group}/${peer}`;
+  const fsCalls=[];
+  const {c}=operations([true,true],{
+    deviceBrowser:{
+      name:()=>'WorkPC',
+      fs:async(action,path,extra)=>{
+        fsCalls.push({action,path,extra});
+        if(action==='recycle_list')return {items:[item('0123456789abcdef','remote.txt',{originalPath:'/Files/remote.txt',originalFolder:'/Files'})],total:1,truncated:false};
+        if(action==='capabilities')return {permissions:{write:true,delete:false}};
+        if(action==='recycle_prepare_delete')return {planId:'remote-plan',count:1,names:['remote.txt']};
+        return {completed:[],skipped:[],failed:[]};
+      },
+    },
+  });
+  load(c,'recycle.js',['recycleRefresh']);
+  c.pane.path=remotePath;
+  assert.equal(c.recycleLocationLabel(remotePath),'WorkPC · 回收站');
+  await c.recycleRefresh(c.pane);
+  assert.deepEqual(fsCalls.map(x=>x.action),['recycle_list','capabilities']);
+  assert.equal(c.state.permissions.write,true);
+  assert.equal(c.state.permissions.delete,false);
+  // Without delete permission, recycleDelete stops before calling prepare_delete.
+  c.recycleSetSelection(['0123456789abcdef'],'replace',c.pane);
+  await c.recycleDelete(false,c.pane);
+  assert.equal(fsCalls.some(x=>x.action==='recycle_prepare_delete'),false);
 });

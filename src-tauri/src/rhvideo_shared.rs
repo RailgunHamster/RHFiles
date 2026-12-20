@@ -133,7 +133,7 @@ pub(super) async fn request(app: AppHandle, action: &str, args: Value) -> Result
             let mut response = request.send().await.map_err(network_error)?;
             let status = response.status().as_u16();
             if response.status() == StatusCode::UNAUTHORIZED {
-                expire_login(&session);
+                expire_login(&session, false);
                 #[cfg(windows)]
                 {
                     let generation = session.generation;

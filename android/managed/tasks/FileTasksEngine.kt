@@ -158,6 +158,15 @@ object FileTasks {
     val paths=j.args.optJSONArray("sources") ?: JSONArray()
     val sources=(0 until paths.length()).map {paths.getString(it)}.distinct()
     val destination=j.args.optString("destination")
+    if(j.op=="delete"&&sources.any{storage.isRemote(it)&&storage.remote.isRhFiles(it)}) {
+      require(!j.args.optBoolean("permanent",false)){"RHFiles 设备不支持直接彻底删除，请先移入对方回收站，再在对方回收站中永久删除"}
+      require(sources.all{storage.isRemote(it)&&storage.remote.isRhFiles(it)}&&storage.remote.canRecycle(sources)){"目标设备不支持回收站或未授予删除权限，文件已保留"}
+      j.files=sources.size.toLong();j.state="running"
+      storage.remote.recycleMany(sources,j.args.optJSONObject("revisions")?:JSONObject(),{checkpoint(j)},
+        {path->j.current=path;j.completed.add(path);j.done++;persist(context,j)},
+        {path,message->j.current=path;j.failures.add(path to message);persist(context,j)})
+      return
+    }
     if(j.op=="delete"&&!j.args.optBoolean("permanent",true)) {
       require(sources.isNotEmpty()&&sources.all{storage.isRemote(it)}&&storage.remote.canRecycle(sources)){"此位置不支持回收站，文件已保留"}
       j.files=sources.size.toLong();j.state="running"

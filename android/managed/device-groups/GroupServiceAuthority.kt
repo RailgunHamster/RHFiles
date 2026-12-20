@@ -27,4 +27,5 @@ internal object GroupServiceNative {
   external fun state():String
   external fun advertise():String
   external fun stop():String
+  external fun setRecycleBinAccess(enabled:Boolean):String
 }

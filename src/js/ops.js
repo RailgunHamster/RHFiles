@@ -164,6 +164,12 @@ async function deleteSelectedPermanently(isRight) {
   const sel = getSelectedPaths(isRight);
   if (archiveSelectionIsReadOnly(sel)) return;
   if (!sel.length || _deleteRequestActive) return;
+  if (sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path))) {
+    showNotice(String(_lang || '').startsWith('zh')
+      ? 'RHFiles 设备不支持直接彻底删除；请先使用「删除」移入对方回收站，再在对方回收站中永久删除。'
+      : 'RHFiles devices do not support direct permanent deletion. Use Delete to move items to the device’s Recycle Bin, then delete them there.');
+    return;
+  }
   _deleteRequestActive = true;
   const message = sel.length === 1
     ? t('confirm.permanentDeleteItem', {name: sel[0].name})
@@ -1951,7 +1957,7 @@ function showContextMenu(x, y, isRight) {
     { label: t('ctx.rename'), icon:"rename", shortcut:"F2", action: () => renamePrompt(isRight), disabled: !singleSelection },
     { label: t('ctx.batchRename'), icon:"batch", action: () => openBatchRename(isRight), hidden: sel.length < 2 },
     { label: t('ctx.delete'), icon:"delete", shortcut:"Del", action: () => deleteSelected(isRight), disabled: !hasSelection },
-    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: !hasSelection },
+    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: !hasSelection, hidden: sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path)) },
     { label: t('ctx.addTag'), icon:"tag", action: () => openTagDialog(isRight), disabled: !hasSelection },
     { label: "-", action: null },
     { label: sel.length > 1 ? t('ctx.copyPaths', {count: sel.length}) : t('ctx.copyPath'), icon:"path", shortcut:"Ctrl+Shift+C", action: () => copySelectedPaths(isRight), disabled: !hasSelection },

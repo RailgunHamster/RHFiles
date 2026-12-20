@@ -20,6 +20,8 @@ pub(crate) fn supported(path: &str) -> bool {
         "/api/v1/recycle-checked"
             | "/api/v1/recycle-batch-checked"
             | "/api/v1/recycle-restore"
+            | "/api/v1/recycle-bin/restore"
+            | "/api/v1/recycle-bin/delete"
             | "/api/v1/delete-checked"
             | "/api/v1/rename-checked"
             | "/api/v1/mkdir"

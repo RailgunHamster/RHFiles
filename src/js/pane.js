@@ -770,7 +770,7 @@ async function rpNavigateTo(path, pushHistory) {
   const navigationToken = ++_rpNavigationToken;
   if (pushHistory === undefined) pushHistory = true;
   path = normalizeWindowsPathInput(path);
-  if(typeof isRecyclePath==='function'&&isRecyclePath(path))return navigateRecycleLocation(pane,pushHistory,true);
+  if(typeof isRecyclePath==='function'&&isRecyclePath(path))return navigateRecycleLocation(pane,pushHistory,true,path);
   if (!(pane.entries || []).length) renderNavigationLoading(path, true);
   try {
     if(IS_MAC&&networkLocations.isMacSmbPath(path)){

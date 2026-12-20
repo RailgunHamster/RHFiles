@@ -214,6 +214,7 @@ const api = (() => {
     serverValidateShare: args => nativeCall('fileServer.validateShare',args),
     serverStart: args => nativeCall('fileServer.start',args),
     serverStartOnLaunch: roots => nativeCall('fileServer.startOnLaunch',{roots}),
+    serverSetRecycleBinAccess: enabled => nativeCall('fileServer.setRecycleBinAccess',{enabled:!!enabled}),
     serverStop: () => nativeCall('fileServer.stop'),
 
     // Diagnostics

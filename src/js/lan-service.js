@@ -62,6 +62,11 @@ const lanService=(()=>{
       actions.append(button(text('复制 HTTPS 公共证书','Copy HTTPS public certificate'),safe(()=>copy(status.certificatePem)),'certificate.copy'),button(text('停止共享','Stop sharing'),safe(async()=>{await call('lan_service_stop',{});await mount(host); }),'stop'));
       card.append(el('p','settings-card-description',text('仅设备组内已授权的设备可以访问，包含 WebDAV；旧独立配对及专用账号不再有效。','Only authorized device-group members can access files, including WebDAV. Old independent pairings and app credentials are no longer valid.')));
     }
+    const recycleCard=el('div','settings-card'),recycleToggle=input(text('开放本机回收站访问（默认开启）','Allow remote access to Recycle Bin (enabled by default)'),model.config.shareRecycleBin!==false,'checkbox');
+    recycleCard.append(el('h3','settings-card-title',text('远程回收站','Remote Recycle Bin')),recycleToggle.row,
+      el('p','settings-card-description',text('允许同设备组已授权成员浏览本机共享范围内的回收站项目；恢复需要写入权限，永久删除或清空需要删除权限。开关更改后立即生效并自动保存。','Allow authorized device-group members to view Recycle Bin items inside your shared folders. Restoring requires write permission; permanent deletion or emptying requires delete permission. Changes apply immediately and save automatically.')),
+      autosave({enabled:recycleToggle.field},value=>call('lan_service_recycle_bin_access',value),'recycleBinAccess'));
+    card.append(recycleCard);
     const startup=el('div','settings-card'),restore=input(text('启动 RHFiles 时恢复文件服务','Restore file service when RHFiles starts'),model.config.autoStart,'checkbox'),login=input(text('Windows 登录后在托盘自动启动','Start in tray after Windows login'),model.startup?.loginEnabled,'checkbox');
     startup.append(el('h3','settings-card-title',text('自动启动','Automatic startup')),restore.row);
     if(model.startup?.supported)startup.append(login.row);

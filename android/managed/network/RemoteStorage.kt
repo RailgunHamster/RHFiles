@@ -495,14 +495,19 @@ class RemoteStorage(private val context: Context, private val credentialKey: (()
       val l=location(path)
       require(!isRhFilesRoot(path)&&l.relative.isNotEmpty()){"不能删除共享入口"}
       if(l.c.getString("type")!="rhfiles")false else checked.getOrPut(l.id){
-        val cap=RhFilesConnection(l.c).capabilities();require(cap.getJSONObject("permissions").optBoolean("delete")){"电脑端未授予删除权限"};cap.optBoolean("recycleBin")
+        val cap=RhFilesConnection(l.c).capabilities();require(cap.getJSONObject("permissions").optBoolean("delete")){"设备组未授予删除权限"}
+        require(cap.optBoolean("recycleBin")){"对方文件服务版本较旧，尚不支持回收站，请更新对方 RHFiles；文件已保留"}
+        true
       }
     }
   }
   fun recycleMany(paths:List<String>,revisions:JSONObject,check:()->Unit,completed:(String)->Unit,failed:(String,String)->Unit) {
     require(paths.size<=1000){"删除数量过多"}
-    val grouped=paths.groupBy{location(it).id}
-    for((_,sources)in grouped)for(chunk in sources.chunked(32)){
+    val grouped=paths.distinct().groupBy{location(it).id}
+    for((_,rawSources)in grouped){
+      val rels=rawSources.associateWith{"/"+location(it).relative.trimEnd('/')}
+      val sources=rawSources.filter{p->val r=rels.getValue(p);rawSources.none{other->other!=p&&r.startsWith(rels.getValue(other)+"/")}}
+      for(chunk in sources.chunked(32)){
       check();val config=location(chunk.first()).c
       require(config.getString("type")=="rhfiles"&&chunk.none{isRhFilesRoot(it)}){"不能回收此位置，文件已保留"}
       val byRelative=chunk.associateBy{"/"+location(it).relative}
@@ -513,6 +518,26 @@ class RemoteStorage(private val context: Context, private val credentialKey: (()
       for(i in 0 until errors.length()){val item=errors.getJSONObject(i);val relative=item.getString("path");require(seen.add(relative)&&byRelative.containsKey(relative)){"远端回收结果不匹配"};failed(byRelative.getValue(relative),item.getString("message"))}
       for((relative,path)in byRelative)if(relative !in seen)failed(path,"操作结果未确认，已停止；未重复发送")
       if(errors.length()>0||seen.size!=chunk.size)return
+      }
     }
   }
+  private fun rhFilesConfig(id:String):JSONObject {
+    val c=config(id)
+    require(c.optString("type")=="rhfiles"){"仅 RHFiles 设备支持远程回收站"}
+    return c
+  }
+  fun rhFilesRecycleBinList(id:String):JSONObject {
+    val client=RhFilesConnection(rhFilesConfig(id))
+    val snapshot=client.recycleBinList()
+    val permissions=runCatching{client.capabilities().optJSONObject("permissions")}.getOrNull()?:JSONObject()
+    return snapshot.put("permissions",permissions)
+  }
+  fun rhFilesRecycleBinRestore(id:String,ids:List<String>,policy:String):JSONObject =
+    RhFilesConnection(rhFilesConfig(id)).recycleBinRestore(ids,policy)
+  fun rhFilesRecycleBinPrepareDelete(id:String,ids:List<String>):JSONObject =
+    RhFilesConnection(rhFilesConfig(id)).recycleBinPrepareDelete(ids)
+  fun rhFilesRecycleBinDelete(id:String,planId:String,confirmed:Boolean):JSONObject =
+    RhFilesConnection(rhFilesConfig(id)).recycleBinDelete(planId,confirmed)
+  fun rhFilesRecycleBinDiscardPlan(id:String,planId:String) =
+    RhFilesConnection(rhFilesConfig(id)).recycleBinDiscardPlan(planId)
 }

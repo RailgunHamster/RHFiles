@@ -1061,7 +1061,7 @@
     if(currentDirectory()&&!blocked()&&!state.busy&&!state.staleError)options.unshift(action('新建','folder',newMenu));
     if(paneHost())options.unshift({...action('分屏布局','layoutColumns',()=>paneHost().openLayout(window)),id:'pane-layout'});
     if (isList()) options.unshift(action('显示方式','grid',viewMenu), action('排序','sort',sortMenu), ...((state.route.screen==='library'&&!state.route.folder&&state.route.category!=='recent')?[]:[action('全选','copy',()=>{ state.selected = new Set(currentEntries().map(e=>e.path)); paintSelection(); })]));
-    if (currentDirectory()) {const path=currentDirectory();const root=rootFor(path);options.unshift(action('媒体瀑布流预览（含子文件夹）','waterfall',()=>openWaterfall(path)),action('分析当前文件夹','chart',()=>go({screen:'tool',tool:'usage',path})),action(state.favorites.some(e=>e.path===path)?'取消收藏此文件夹':'收藏此文件夹','star',()=>favorite({path,name:state.route.label||folderDisplayName(path),isDir:true})));if(root?.protocol==='rhfiles'||(path.startsWith('remote://')&&mobileList.sharedDriveLetters(deviceRootEntries.get(root?.path||'')).length))options.unshift(action('跳转电脑路径','computer',()=>promptDeviceWindowsPath(root?.path)));if(state.route.screen==='library')options.unshift(action('打开实际文件夹','folder',()=>go(folderRoute(path))));}
+    if (currentDirectory()) {const path=currentDirectory();const root=rootFor(path);options.unshift(action('媒体瀑布流预览（含子文件夹）','waterfall',()=>openWaterfall(path)),action('分析当前文件夹','chart',()=>go({screen:'tool',tool:'usage',path})),action(state.favorites.some(e=>e.path===path)?'取消收藏此文件夹':'收藏此文件夹','star',()=>favorite({path,name:state.route.label||folderDisplayName(path),isDir:true})));if(root?.protocol==='rhfiles'||(path.startsWith('remote://')&&mobileList.sharedDriveLetters(deviceRootEntries.get(root?.path||'')).length)){const remoteId=path.replace(/^remote:\/\//,'').split('/')[0];if(remoteId)options.unshift(action('打开对方回收站','trash',()=>go({screen:'tool',tool:'trash',remoteId,remoteName:root?.label||remoteId})));options.unshift(action('跳转电脑路径','computer',()=>promptDeviceWindowsPath(root?.path)));}if(state.route.screen==='library')options.unshift(action('打开实际文件夹','folder',()=>go(folderRoute(path))));}
     ui.openSheet('更多选项', options);
   }
   async function runSearch(query) {
@@ -1178,11 +1178,19 @@
     return [];
   }
   function serverAutoStart(){return {enabled:saved('rhfiles.phoneFileShareAutoStart','0')==='1'};}
+  function paintServerRecycleAccess(enabled){
+    const btn=$('btn-server-recycle-access');if(!btn)return;
+    const on=enabled!==false;
+    btn.textContent='开放本机回收站访问：'+(on?'开':'关');
+    btn.setAttribute('aria-pressed',String(on));
+  }
   function paintServerAutoStart(){
     const enabled=serverAutoStart().enabled;
     $('file-server-startup-settings').hidden=!api.nativeAvailable();
     $('btn-server-auto-start').textContent='启动 RHFiles 时自动共享：'+(enabled?'开':'关');
     $('btn-server-auto-start').setAttribute('aria-pressed',String(enabled));
+    paintServerRecycleAccess(state.server?.shareRecycleBin);
+    if(api.nativeAvailable())api.serverStatus().then(server=>{state.server=server;paintServerRecycleAccess(server?.shareRecycleBin);}).catch(()=>{});
   }
   function setServerAutoStart(enabled){
     cache('rhfiles.phoneFileShareAutoStart',enabled?'1':'0');
@@ -1447,6 +1455,12 @@
     on('btn-clear-logs',async()=>{await api.clearLogs();await refreshLogs();});
     on('btn-server-toggle',()=>RHFilesAPI.invoke(state.server?.running?'fileServer.stop':'fileServer.start'));
     on('btn-server-auto-start',()=>RHFilesAPI.invoke('fileServer.autoStart.set',{enabled:!serverAutoStart().enabled}));
+    if($('btn-server-recycle-access'))on('btn-server-recycle-access',async()=>{
+      const next=!(state.server?.shareRecycleBin!==false);
+      state.server=await api.serverSetRecycleBinAccess(next);
+      paintServerRecycleAccess(state.server?.shareRecycleBin);
+      ui.toast(next?'已开放本机回收站访问':'已关闭本机回收站访问');
+    });
     on('btn-server-roots',()=>RHFilesAPI.invoke('fileServer.roots'));
     on('btn-server-groups',()=>RHFilesAPI.invoke('settings.open',{section:'storage'}));
     window.addEventListener('rhfiles-file-server-open',()=>go({screen:'tool',tool:'server'}).catch(error));

@@ -88,9 +88,10 @@ impl Service {
         shares: &[ShareConfig],
         port: u16,
         protected: &[PathBuf],
+        share_recycle_bin: bool,
     ) -> Result<(Self, Status), String> {
         let factory = PROVIDER.factory()?;
-        let config=serde_json::to_vec(&json!({"data":data,"shares":shares,"bind":format!("0.0.0.0:{port}"),"protected":protected})).map_err(|e|e.to_string())?;
+        let config=serde_json::to_vec(&json!({"data":data,"shares":shares,"bind":format!("0.0.0.0:{port}"),"protected":protected,"shareRecycleBin":share_recycle_bin})).map_err(|e|e.to_string())?;
         let record = DesktopServiceStart {
             config: Bytes::from(config.as_slice()),
             authority: Some(group_factory),
@@ -151,5 +152,9 @@ impl Service {
     }
     pub fn webdav_diagnostics(&self) -> Result<Vec<Value>, String> {
         self.0.call("diagnostics", Value::Null)
+    }
+    pub fn set_recycle_bin_access(&self, enabled: bool) -> Result<(), String> {
+        self.0
+            .call("recycle-bin-access", json!({"enabled": enabled}))
     }
 }

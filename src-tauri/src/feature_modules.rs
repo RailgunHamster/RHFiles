@@ -121,6 +121,7 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::lan_service::lan_service_start,
             crate::lan_service::lan_service_stop,
             crate::lan_service::lan_service_startup,
+            crate::lan_service::lan_service_recycle_bin_access,
             crate::lan_service::lan_service_drives,
         ],
         "file-viewer" => [

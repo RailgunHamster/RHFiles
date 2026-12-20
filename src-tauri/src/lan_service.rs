@@ -95,6 +95,10 @@ pub(crate) fn group_invitation(id: &str, can_invite: bool) -> Result<serde_json:
         .map_err(|e| e.to_string())
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
@@ -104,6 +108,8 @@ pub struct Config {
     port: u16,
     #[serde(default)]
     auto_start: bool,
+    #[serde(default = "default_true")]
+    share_recycle_bin: bool,
     #[serde(default, rename="newDevicePermissions", skip_serializing)]
     _retired_device_permissions: Option<serde_json::Value>,
 }
@@ -116,6 +122,7 @@ impl Default for Config {
             shares: vec![],
             port: port(),
             auto_start: false,
+            share_recycle_bin: true,
             _retired_device_permissions: None,
         }
     }
@@ -154,7 +161,8 @@ fn start(mut config: Config) -> Result<rhfiles_service::Status, String> {
     // a listener must not overwrite a concurrent autosave or old clients' defaults.
     let saved = read_config(&directory)?;
     config.auto_start = saved.auto_start;
-    let (running,_) = Service::start(&directory, &config.shares, config.port, &[crate::profile::user_root()?])?;
+    config.share_recycle_bin = saved.share_recycle_bin;
+    let (running,_) = Service::start(&directory, &config.shares, config.port, &[crate::profile::user_root()?], config.share_recycle_bin)?;
     save_config(&directory, &config)?;
     *STARTUP_ERROR.lock().map_err(|_|"服务状态不可用")?=None;
     if let Err(error)=crate::webdav_compat::restore(&running){*STARTUP_ERROR.lock().map_err(|_|"服务状态不可用")?=Some(format!("WebDAV 兼容入口恢复失败；设备组服务不受影响：{error}"));}
@@ -243,6 +251,22 @@ pub async fn lan_service_startup(auto_start: bool, login: bool) -> Result<(), St
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub async fn lan_service_recycle_bin_access(enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = slot().lock().map_err(|_| "服务状态不可用")?;
+        let directory = directory()?;
+        let mut config = read_config(&directory)?;
+        config.share_recycle_bin = enabled;
+        save_config(&directory, &config)?;
+        if let Some(service) = guard.as_ref() {
+            service.set_recycle_bin_access(enabled)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn lan_service_stop() -> Result<(), String> {
     slot().lock().map_err(|_| "服务状态不可用")?.take();
     Ok(())
@@ -288,8 +312,12 @@ mod tests {
         let config: Config = serde_json::from_str(r#"{"shares":[]}"#).unwrap();
         assert_eq!(config.port, 39128);
         assert!(!config.auto_start);
+        assert!(config.share_recycle_bin);
         assert!(!serde_json::to_value(&config).unwrap().as_object().unwrap().contains_key("newDevicePermissions"));
         assert_eq!(Config::default().port, 39128);
+        assert!(Config::default().share_recycle_bin);
+        let disabled: Config = serde_json::from_str(r#"{"shares":[],"shareRecycleBin":false}"#).unwrap();
+        assert!(!disabled.share_recycle_bin);
         assert!(serde_json::from_str::<Config>(r#"{"autoStart":true,"oops":1}"#).is_err());
     }
     #[test]

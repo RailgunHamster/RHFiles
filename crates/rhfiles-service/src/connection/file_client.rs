@@ -156,6 +156,11 @@ pub enum FileRequest {
     Recycle { path: String, revision: String },
     RecycleBatch { entries: Vec<(String, Option<String>)> },
     RestoreRecycle { receipt: String },
+    RecycleBinList,
+    RecycleBinRestore { ids: Vec<String>, policy: String },
+    RecycleBinPrepareDelete { ids: Vec<String> },
+    RecycleBinDelete { plan_id: String, confirmed: bool },
+    RecycleBinDiscardPlan { plan_id: String },
     CheckedMutation { path:String, destination:Option<String>, revision:String, target_revision:Option<String> },
     UploadCreate {
         path: String,
@@ -177,7 +182,32 @@ pub enum FileRequest {
 impl FileRequest {
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Capabilities | Self::WindowsAccessCredential => Ok(()),
+            Self::Capabilities | Self::WindowsAccessCredential | Self::RecycleBinList => Ok(()),
+            Self::RecycleBinRestore { ids, policy } => {
+                crate::recycle::validate_ids(ids).map_err(|e| format!("[{}] {}", e.code, e.message))?;
+                if !matches!(policy.as_str(), "skip" | "keepBoth") {
+                    return Err("[invalid_request] 回收站恢复策略无效".into());
+                }
+                Ok(())
+            }
+            Self::RecycleBinPrepareDelete { ids } => {
+                crate::recycle::validate_ids(ids).map_err(|e| format!("[{}] {}", e.code, e.message))
+            }
+            Self::RecycleBinDelete { plan_id, confirmed } => {
+                if !confirmed {
+                    return Err("[confirmation_required] 永久删除回收站项目需要明确确认".into());
+                }
+                if plan_id.is_empty() || plan_id.len() > 128 {
+                    return Err("[invalid_request] 清理计划标识无效".into());
+                }
+                Ok(())
+            }
+            Self::RecycleBinDiscardPlan { plan_id } => {
+                if plan_id.is_empty() || plan_id.len() > 128 {
+                    return Err("[invalid_request] 清理计划标识无效".into());
+                }
+                Ok(())
+            }
             Self::RestoreRecycle { receipt } => {
                 if receipt.len()!=43||!receipt.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c)){return Err("[invalid_request] 回收站撤销标识无效".into());}
                 Ok(())
@@ -291,6 +321,11 @@ impl FileRequest {
             Self::Recycle { .. } => "recycle",
             Self::RecycleBatch { .. } => "recycle.batch",
             Self::RestoreRecycle { .. } => "recycle.restore",
+            Self::RecycleBinList => "recycle.bin.list",
+            Self::RecycleBinRestore { .. } => "recycle.bin.restore",
+            Self::RecycleBinPrepareDelete { .. } => "recycle.bin.prepare_delete",
+            Self::RecycleBinDelete { .. } => "recycle.bin.delete",
+            Self::RecycleBinDiscardPlan { .. } => "recycle.bin.discard_plan",
             Self::CheckedMutation {destination,..} => if destination.is_some(){"rename.checked"}else{"delete.checked"},
             Self::UploadCreate { .. } => "upload.create",
             Self::UploadStatus { .. } => "upload.status",
@@ -308,10 +343,11 @@ impl FileRequest {
                 | Self::ContentChecked { .. }
                 | Self::Thumbnail { .. }
                 | Self::UploadStatus { .. }
+                | Self::RecycleBinList
         )
     }
     fn tracked_mutation(&self) -> bool {
-        matches!(self,Self::Recycle{..}|Self::RecycleBatch{..}|Self::RestoreRecycle{..}|Self::CheckedMutation{..}|Self::Delete{..}|Self::Copy{..}|Self::Rename{..}|Self::Mkdir{..})
+        matches!(self,Self::Recycle{..}|Self::RecycleBatch{..}|Self::RestoreRecycle{..}|Self::RecycleBinRestore{..}|Self::RecycleBinDelete{..}|Self::CheckedMutation{..}|Self::Delete{..}|Self::Copy{..}|Self::Rename{..}|Self::Mkdir{..})
     }
     fn build(&self, route: &Route) -> Result<RequestBuilder, String> {
         let (method, endpoint) = match self {
@@ -328,6 +364,11 @@ impl FileRequest {
             Self::Recycle { .. } => (Method::POST, "recycle-checked".into()),
             Self::RecycleBatch { .. } => (Method::POST, "recycle-batch-checked".into()),
             Self::RestoreRecycle { .. } => (Method::POST, "recycle-restore".into()),
+            Self::RecycleBinList => (Method::GET, "recycle-bin/list".into()),
+            Self::RecycleBinRestore { .. } => (Method::POST, "recycle-bin/restore".into()),
+            Self::RecycleBinPrepareDelete { .. } => (Method::POST, "recycle-bin/prepare-delete".into()),
+            Self::RecycleBinDelete { .. } => (Method::POST, "recycle-bin/delete".into()),
+            Self::RecycleBinDiscardPlan { .. } => (Method::POST, "recycle-bin/discard-plan".into()),
             Self::CheckedMutation {destination,..} => (Method::POST,if destination.is_some(){"rename-checked"}else{"delete-checked"}.into()),
             Self::UploadCreate { .. } => (Method::POST, "uploads".into()),
             Self::UploadStatus { id }
@@ -458,7 +499,19 @@ impl FileRequest {
                     .header("Content-Type", "application/offset+octet-stream")
                     .body(bytes.clone());
             }
-            Self::Capabilities | Self::WindowsAccessCredential => {}
+            Self::Capabilities | Self::WindowsAccessCredential | Self::RecycleBinList => {}
+            Self::RecycleBinRestore { ids, policy } => {
+                request = request.json(&json!({"ids":ids,"policy":policy}));
+            }
+            Self::RecycleBinPrepareDelete { ids } => {
+                request = request.json(&json!({"ids":ids}));
+            }
+            Self::RecycleBinDelete { plan_id, confirmed } => {
+                request = request.json(&json!({"planId":plan_id,"confirmed":confirmed}));
+            }
+            Self::RecycleBinDiscardPlan { plan_id } => {
+                request = request.json(&json!({"planId":plan_id}));
+            }
             Self::CheckedMutation {path,destination,revision,target_revision} => {
                 request=request.json(&json!({"path":path,"destination":destination,"revision":revision,"targetRevision":target_revision}));
             }
@@ -1014,6 +1067,48 @@ impl Connector {
                             Some("compatibility_disabled")=>return Err("[compatibility_unavailable] 对方已关闭 Windows HTTPS 兼容入口".into()),
                             _=>{}
                         }
+                    }
+                } else if matches!(
+                    operation,
+                    FileRequest::RecycleBinList
+                        | FileRequest::RecycleBinRestore { .. }
+                        | FileRequest::RecycleBinPrepareDelete { .. }
+                        | FileRequest::RecycleBinDelete { .. }
+                        | FileRequest::RecycleBinDiscardPlan { .. }
+                ) {
+                    if let Ok(body) = (FileResponse {
+                        response,
+                        lease: lease.clone(),
+                    })
+                    .json(8192)
+                    .await
+                    {
+                        match body["error"]["code"].as_str() {
+                            Some("recycle_bin_disabled") => {
+                                return Err("[recycle_bin_disabled] 对方未开放远程回收站访问".into());
+                            }
+                            Some("forbidden") => {
+                                return Err("[forbidden] 设备组未授予此回收站操作权限".into());
+                            }
+                            Some("conflict") => {
+                                return Err(format!(
+                                    "[conflict] {}",
+                                    body["error"]["message"]
+                                        .as_str()
+                                        .unwrap_or("回收站项目已变化，请刷新后重试")
+                                ));
+                            }
+                            Some("expired") => {
+                                return Err("[expired] 清理计划已过期，请刷新回收站并重新确认".into());
+                            }
+                            _ => {}
+                        }
+                    }
+                    if status.as_u16() == 404 && matches!(operation, FileRequest::RecycleBinList) {
+                        return Err(
+                            "[server_upgrade_required] 对方文件服务版本较旧，请更新对方 RHFiles 后再访问回收站"
+                                .into(),
+                        );
                     }
                 }
                 return Err(format!(

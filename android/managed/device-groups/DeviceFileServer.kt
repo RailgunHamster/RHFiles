@@ -23,7 +23,15 @@ internal object DeviceFileServer {
     require(!value.has("error")){value.optString("error","文件服务失败")}
     return value.getJSONObject("result")
   }
+  private fun prefs(context:Context)=context.applicationContext.getSharedPreferences("phone-file-server-v1",Context.MODE_PRIVATE)
+  fun shareRecycleBin(context:Context)=prefs(context).getBoolean("shareRecycleBin",true)
+  @Synchronized fun setRecycleBinAccess(context:Context,enabled:Boolean):JSONObject {
+    require(prefs(context).edit().putBoolean("shareRecycleBin",enabled).commit()){"无法保存回收站开放设置"}
+    if(state().optBoolean("running"))decoded(GroupServiceNative.setRecycleBinAccess(enabled))
+    return state(context)
+  }
   @Synchronized fun state()=decoded(GroupServiceNative.state()).put("announcementError",announcementError?:JSONObject.NULL)
+  @Synchronized fun state(context:Context)=state().put("shareRecycleBin",shareRecycleBin(context))
   @Synchronized fun membershipChanged(){try{decoded(GroupServiceNative.advertise());announcementError=null;if(state().optBoolean("running"))DeviceGroups.publishServiceRecords()}catch(error:Exception){announcementError=error.message?:"文件服务地址尚未发布，请停止后重新启动服务"}}
   fun validateShare(storage:NativeStorage,root:JSONObject):JSONObject {
     val path=root.getString("path")
@@ -55,7 +63,8 @@ internal object DeviceFileServer {
     }
     val port=args.optInt("port",39128);require(port in 1024..65535){"端口必须在 1024–65535 之间"}
     DeviceGroups.install(context)
-    val config=JSONObject().put("directory",File(context.filesDir,"group-file-service-v1").path).put("shares",shares).put("port",port)
+    val shareRecycleBin=if(args.has("shareRecycleBin"))args.optBoolean("shareRecycleBin",true)else shareRecycleBin(context)
+    val config=JSONObject().put("directory",File(context.filesDir,"group-file-service-v1").path).put("shares",shares).put("port",port).put("shareRecycleBin",shareRecycleBin)
     val result=decoded(GroupServiceNative.start(config.toString(),GroupServiceAuthority()))
     announcementError=null
     val session=++generation

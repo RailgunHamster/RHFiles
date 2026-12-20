@@ -187,6 +187,50 @@ pub async fn device_fs(action: String, args: Value) -> Result<Value, String> {
                 .json(65536)
                 .await
         }
+        "recycle_list" => {
+            request(&path, FileRequest::RecycleBinList)
+                .await?
+                .json(16 * 1024 * 1024)
+                .await
+        }
+        "recycle_restore" => {
+            let ids = args["ids"]
+                .as_array()
+                .ok_or("[invalid_request] 缺少回收站项目列表")?
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned).ok_or("[invalid_request] 回收站项目标识无效".to_string()))
+                .collect::<Result<Vec<_>, String>>()?;
+            let policy = args["policy"].as_str().unwrap_or("skip").to_owned();
+            request(&path, FileRequest::RecycleBinRestore { ids, policy })
+                .await?
+                .json(8 * 1024 * 1024)
+                .await
+        }
+        "recycle_prepare_delete" => {
+            let ids = args["ids"]
+                .as_array()
+                .ok_or("[invalid_request] 缺少回收站项目列表")?
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned).ok_or("[invalid_request] 回收站项目标识无效".to_string()))
+                .collect::<Result<Vec<_>, String>>()?;
+            request(&path, FileRequest::RecycleBinPrepareDelete { ids })
+                .await?
+                .json(65536)
+                .await
+        }
+        "recycle_delete" => {
+            let plan_id = text(&args, "planId")?.to_owned();
+            let confirmed = args["confirmed"].as_bool().unwrap_or(false);
+            request(&path, FileRequest::RecycleBinDelete { plan_id, confirmed })
+                .await?
+                .json(8 * 1024 * 1024)
+                .await
+        }
+        "recycle_discard_plan" => {
+            let plan_id = text(&args, "planId")?.to_owned();
+            request(&path, FileRequest::RecycleBinDiscardPlan { plan_id }).await?;
+            Ok(Value::Null)
+        }
         "search" => {
             let query = text(&args, "query")?;
             if query.len() > 512 {

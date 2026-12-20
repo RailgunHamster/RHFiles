@@ -300,7 +300,8 @@ async fn recycle_checks_permissions_revision_and_share_boundaries_before_touchin
         let f=Fixture::new(false,permitted).await;
         let file=f.share.join("recycle-keep.txt");std::fs::write(&file,b"preserve").unwrap();
         let caps:Value=f.request("GET","/api/v1/capabilities").send().await.unwrap().json().await.unwrap();
-        assert_eq!(caps["recycleBin"],cfg!(windows));
+        assert_eq!(caps["recycleBin"],true);
+        assert_eq!(caps["recycleBinAccess"],true);
         let response=f.request("POST","/api/v1/recycle-checked").json(&json!({"path":"/Files/recycle-keep.txt","revision":"stale"})).send().await.unwrap();
         assert_eq!(response.status(),if permitted{409}else{403});
         assert_eq!(std::fs::read(&file).unwrap(),b"preserve");
@@ -311,6 +312,145 @@ async fn recycle_checks_permissions_revision_and_share_boundaries_before_touchin
         let response=f.request("POST","/api/v1/recycle-checked").json(&json!({"path":"/Files/recycle-keep.txt","revision":""})).send().await.unwrap();
         assert_eq!(response.status(),400);assert!(file.exists());
     }
+}
+
+#[tokio::test]
+async fn remote_recycle_bin_scopes_to_shares_enforces_toggle_and_permissions() {
+    let f = Fixture::new(true, true).await;
+    let folder = f.share.join("recycle-scope-dir");
+    std::fs::create_dir_all(folder.join("nested")).unwrap();
+    std::fs::write(folder.join("nested/data.txt"), b"remote-bin-data").unwrap();
+    let keep_file = f.share.join("restore-me.txt");
+    std::fs::write(&keep_file, b"restore-content").unwrap();
+
+    // Recycle both items through batch-recycle.
+    let batch = f
+        .request("POST", "/api/v1/recycle-batch-checked")
+        .json(&json!({"entries":[{"path":"/Files/recycle-scope-dir"},{"path":"/Files/restore-me.txt"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(batch.status(), 200);
+    assert!(!folder.exists() && !keep_file.exists());
+
+    // Default toggle is enabled; list returns ONLY virtual paths under /Files.
+    let list_resp = f.request("GET", "/api/v1/recycle-bin/list").send().await.unwrap();
+    assert_eq!(list_resp.status(), 200);
+    let snap: Value = list_resp.json().await.unwrap();
+    let items = snap["items"].as_array().unwrap();
+    let dir_item = items
+        .iter()
+        .find(|i| i["originalPath"] == "/Files/recycle-scope-dir")
+        .expect("recycled folder must be listed under virtual share path");
+    let file_item = items
+        .iter()
+        .find(|i| i["originalPath"] == "/Files/restore-me.txt")
+        .expect("recycled file must be listed under virtual share path");
+    assert_eq!(dir_item["originalFolder"], "/Files");
+    assert_eq!(dir_item["isDirectory"], true);
+    assert_eq!(file_item["originalFolder"], "/Files");
+    let dir_id = dir_item["id"].as_str().unwrap().to_owned();
+    let file_id = file_item["id"].as_str().unwrap().to_owned();
+
+    // Disabling server recycle bin access immediately blocks all recycle-bin endpoints.
+    f.service.set_recycle_bin_access(false);
+    let caps: Value = f.request("GET", "/api/v1/capabilities").send().await.unwrap().json().await.unwrap();
+    assert_eq!(caps["recycleBinAccess"], false);
+    let blocked = f.request("GET", "/api/v1/recycle-bin/list").send().await.unwrap();
+    assert_eq!(blocked.status(), 403);
+    let blocked_body: Value = blocked.json().await.unwrap();
+    assert_eq!(blocked_body["error"]["code"], "recycle_bin_disabled");
+    f.service.set_recycle_bin_access(true);
+
+    // Restore file with KeepBoth after creating a conflicting occupant.
+    std::fs::write(&keep_file, b"new-occupant").unwrap();
+    let skip_resp = f
+        .request("POST", "/api/v1/recycle-bin/restore")
+        .json(&json!({"ids":[file_id],"policy":"skip"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(skip_resp.status(), 200);
+    let skip_body: Value = skip_resp.json().await.unwrap();
+    assert_eq!(skip_body["skipped"].as_array().unwrap().len(), 1);
+    assert_eq!(skip_body["skipped"][0]["code"], "conflict");
+
+    let keep_resp = f
+        .request("POST", "/api/v1/recycle-bin/restore")
+        .json(&json!({"ids":[file_id],"policy":"keepBoth"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(keep_resp.status(), 200);
+    let keep_body: Value = keep_resp.json().await.unwrap();
+    assert_eq!(keep_body["completed"].as_array().unwrap().len(), 1);
+    let dest = keep_body["completed"][0]["destination"].as_str().unwrap();
+    assert!(dest.starts_with("/Files/"), "destination must be virtual: {dest}");
+    assert_eq!(std::fs::read(&keep_file).unwrap(), b"new-occupant");
+
+    // Prepare + confirm permanent delete of the recycled folder.
+    let prep_resp = f
+        .request("POST", "/api/v1/recycle-bin/prepare-delete")
+        .json(&json!({"ids":[dir_id]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prep_resp.status(), 200);
+    let plan: Value = prep_resp.json().await.unwrap();
+    let plan_id = plan["planId"].as_str().unwrap();
+    assert_eq!(plan["count"], 1);
+
+    // Unconfirmed delete must be rejected without consuming the plan.
+    let unconfirmed = f
+        .request("POST", "/api/v1/recycle-bin/delete")
+        .json(&json!({"planId":plan_id,"confirmed":false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unconfirmed.status(), 400);
+
+    let deleted = f
+        .request("POST", "/api/v1/recycle-bin/delete")
+        .json(&json!({"planId":plan_id,"confirmed":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 200);
+    let deleted_body: Value = deleted.json().await.unwrap();
+    assert_eq!(deleted_body["completed"].as_array().unwrap().len(), 1);
+
+    // Permission checks: read-only can list, cannot restore or prepare-delete;
+    // write-only cannot prepare-delete.
+    let ro = Fixture::new(false, false).await;
+    assert_eq!(ro.request("GET", "/api/v1/recycle-bin/list").send().await.unwrap().status(), 200);
+    assert_eq!(
+        ro.request("POST", "/api/v1/recycle-bin/restore")
+            .json(&json!({"ids":["0123456789abcdef"],"policy":"skip"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        ro.request("POST", "/api/v1/recycle-bin/prepare-delete")
+            .json(&json!({"ids":["0123456789abcdef"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let wo = Fixture::new(true, false).await;
+    assert_eq!(
+        wo.request("POST", "/api/v1/recycle-bin/prepare-delete")
+            .json(&json!({"ids":["0123456789abcdef"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
 }
 
 #[cfg(windows)]

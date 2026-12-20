@@ -41,6 +41,8 @@ fn request(operation: &str) -> Result<Value, String> {
     let Some(provider) = *session else {
         return Ok(if operation == "advertise" {
             json!({})
+        } else if operation == "recycle-on" || operation == "recycle-off" {
+            json!({"running": false, "shareRecycleBin": operation == "recycle-on"})
         } else {
             json!({"running": false})
         });
@@ -89,4 +91,12 @@ pub extern "system" fn Java_com_railgunhamster_rhfiles_GroupServiceNative_stop(
     _: JObject<'_>,
 ) -> jstring {
     reply(&env, request("stop"))
+}
+#[no_mangle]
+pub extern "system" fn Java_com_railgunhamster_rhfiles_GroupServiceNative_setRecycleBinAccess(
+    env: JNIEnv<'_>,
+    _: JObject<'_>,
+    enabled: jni::sys::jboolean,
+) -> jstring {
+    reply(&env, request(if enabled != 0 { "recycle-on" } else { "recycle-off" }))
 }

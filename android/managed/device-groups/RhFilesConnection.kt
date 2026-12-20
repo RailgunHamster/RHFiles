@@ -127,8 +127,8 @@ internal class RhFilesConnection(private var config:JSONObject) {
   }
   fun thumbnail(relative:String):JSONObject=request("GET","/api/v1/thumbnail","/$relative").use{JSONObject().put("dataUrl","data:image/png;base64,"+Base64.encodeToString(it.body!!.byteStream().readBytesBounded(1024*1024),Base64.NO_WRAP))}
   fun capabilities():JSONObject=objectReply(request("GET","/api/v1/capabilities"))
-  private fun mutation(endpoint:String,value:JSONObject):JSONObject {
-    val bytes=value.toString().toByteArray();require(bytes.size<=65536){"操作参数过大，请分批处理"}
+  private fun mutation(endpoint:String,value:JSONObject,maxRequestBytes:Int=65536,maxResponseBytes:Int=65536):JSONObject {
+    val bytes=value.toString().toByteArray();require(bytes.size<=maxRequestBytes){"操作参数过大，请分批处理"}
     val lease=DeviceGroups.fileLease(config)
     val nonce=ByteArray(32).also{SecureRandom().nextBytes(it)}
     val id="${System.currentTimeMillis()}."+Base64.encodeToString(nonce,Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -137,7 +137,7 @@ internal class RhFilesConnection(private var config:JSONObject) {
     fun result(response:Response):JSONObject?=response.use{
       lease()
       if(it.code==202){require(it.header(header)==id){"远端任务标识不匹配，未重复操作"};null}
-      else {require(it.header(header)==null||it.header(header)==id){"远端任务标识不匹配"};val text=String(it.body!!.byteStream().readBytesBounded(65536),Charsets.UTF_8);if(text.isBlank())JSONObject()else JSONObject(text)}
+      else {require(it.header(header)==null||it.header(header)==id){"远端任务标识不匹配"};val text=String(it.body!!.byteStream().readBytesBounded(maxResponseBytes),Charsets.UTF_8);if(text.isBlank())JSONObject()else JSONObject(text)}
     }
     if(initial!=null)result(initial)?.let{return it}
     val deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(15);var failures=0
@@ -163,6 +163,29 @@ internal class RhFilesConnection(private var config:JSONObject) {
       catch(e:Exception){errors.put(JSONObject().put("path","/$path").put("message",e.message?:"移入回收站失败"));break}
     }
     return JSONObject().put("recycled",recycled).put("errors",errors)
+  }
+  fun recycleBinList():JSONObject=request("GET","/api/v1/recycle-bin/list").use{
+    JSONObject(String(it.body!!.byteStream().readBytesBounded(16*1024*1024),Charsets.UTF_8))
+  }
+  fun recycleBinRestore(ids:List<String>,policy:String):JSONObject {
+    require(ids.isNotEmpty()&&ids.size<=50000){"请选择 1–50000 个回收站项目"}
+    require(policy in listOf("skip","keepBoth")){"回收站恢复策略无效"}
+    return mutation("/api/v1/recycle-bin/restore",JSONObject().put("ids",org.json.JSONArray(ids)).put("policy",policy),2*1024*1024,8*1024*1024)
+  }
+  fun recycleBinPrepareDelete(ids:List<String>):JSONObject {
+    require(ids.isNotEmpty()&&ids.size<=50000){"请选择 1–50000 个回收站项目"}
+    val bytes=JSONObject().put("ids",org.json.JSONArray(ids)).toString().toByteArray()
+    require(bytes.size<=2*1024*1024){"选择项目过多，请分批清理"}
+    return objectReply(request("POST","/api/v1/recycle-bin/prepare-delete",body=bytes.toRequestBody(JSON),headers=mapOf("X-RHFiles-Link-Operations" to "1")))
+  }
+  fun recycleBinDelete(planId:String,confirmed:Boolean):JSONObject {
+    require(confirmed){"永久删除回收站项目需要明确确认"}
+    require(planId.isNotBlank()&&planId.length<=128){"清理计划标识无效"}
+    return mutation("/api/v1/recycle-bin/delete",JSONObject().put("planId",planId).put("confirmed",true),65536,8*1024*1024)
+  }
+  fun recycleBinDiscardPlan(planId:String) {
+    if(planId.isBlank()||planId.length>128)return
+    request("POST","/api/v1/recycle-bin/discard-plan",body=JSONObject().put("planId",planId).toString().toByteArray().toRequestBody(JSON),headers=mapOf("X-RHFiles-Link-Operations" to "1")).close()
   }
   fun mutate(action:String,relative:String,destination:String?=null){require(action in listOf("mkdir","rename","delete"));val v=JSONObject().put("path","/$relative");if(destination!=null)v.put("destination","/$destination");mutation("/api/v1/$action",v)}
   fun renameChecked(relative:String,destination:String,revision:String) {

@@ -52,7 +52,7 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
       return storagePath(value)
     }
   }
-  private data class Session(val base:HttpUrl,val username:String,@Volatile var token:String,val generation:Long,@Volatile var refreshAt:Long)
+  private data class Session(val base:HttpUrl,val username:String,@Volatile var token:String,val generation:Long,@Volatile var refreshAt:Long,val password:String?=null)
   private data class Asset(val session:Session,val path:String,val image:Boolean)
   private val lock=Any()
   private val prefs=context.getSharedPreferences("rhvideo-client-v1",Context.MODE_PRIVATE)
@@ -252,21 +252,35 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
   private fun deadline(expires:Long)=loginClock()+(expires.coerceIn(1,31536000)-60).coerceAtLeast(1)*1000
   // Caller holds the account lock: an old refresh cannot re-save after logout.
   private fun persistLogin(s:Session){
-    loginWarning=try{credentialStore.save(RhVideoCredentials.Record(s.base.toString(),s.username,s.token,s.refreshAt));""}catch(_:Exception){"本机登录未保存：系统无法保护或写入登录记录；本次仍可使用，重启后需重新登录"}
+    loginWarning=try{credentialStore.save(RhVideoCredentials.Record(s.base.toString(),s.username,s.token,s.refreshAt,s.password));""}catch(_:Exception){"本机登录未保存：系统无法保护或写入登录记录；本次仍可使用，重启后需重新登录"}
+  }
+  private fun passwordLogin(base:HttpUrl,username:String,password:String):Pair<String,Long>{
+    val request=Request.Builder().url(base.resolve("api/v1/auth/login")!!).post(JSONObject().put("username",username).put("password",password).toString().toRequestBody("application/json".toMediaType())).build()
+    return writeHttp.newCall(request).execute().use{r->
+      if(r.code==401)throw LoginRestoreFailure("已保存的 RHVideo 用户名或密码已失效（HTTP 401），请重新登录")
+      if(!r.isSuccessful)throw LoginRestoreFailure("验证已保存登录失败（HTTP ${r.code}）")
+      val value=readJson(r) as JSONObject;val next=value.getString("access_token")
+      require(next.isNotBlank()&&next.length<=32768&&next.none{it.code<32}){"登录令牌无效"}
+      next to deadline(value.optLong("expires_in",1800))
+    }
   }
   private fun token(s:Session):String=synchronized(refreshLock){
     check(live(s)){"登录已结束"}
     if(loginClock()<s.refreshAt)return@synchronized s.token
     val request=Request.Builder().url(s.base.resolve("api/v1/auth/refresh")!!).header("Authorization","Bearer ${s.token}").post("{}".toRequestBody("application/json".toMediaType())).build()
     writeHttp.newCall(request).execute().use{r->
-      expire(s,r.code);check(r.isSuccessful){"刷新登录失败（HTTP ${r.code}）"}
+      if(r.code==401&&s.password!=null){
+        val (next,nextRefreshAt)=try{passwordLogin(s.base,s.username,s.password)}catch(e:LoginRestoreFailure){if(e.message?.contains("HTTP 401")==true)expire(s,401,clearPassword=true);throw IllegalStateException(e.message?:"登录已失效，请重新登录",e)}
+        synchronized(lock){check(live(s)){"登录已结束"};s.token=next;s.refreshAt=nextRefreshAt;persistLogin(s)};return@synchronized next
+      }
+      expire(s,r.code,clearPassword=true);check(r.isSuccessful){"刷新登录失败（HTTP ${r.code}）"}
       val value=readJson(r) as JSONObject;val next=value.getString("access_token")
       require(next.isNotEmpty()&&next.length<=32768&&!next.any{it.code<32}){"登录令牌无效"}
       synchronized(lock){check(live(s)){"登录已结束"};s.token=next;s.refreshAt=deadline(value.optLong("expires_in",1800));persistLogin(s)};next
     }
   }
-  private fun expire(s:Session,code:Int){
-    if(code==401)synchronized(lock){if(generation==s.generation&&(session?.generation==s.generation||session==null&&restoring)){++generation;session=null;assets.clear();videoCache=null;prepared.clear();gridSession=null;playbackSession=null;resetMediaState();restoreAttempted=true;restoring=false;loginWarning=try{credentialStore.clear();"保存的登录已失效，请重新登录"}catch(_:Exception){"登录已失效，但无法移除本机记录；请检查应用存储权限"}}}
+  private fun expire(s:Session,code:Int,clearPassword:Boolean=false){
+    if(code==401)synchronized(lock){if(generation==s.generation&&(session?.generation==s.generation||session==null&&restoring)){++generation;session=null;assets.clear();videoCache=null;prepared.clear();gridSession=null;playbackSession=null;resetMediaState();restoreAttempted=true;restoring=false;val clearVault=clearPassword||s.password==null;loginWarning=if(clearVault){try{credentialStore.clear();"保存的登录已失效，请重新登录"}catch(_:Exception){"登录已失效，但无法移除本机记录；请检查应用存储权限"}}else{"登录已过期，正在重新验证"}}}
   }
   fun state():JSONObject=synchronized(lock){val shared=if(session==null)runCatching{ConfigSync.rhvideoPrefill(syncContext)}.getOrNull()else null;JSONObject().put("connected",session!=null).put("server",session?.base?.toString()?:shared?.optString("server")?:prefs.getString("server","")).put("username",session?.username?:shared?.optString("username")?:prefs.getString("username","")).put("nativePlayback",true).put("credentialsPersisted",credentialStore.exists()).put("restoring",restoring).put("loginWarning",loginWarning).put("generation",generation).put("assetRevision",assetRevision)}
   fun restore(fresh:Boolean=false):JSONObject{
@@ -279,16 +293,40 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
     try{
       val saved=synchronized(lock){if(generation!=ticket)return@restoreAttempt state();try{credentialStore.read()}catch(_:Exception){throw LoginRestoreFailure("本机受保护登录无法读取：密钥不可用或记录受损；请重新登录")}}
       if(saved!=null){
-        var token=saved.token;var refreshAt=saved.refreshAt;val base=base(saved.server)
+        var token=saved.token;var refreshAt=saved.refreshAt;val base=base(saved.server);var tokenDenied=false
         if(loginClock()>=refreshAt){
           val request=Request.Builder().url(base.resolve("api/v1/auth/refresh")!!).header("Authorization","Bearer $token").post("{}".toRequestBody("application/json".toMediaType())).build()
-          writeHttp.newCall(request).execute().use{r->denied=r.code==401;if(!r.isSuccessful)throw LoginRestoreFailure(if(denied)"保存的登录已失效（HTTP 401），请重新登录" else "验证已保存登录失败（HTTP ${r.code}）");val value=readJson(r)as JSONObject;token=value.getString("access_token");require(token.isNotBlank()&&token.length<=32768&&token.none{it.code<32}){"登录令牌无效"};refreshAt=deadline(value.optLong("expires_in",1800))}
+          writeHttp.newCall(request).execute().use{r->
+            if(r.code==401)tokenDenied=true
+            else{
+              if(!r.isSuccessful)throw LoginRestoreFailure("验证已保存登录失败（HTTP ${r.code}）")
+              val value=readJson(r)as JSONObject;token=value.getString("access_token");require(token.isNotBlank()&&token.length<=32768&&token.none{it.code<32}){"登录令牌无效"};refreshAt=deadline(value.optLong("expires_in",1800))
+            }
+          }
         }
-        http.newCall(Request.Builder().url(base.resolve("api/v1/auth/me")!!).header("Authorization","Bearer $token").build()).execute().use{r->
-          denied=r.code==401;if(!r.isSuccessful)throw LoginRestoreFailure(if(denied)"保存的登录已失效（HTTP 401），请重新登录" else "验证已保存登录失败（HTTP ${r.code}）");val identity=readJson(r)as JSONObject
+        fun verifyMe(activeToken:String):Boolean=http.newCall(Request.Builder().url(base.resolve("api/v1/auth/me")!!).header("Authorization","Bearer $activeToken").build()).execute().use{r->
+          if(r.code==401)return@use false
+          if(!r.isSuccessful)throw LoginRestoreFailure("验证已保存登录失败（HTTP ${r.code}）")
+          val identity=readJson(r)as JSONObject
           if(identity.optString("username")!=saved.username||identity.opt("is_active")==false){denied=true;throw LoginRestoreFailure("已保存登录与服务器账户身份不一致，请重新登录")}
+          true
         }
-        restored=Session(base,saved.username,token,ticket,refreshAt)
+        if(!tokenDenied&&!verifyMe(token))tokenDenied=true
+        if(tokenDenied){
+          if(saved.password!=null){
+            try{
+              val (freshToken,freshRefreshAt)=passwordLogin(base,saved.username,saved.password)
+              if(!verifyMe(freshToken)){denied=true;throw LoginRestoreFailure("保存的登录已失效（HTTP 401），请重新登录")}
+              token=freshToken;refreshAt=freshRefreshAt
+            }catch(e:LoginRestoreFailure){
+              if(e.message?.contains("HTTP 401")==true)denied=true
+              throw e
+            }
+          }else{
+            denied=true;throw LoginRestoreFailure("保存的登录已失效（HTTP 401），请重新登录")
+          }
+        }
+        restored=Session(base,saved.username,token,ticket,refreshAt,saved.password)
       }
     }catch(e:Exception){error=when(e){is LoginRestoreFailure->e.message;is java.io.InterruptedIOException->"恢复登录超时，请检查网络；没有清除已保存登录";is java.net.UnknownHostException->"无法解析 RHVideo 主机名；没有清除已保存登录";is java.net.ConnectException->"暂时无法连接服务器；没有清除已保存登录";is javax.net.ssl.SSLException->"服务器 TLS 安全连接验证失败；没有清除已保存登录";else->if(denied)"保存的登录已失效，请重新登录" else "服务器返回的登录信息无效或不完整；没有清除已保存登录"}}
     synchronized(lock){
@@ -361,21 +399,24 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
   fun connect(args:JSONObject):JSONObject {
     val base=base(args.getString("server"));val user=args.getString("username").trim();val password=args.getString("password")
     require(user.isNotEmpty()&&user.length<=256&&password.isNotEmpty()&&password.length<=4096){"请填写有效的用户名和密码"}
+    require(!args.has("rememberPassword")||args.get("rememberPassword") is Boolean){"记住密码参数无效"}
+    val rememberPassword=if(args.has("rememberPassword"))args.getBoolean("rememberPassword")else false
     val ticket=synchronized(lock){credentialStore.clear();restoreAttempted=true;restoring=false;loginWarning="";++generation;session=null;assets.clear();videoCache=null;prepared.clear();gridSession=null;playbackSession=null;resetMediaState();generation}
     val request=Request.Builder().url(base.resolve("api/v1/auth/login")!!).post(JSONObject().put("username",user).put("password",password).toString().toRequestBody("application/json".toMediaType())).build()
     var expires=1800L
     val token=writeHttp.newCall(request).execute().use{r->check(r.isSuccessful){if(r.code==401)"用户名或密码不正确"else "登录失败（HTTP ${r.code}）"};val value=readJson(r) as JSONObject;expires=value.optLong("expires_in",1800);value.getString("access_token")}
     require(token.isNotBlank()&&token.length<=32768&&!token.any{it.code<32}){"服务器返回了无效的登录令牌"}
-    synchronized(lock){check(ticket==generation){"登录已取消"};session=Session(base,user,token,ticket,deadline(expires));persistLogin(session!!);synchronized(ConfigSync.rhvideoLock){check(prefs.edit().putString("server",base.toString()).putString("username",user).commit()){"媒体连接信息保存失败"}}}
+    synchronized(lock){check(ticket==generation){"登录已取消"};session=Session(base,user,token,ticket,deadline(expires),if(rememberPassword)password else null);persistLogin(session!!);synchronized(ConfigSync.rhvideoLock){check(prefs.edit().putString("server",base.toString()).putString("username",user).commit()){"媒体连接信息保存失败"}}}
     return state()
   }
   fun contextMatches(args:JSONObject,allowDisconnected:Boolean=false):Boolean=synchronized(lock){
     if(!args.has("_sessionGeneration"))true else session?.generation==args.getLong("_sessionGeneration")||(allowDisconnected&&session==null)
   }
   fun validateContext(args:JSONObject,allowDisconnected:Boolean=false){check(contextMatches(args,allowDisconnected)){"媒体账户已改变，操作未执行，请刷新后重新操作"}}
-  fun logout(expected:Long?=null):JSONObject {synchronized(lock){
+  fun logout(expected:Long?=null,keepPassword:Boolean=false):JSONObject {synchronized(lock){
     if(expected!=null&&expected!=generation){check(session==null){"媒体账户已改变，退出操作未执行"};return state()}
-    credentialStore.clear();restoreAttempted=true;restoring=false;loginWarning="";++generation;session=null;assets.clear();videoCache=null;prepared.clear();gridSession=null;playbackSession=null;resetMediaState()};return state()}
+    if(!(keepPassword&&session==null))credentialStore.clear()
+    restoreAttempted=true;restoring=false;loginWarning="";++generation;session=null;assets.clear();videoCache=null;prepared.clear();gridSession=null;playbackSession=null;resetMediaState()};return state()}
   private fun asset(s:Session,path:String,image:Boolean):String=synchronized(lock){
     check(live(s)){"连接已结束"}
     val key=assets.entries.firstOrNull{it.value.session.generation==s.generation&&it.value.path==path&&it.value.image==image}?.key?:UUID.randomUUID().toString().also{key->
@@ -466,7 +507,7 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
   }
   fun request(action:String,args:JSONObject):Any {
     val expected=if(args.has("_sessionGeneration"))args.getLong("_sessionGeneration").also{args.remove("_sessionGeneration")}else null
-    when(action){"state"->return state();"restore"->{require(args.keys().asSequence().all{it=="fresh"}&&(!args.has("fresh")||args.get("fresh")is Boolean)){"恢复登录仅接受 fresh 布尔参数，不接受账号、密码或令牌"};return restore(args.optBoolean("fresh"))};"connect"->return connect(args);"register"->return register(args);"logout"->return logout(expected)}
+    when(action){"state"->return state();"restore"->{require(args.keys().asSequence().all{it=="fresh"}&&(!args.has("fresh")||args.get("fresh")is Boolean)){"恢复登录仅接受 fresh 布尔参数，不接受账号、密码或令牌"};return restore(args.optBoolean("fresh"))};"connect"->return connect(args);"register"->return register(args);"logout"->return logout(expected,args.optBoolean("keepPassword"))}
     val s=current()
     check(expected==null||expected==s.generation){"媒体账户已改变，操作未执行，请刷新后重新操作"}
     return when(action){

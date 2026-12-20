@@ -21,6 +21,9 @@ internal class CordisFileServer : ManagedFeature {
       if(command=="fileServer.start")DeviceFileServer.start(this,args)else DeviceFileServer.stop(this)
     }
     }
+    m.action("fileServer.setRecycleBinAccess") { _, args ->
+      DeviceFileServer.setRecycleBinAccess(this,args.optBoolean("enabled",true)).put("autoStartError",fileServerLaunchError?:org.json.JSONObject.NULL)
+    }
     m.action("fileServer.requested") { _, _ ->
       onUi{val requested=intent?.action=="com.railgunhamster.rhfiles.FILE_SERVER";if(requested)intent.action=Intent.ACTION_MAIN;requested}
     }

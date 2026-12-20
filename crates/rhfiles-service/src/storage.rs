@@ -64,9 +64,9 @@ pub struct Root {
     pub dir: Dir,
     pub host_path: PathBuf,
     #[cfg(windows)]
-    short_host_path: Option<PathBuf>,
-    excluded: Vec<PathBuf>,
-    excluded_ids: Vec<(u64, u64)>,
+    pub(crate) short_host_path: Option<PathBuf>,
+    pub(crate) excluded: Vec<PathBuf>,
+    pub(crate) excluded_ids: Vec<(u64, u64)>,
 }
 #[derive(Debug)]
 pub struct Storage {
@@ -768,7 +768,7 @@ impl Node {
     }
 }
 
-fn object_id(meta: &cap_std::fs::Metadata) -> (u64, u64) {
+pub(crate) fn object_id(meta: &cap_std::fs::Metadata) -> (u64, u64) {
     (meta.dev(), meta.ino())
 }
 
@@ -857,7 +857,7 @@ mod checked_tests{
         let recovered=Storage::protected(&shares,&data,&[]).unwrap();assert_eq!(recovered.recovery_warnings.lock().unwrap().len(),1);assert!(recovered.list("/Files").is_ok());
     }
 }
-fn within(path: &Path, parent: &Path) -> bool {
+pub(crate) fn within(path: &Path, parent: &Path) -> bool {
     #[cfg(windows)]
     {
         let path = path
@@ -900,14 +900,17 @@ impl Root {
         Ok((parent, leaf))
     }
     pub fn staging(&self) -> Result<Dir> {
-        let private = format!("{PRIVATE_PREFIX}staging");
+        self.private_dir("staging")
+    }
+    pub(crate) fn private_dir(&self, suffix: &str) -> Result<Dir> {
+        let private = format!("{PRIVATE_PREFIX}{suffix}");
         if let Ok(meta) = self.dir.symlink_metadata(&private) {
             #[cfg(windows)]
             if meta.file_attributes() & 0x400 != 0 {
-                return Err(Error::new("forbidden", "临时目录不能是重解析点"));
+                return Err(Error::new("forbidden", "内部目录不能是重解析点"));
             }
             if meta.file_type().is_symlink() {
-                return Err(Error::new("forbidden", "临时目录不能是符号链接"));
+                return Err(Error::new("forbidden", "内部目录不能是符号链接"));
             }
         }
         match self.dir.create_dir(&private) {
@@ -918,9 +921,192 @@ impl Root {
         let dir = self.dir.open_dir_nofollow(&private)?;
         #[cfg(windows)]
         if dir.dir_metadata()?.file_attributes() & 0x400 != 0 {
-            return Err(Error::new("forbidden", "临时目录不能是重解析点"));
+            return Err(Error::new("forbidden", "内部目录不能是重解析点"));
         }
         Ok(dir)
+    }
+    pub(crate) fn trash_open(&self) -> Result<Option<Dir>> {
+        let private = format!("{PRIVATE_PREFIX}trash");
+        match self.dir.symlink_metadata(&private) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                if meta.file_attributes() & 0x400 != 0 {
+                    return Err(Error::new("forbidden", "回收站目录不能是重解析点"));
+                }
+                if meta.file_type().is_symlink() {
+                    return Err(Error::new("forbidden", "回收站目录不能是符号链接"));
+                }
+                let dir = self.dir.open_dir_nofollow(&private)?;
+                #[cfg(windows)]
+                if dir.dir_metadata()?.file_attributes() & 0x400 != 0 {
+                    return Err(Error::new("forbidden", "回收站目录不能是重解析点"));
+                }
+                Ok(Some(dir))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    pub(crate) fn ensure_parent_dir(&self, relative_folder: &Path) -> Result<Dir> {
+        if relative_folder.is_absolute()
+            || relative_folder
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(Error::new("invalid_path", "还原路径越界"));
+        }
+        if !relative_folder.as_os_str().is_empty()
+            && self
+                .excluded
+                .iter()
+                .any(|private| within(relative_folder, private) || within(private, relative_folder))
+        {
+            return Err(Error::new("forbidden", "还原路径位于私有目录"));
+        }
+        let mut parent = self.dir.try_clone()?;
+        let mut partial = PathBuf::new();
+        for part in relative_folder {
+            let name = part
+                .to_str()
+                .ok_or_else(|| Error::new("invalid_path", "还原路径编码无效"))?;
+            valid_name(name)?;
+            partial.push(part);
+            if self.excluded.iter().any(|private| within(&partial, private)) {
+                return Err(Error::new("forbidden", "还原路径位于私有目录"));
+            }
+            match parent.create_dir(part) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+            parent = parent.open_dir_nofollow(part)?;
+            let metadata = parent.dir_metadata()?;
+            #[cfg(windows)]
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(Error::new("forbidden", "还原路径经过重解析点"));
+            }
+            if self.excluded_ids.contains(&object_id(&metadata)) {
+                return Err(Error::new("forbidden", "还原路径位于私有目录"));
+            }
+        }
+        Ok(parent)
+    }
+    pub(crate) fn map_host_path(
+        &self,
+        share_name: &str,
+        host_path: &Path,
+    ) -> Option<(PathBuf, String, String)> {
+        let strip_verbatim = |p: &Path| -> PathBuf {
+            #[cfg(windows)]
+            if let Some(text) = p.to_str().and_then(|s| s.strip_prefix("\\\\?\\")) {
+                return PathBuf::from(text);
+            }
+            p.to_path_buf()
+        };
+        let target = strip_verbatim(host_path);
+        let root_long = strip_verbatim(&self.host_path);
+        let root_components: Vec<_> = root_long.components().collect();
+        let target_components: Vec<_> = target.components().collect();
+        if target_components.len() <= root_components.len() {
+            return None;
+        }
+        let prefix_matches = |base: &Path| -> bool {
+            let base_parts: Vec<_> = base.components().collect();
+            if target_components.len() <= base_parts.len() {
+                return false;
+            }
+            target_components
+                .iter()
+                .zip(base_parts.iter())
+                .all(|(a, b)| {
+                    #[cfg(windows)]
+                    {
+                        a.as_os_str()
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        a == b
+                    }
+                })
+        };
+        let matched_len = if prefix_matches(&root_long) {
+            Some(root_components.len())
+        } else {
+            #[cfg(windows)]
+            {
+                self.short_host_path
+                    .as_ref()
+                    .map(|p| strip_verbatim(p))
+                    .filter(|short| prefix_matches(short))
+                    .map(|short| short.components().count())
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        }?;
+        let mut relative = PathBuf::new();
+        let mut parts = Vec::new();
+        for comp in &target_components[matched_len..] {
+            let std::path::Component::Normal(seg) = comp else {
+                return None;
+            };
+            let text = seg.to_str()?;
+            if valid_name(text).is_err() {
+                return None;
+            }
+            relative.push(seg);
+            parts.push(text.to_owned());
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        if self
+            .excluded
+            .iter()
+            .any(|private| within(&relative, private) || within(private, &relative))
+        {
+            return None;
+        }
+        let virtual_path = format!("/{share_name}/{}", parts.join("/"));
+        let virtual_folder = if parts.len() == 1 {
+            format!("/{share_name}")
+        } else {
+            format!("/{share_name}/{}", parts[..parts.len() - 1].join("/"))
+        };
+        Some((relative, virtual_path, virtual_folder))
+    }
+}
+impl Storage {
+    #[cfg(windows)]
+    pub(crate) fn view_only(roots: HashMap<String, Arc<Root>>) -> Self {
+        Self {
+            roots,
+            mutation: Mutex::new(()),
+            recovery_warnings: Mutex::new(Vec::new()),
+            recycled: Mutex::new(std::collections::VecDeque::new()),
+        }
+    }
+    pub(crate) fn map_host_to_share(
+        &self,
+        host_path: &Path,
+    ) -> Option<(String, Arc<Root>, PathBuf, String, String)> {
+        for (share_name, root) in &self.roots {
+            if let Some((relative, virtual_path, virtual_folder)) =
+                root.map_host_path(share_name, host_path)
+            {
+                return Some((
+                    share_name.clone(),
+                    root.clone(),
+                    relative,
+                    virtual_path,
+                    virtual_folder,
+                ));
+            }
+        }
+        None
     }
 }
 #[derive(Debug)]
@@ -1044,7 +1230,7 @@ fn remove_entry(dir: &Dir, path: &Path, directory: bool) -> std::io::Result<()> 
     }
 }
 
-fn unlink_entry(dir: &Dir, path: &Path, meta: &cap_std::fs::Metadata) -> std::io::Result<()> {
+pub(crate) fn unlink_entry(dir: &Dir, path: &Path, meta: &cap_std::fs::Metadata) -> std::io::Result<()> {
     #[cfg(windows)]
     let directory = meta.file_attributes() & 0x10 != 0;
     #[cfg(not(windows))]
@@ -1064,7 +1250,7 @@ impl Drop for Staged {
 /// OS no-replace rename with both parents held as directory capabilities.
 /// The destination can never be silently removed, including a racing creator.
 #[cfg(windows)]
-fn rename_noreplace(
+pub(crate) fn rename_noreplace(
     from: &Dir,
     source: &Path,
     to: &Dir,
@@ -1120,7 +1306,7 @@ fn rename_noreplace(
     Ok(())
 }
 #[cfg(not(windows))]
-fn rename_noreplace(
+pub(crate) fn rename_noreplace(
     from: &Dir,
     source: &Path,
     to: &Dir,

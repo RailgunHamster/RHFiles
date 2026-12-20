@@ -1591,117 +1591,184 @@ async fn mutations(
                 None => false,
                 Some(value) => value.as_bool().ok_or("[invalid_request] permanent 必须是布尔值")?,
             };
+            if permanent {
+                return Err(
+                    "[unsupported] RHFiles 设备不支持直接彻底删除；请先移入对方回收站，再在对方回收站中永久删除"
+                        .into(),
+                );
+            }
             let paths = args["paths"]
                 .as_array()
                 .ok_or("[invalid_request] 缺少 paths")?;
             if paths.is_empty() || paths.len() > 10000 {
                 return Err("[invalid_request] 删除数量无效".into());
             }
-            if !permanent {
-                let roots=paths.iter().map(|v|Location::parse(v.as_str().ok_or("Invalid path")?)).collect::<Result<Vec<_>,String>>()?;
-                for root in &roots {remote_child(root)?;hold(root,progress)?;}
-                let first=remote_child(&roots[0])?;
-                let same_host=roots.iter().all(|v|remote_child(v).is_ok_and(|p|p.group==first.group&&p.peer==first.peer));
-                if same_host {
-                    let cap=request(first,FileRequest::Capabilities).await?.json(65536).await?;
-                    if cap["permissions"]["delete"]!=true{return Err("[forbidden] 设备组未授予删除权限".into());}
-                    if cap["recycleBin"]==true&&cap["features"].as_array().is_some_and(|v|v.iter().any(|v|v=="batch-recycle")) {
-                        progress.items=roots.len() as u64;
-                        let mut deleted=Vec::new();let mut errors=Vec::new();let mut recycled=Vec::new();
-                        for chunk in roots.chunks(32) {
-                            if progress.cancel.is_cancelled(Some(&progress.id))? {break;}
-                            if let Err(error)=progress.check(){errors.push(error);break;}
-                            let entries=chunk.iter().map(|p|Ok((remote_child(p)?.path.clone(),args["revisions"][p.text()].as_str().map(str::to_owned)))).collect::<Result<Vec<_>,String>>()?;
-                            let result=async {request(first,FileRequest::RecycleBatch{entries}).await?.json(65536).await}.await;
-                            match result {
-                                Ok(reply)=>{
-                                    let mut seen=std::collections::HashSet::new();
-                                    for item in reply["recycled"].as_array().ok_or("[invalid_response] 缺少批量回收结果")? {
-                                        let path=field(item,"path")?;
-                                        let source=chunk.iter().find(|v|remote_child(v).is_ok_and(|p|p.path==path)).ok_or("[invalid_response] 回收结果来源不匹配")?;
-                                        if !seen.insert(path.to_owned()){return Err("[invalid_response] 重复回收结果".into());}
-                                        let token=field(item,"receipt")?;
-                                        recycled.push((remote_child(source)?.clone(),token.to_owned()));deleted.push(source.text());progress.done+=1;progress.emit("running",source,false);
+            let mut roots = paths
+                .iter()
+                .map(|v| Location::parse(v.as_str().ok_or("Invalid path")?))
+                .collect::<Result<Vec<_>, String>>()?;
+            let mut seen_roots = std::collections::HashSet::new();
+            roots.retain(|p| seen_roots.insert(p.text()));
+            let all_roots = roots.clone();
+            roots.retain(|p| !all_roots.iter().any(|a| a.text() != p.text() && a.contains(p)));
+            for root in &roots {
+                remote_child(root)?;
+                hold(root, progress)?;
+            }
+            let first = remote_child(&roots[0])?;
+            let same_host = roots
+                .iter()
+                .all(|v| remote_child(v).is_ok_and(|p| p.group == first.group && p.peer == first.peer));
+            if same_host {
+                let cap = request(first, FileRequest::Capabilities).await?.json(65536).await?;
+                if cap["permissions"]["delete"] != true {
+                    return Err("[forbidden] 设备组未授予删除权限".into());
+                }
+                if cap["recycleBin"] == true
+                    && cap["features"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|v| v == "batch-recycle"))
+                {
+                    progress.items = roots.len() as u64;
+                    let mut deleted = Vec::new();
+                    let mut errors = Vec::new();
+                    let mut recycled = Vec::new();
+                    for chunk in roots.chunks(32) {
+                        if progress.cancel.is_cancelled(Some(&progress.id))? {
+                            break;
+                        }
+                        if let Err(error) = progress.check() {
+                            errors.push(error);
+                            break;
+                        }
+                        let entries = chunk
+                            .iter()
+                            .map(|p| {
+                                Ok((
+                                    remote_child(p)?.path.clone(),
+                                    args["revisions"][p.text()].as_str().map(str::to_owned),
+                                ))
+                            })
+                            .collect::<Result<Vec<_>, String>>()?;
+                        let result = async {
+                            request(first, FileRequest::RecycleBatch { entries })
+                                .await?
+                                .json(65536)
+                                .await
+                        }
+                        .await;
+                        match result {
+                            Ok(reply) => {
+                                let mut seen = std::collections::HashSet::new();
+                                for item in reply["recycled"]
+                                    .as_array()
+                                    .ok_or("[invalid_response] 缺少批量回收结果")?
+                                {
+                                    let path = field(item, "path")?;
+                                    let source = chunk
+                                        .iter()
+                                        .find(|v| remote_child(v).is_ok_and(|p| p.path == path))
+                                        .ok_or("[invalid_response] 回收结果来源不匹配")?;
+                                    if !seen.insert(path.to_owned()) {
+                                        return Err("[invalid_response] 重复回收结果".into());
                                     }
-                                    for item in reply["errors"].as_array().ok_or("[invalid_response] 缺少批量回收错误列表")? {
-                                        let path=field(item,"path")?;
-                                        let source=chunk.iter().find(|v|remote_child(v).is_ok_and(|p|p.path==path)).ok_or("[invalid_response] 回收错误来源不匹配")?;
-                                        if !seen.insert(path.to_owned()){return Err("[invalid_response] 重复回收结果".into());}
-                                        errors.push(format!("{}: [{}] {}",source.text(),field(item,"code")?,field(item,"message")?));
+                                    let token = field(item, "receipt")?;
+                                    recycled.push((remote_child(source)?.clone(), token.to_owned()));
+                                    deleted.push(source.text());
+                                    progress.done += 1;
+                                    progress.emit("running", source, false);
+                                }
+                                for item in reply["errors"]
+                                    .as_array()
+                                    .ok_or("[invalid_response] 缺少批量回收错误列表")?
+                                {
+                                    let path = field(item, "path")?;
+                                    let source = chunk
+                                        .iter()
+                                        .find(|v| remote_child(v).is_ok_and(|p| p.path == path))
+                                        .ok_or("[invalid_response] 回收错误来源不匹配")?;
+                                    if !seen.insert(path.to_owned()) {
+                                        return Err("[invalid_response] 重复回收结果".into());
                                     }
-                                    if seen.len()!=chunk.len(){errors.push("[invalid_response] 远端回收结果不完整，请核对目标；未重复发送".into());break;}
-                                },
-                                Err(error)=>{errors.push(error);break;}
+                                    errors.push(format!(
+                                        "{}: [{}] {}",
+                                        source.text(),
+                                        field(item, "code")?,
+                                        field(item, "message")?
+                                    ));
+                                }
+                                if seen.len() != chunk.len() {
+                                    errors.push(
+                                        "[invalid_response] 远端回收结果不完整，请核对目标；未重复发送"
+                                            .into(),
+                                    );
+                                    break;
+                                }
+                            }
+                            Err(error) => {
+                                errors.push(error);
+                                break;
                             }
                         }
-                        let cancelled=progress.cancel.is_cancelled(Some(&progress.id))?;
-                        let history_id=history::record_recycle(recycled,progress);
-                        progress.emit(if cancelled{"cancelled"}else if errors.is_empty(){"complete"}else{"failed"},&roots[0],true);
-                        return Ok(json!({"deleted":deleted,"errors":errors,"cancelled":cancelled,"undoSupported":history_id.is_some(),"historyId":history_id}));
                     }
+                    let cancelled = progress.cancel.is_cancelled(Some(&progress.id))?;
+                    let history_id = history::record_recycle(recycled, progress);
+                    progress.emit(
+                        if cancelled {
+                            "cancelled"
+                        } else if errors.is_empty() {
+                            "complete"
+                        } else {
+                            "failed"
+                        },
+                        &roots[0],
+                        true,
+                    );
+                    return Ok(json!({"deleted":deleted,"errors":errors,"cancelled":cancelled,"undoSupported":history_id.is_some(),"historyId":history_id}));
                 }
             }
             let mut plans = Vec::new();
-            for raw in paths {
-                let path = Location::parse(raw.as_str().ok_or("Invalid path")?)?;
-                let remote = remote_child(&path)?;
-                hold(&path, progress)?;
-                let plan = if permanent {
-                    require_checked(remote, false, true).await?;
-                    scan_tree(path.clone(), progress, true).await?
-                } else {
-                    require_recycle(remote).await?;
-                    vec![(path.clone(), snapshot(&path).await?)]
-                };
-                expected(&plan[0].1, args["revisions"][path.text()].as_str())?;
-                plans.push((path, plan));
+            for path in &roots {
+                let remote = remote_child(path)?;
+                require_recycle(remote).await?;
+                let stamp = snapshot(path).await?;
+                expected(&stamp, args["revisions"][path.text()].as_str())?;
+                plans.push((path.clone(), stamp));
             }
-            progress.items = plans.iter().map(|(_, p)| p.len() as u64).sum();
+            progress.items = plans.len() as u64;
             let mut deleted = Vec::new();
             let mut errors = Vec::new();
             let mut recycled = Vec::new();
-            for (root, plan) in plans {
+            for (path, stamp) in plans {
                 let result = async {
-                    for (path, stamp) in plan.iter().rev() {
-                        progress.check()?;
-                        if !permanent {
-                            let remote = remote_child(path)?;
-                            let result = request(remote, FileRequest::Recycle { path:remote.path.clone(), revision:stamp.mutation_revision().into() }).await?.json(65536).await?;
-                            recycled.push((remote.clone(),field(&result,"receipt")?.to_string()));
-                            progress.done += 1;
-                            progress.emit("running", path, false);
-                            continue;
-                        }
-                        let fresh;
-                        let stamp = if stamp.descend_for_removal() {
-                            fresh = snapshot(path).await?;
-                            if !same_identity(&fresh.revision, &stamp.revision) {
-                                return Err("[conflict] 文件夹已被替换，未删除".into());
-                            }
-                            &fresh
-                        } else {
-                            stamp
-                        };
-                        remove_source(path, stamp, progress).await?;
-                        progress.done += 1;
-                        if !stamp.directory {
-                            progress.bytes += stamp.size;
-                        }
-                        progress.emit("running", path, false);
-                    }
+                    progress.check()?;
+                    let remote = remote_child(&path)?;
+                    let result = request(
+                        remote,
+                        FileRequest::Recycle {
+                            path: remote.path.clone(),
+                            revision: stamp.mutation_revision().into(),
+                        },
+                    )
+                    .await?
+                    .json(65536)
+                    .await?;
+                    recycled.push((remote.clone(), field(&result, "receipt")?.to_string()));
+                    progress.done += 1;
+                    progress.emit("running", &path, false);
                     Ok::<(), String>(())
                 }
                 .await;
                 match result {
-                    Ok(()) => deleted.push(root.text()),
-                    Err(e) => errors.push(format!("{}: {e}", root.text())),
+                    Ok(()) => deleted.push(path.text()),
+                    Err(e) => errors.push(format!("{}: {e}", path.text())),
                 }
                 if progress.cancel.is_cancelled(Some(&progress.id))? {
                     break;
                 }
             }
             let cancelled = progress.cancel.is_cancelled(Some(&progress.id))?;
-            if let Some(path) = paths.first().and_then(Value::as_str) {
+            if let Some(path) = roots.first() {
                 progress.emit(
                     if cancelled {
                         "cancelled"
@@ -1710,7 +1777,7 @@ async fn mutations(
                     } else {
                         "failed"
                     },
-                    &Location::parse(path)?,
+                    path,
                     true,
                 );
             }

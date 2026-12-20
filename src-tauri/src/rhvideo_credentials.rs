@@ -8,11 +8,14 @@ const MAGIC:&[u8]=b"RHVIDEO-LOGIN-1\0";
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub version:u8,pub server:String,pub username:String,pub token:String,pub refresh_at:u64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub password:Option<String>,
 }
 impl Record {
     fn validate(&self)->Result<(),String>{
         if self.version!=1||self.username.trim().is_empty()||self.username.len()>1024||self.username.chars().any(char::is_control)
-            ||self.token.is_empty()||self.token.len()>32768||self.token.chars().any(char::is_control)||self.refresh_at==0 {
+            ||self.token.is_empty()||self.token.len()>32768||self.token.chars().any(char::is_control)||self.refresh_at==0
+            ||self.password.as_deref().is_some_and(|p|p.is_empty()||p.len()>4096||p.contains('\0')) {
             return Err("已保存的登录格式无效，请重新登录".into());
         }
         super::base_url(&self.server)?;Ok(())
@@ -61,22 +64,32 @@ fn crypt(bytes:&[u8],scope:&[u8],encrypt:bool)->Result<Vec<u8>,String>{
         let value=if output.cbData==0{Vec::new()}else{std::slice::from_raw_parts(output.pbData,output.cbData as usize).to_vec()};let _=LocalFree(Some(HLOCAL(output.pbData.cast())));Ok(value)
     }
 }
-#[cfg(not(windows))]
+#[cfg(target_os="macos")]
+fn crypt(bytes:&[u8],scope:&[u8],encrypt:bool)->Result<Vec<u8>,String>{crate::macos::credentials::crypt(bytes,scope,encrypt)}
+#[cfg(not(any(windows,target_os="macos")))]
 fn crypt(_bytes:&[u8],_scope:&[u8],_encrypt:bool)->Result<Vec<u8>,String>{Err("此平台尚未接入系统登录保护，未保存明文令牌".into())}
 
 #[cfg(all(test,windows))]
 mod tests {
     use super::*;
-    fn record()->Record{Record{version:1,server:"https://example.invalid/rhvideo/".into(),username:"native-test".into(),token:"test-only-secret-token".into(),refresh_at:1800000000}}
+    fn record()->Record{Record{version:1,server:"https://example.invalid/rhvideo/".into(),username:"native-test".into(),token:"test-only-secret-token".into(),refresh_at:1800000000,password:Some("test-only-secret-pass".into())}}
     #[test]fn actual_dpapi_roundtrip_is_encrypted_scoped_and_revocable(){
         let root=tempfile::tempdir().unwrap();let vault=Vault{directory:root.path().join("desktop-a")};vault.save(&record()).unwrap();
-        assert!(!String::from_utf8_lossy(&std::fs::read(vault.path()).unwrap()).contains("test-only-secret-token"));assert_eq!(vault.read().unwrap().unwrap().token,record().token);
+        let disk=String::from_utf8_lossy(&std::fs::read(vault.path()).unwrap()).into_owned();
+        assert!(!disk.contains("test-only-secret-token"));assert!(!disk.contains("test-only-secret-pass"));
+        let restored=vault.read().unwrap().unwrap();assert_eq!(restored.token,record().token);assert_eq!(restored.password,record().password);
         let other=Vault{directory:root.path().join("desktop-b")};std::fs::create_dir(&other.directory).unwrap();std::fs::copy(vault.path(),other.path()).unwrap();assert!(other.read().is_err(),"A copied record cannot cross profile scope");
         vault.clear().unwrap();assert!(!vault.exists());assert!(vault.read().unwrap().is_none());vault.clear().unwrap();
+    }
+    #[test]fn legacy_record_without_password_still_reads_cleanly(){
+        let root=tempfile::tempdir().unwrap();let vault=Vault{directory:root.path().to_owned()};
+        let mut legacy=record();legacy.password=None;vault.save(&legacy).unwrap();
+        let restored=vault.read().unwrap().unwrap();assert_eq!(restored.token,legacy.token);assert!(restored.password.is_none());
     }
     #[test]fn tampered_oversized_and_plaintext_records_cannot_restore(){
         let root=tempfile::tempdir().unwrap();let vault=Vault{directory:root.path().to_owned()};vault.save(&record()).unwrap();let mut bytes=std::fs::read(vault.path()).unwrap();let end=bytes.len()-1;bytes[end]^=1;std::fs::write(vault.path(),bytes).unwrap();assert!(vault.read().is_err());
         std::fs::write(vault.path(),vec![0;2*LIMIT+1]).unwrap();assert!(vault.read().is_err());std::fs::write(vault.path(),serde_json::to_vec(&record()).unwrap()).unwrap();assert!(vault.read().is_err());
         let mut invalid=record();invalid.server="https://user:secret@example.invalid".into();assert!(vault.save(&invalid).is_err());
+        let mut bad_pass=record();bad_pass.password=Some(String::new());assert!(vault.save(&bad_pass).is_err());
     }
 }

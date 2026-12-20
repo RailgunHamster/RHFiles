@@ -103,6 +103,10 @@ impl ServerGroupBackend for Authority {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
@@ -110,6 +114,8 @@ struct Start {
     shares: Vec<ShareConfig>,
     bind: SocketAddr,
     protected: Vec<PathBuf>,
+    #[serde(default = "default_true", rename = "shareRecycleBin")]
+    share_recycle_bin: bool,
 }
 struct Instance {
     id: u64,
@@ -164,6 +170,7 @@ unsafe fn run(op: &[u8], request: &RequestV1) -> Result<Value, String> {
             Arc::new(groups),
         )
         .map_err(|e| e.to_string())?;
+        service.set_recycle_bin_access(args.share_recycle_bin);
         let result = json!({"id":id,"status":service.status()});
         host.last = id;
         host.active = Some(Instance {
@@ -245,6 +252,12 @@ unsafe fn run(op: &[u8], request: &RequestV1) -> Result<Value, String> {
             service
                 .revoke_webdav_credentials(string("group")?, string("peer")?)
                 .map_err(|e| e.to_string())?;
+            Value::Null
+        }
+        b"recycle-bin-access" => {
+            service.set_recycle_bin_access(
+                args["enabled"].as_bool().ok_or("Invalid recycle bin access flag")?,
+            );
             Value::Null
         }
         b"stop" => {

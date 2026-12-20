@@ -4,7 +4,7 @@
     const mobile = !!window.RHVideoBridge;
     const platform = mobile ? 'android' : /Mac/i.test(navigator.platform) ? 'macos' : /Win/i.test(navigator.platform) ? 'windows' : 'linux';
     const browserFetch = window.fetch.bind(window);
-    let serial = 0, generation, state = {}, accountEpoch = 0, token = '', preferences = {}, stored = {}, saveTimer;
+    let serial = 0, generation, state = {}, accountEpoch = 0, token = '', preferences = {}, stored = {}, saveTimer, expiredByServer = false;
     const pending = new Map();
     if (mobile) window.RHVideoBridge.onmessage = event => {
         let reply; try { reply = JSON.parse(event.data); } catch { return; }
@@ -58,7 +58,7 @@
         else console.error('RHVideo platform:', error.message);
     }
     async function activate(value) {
-        state = value; generation = state.generation; token = '';
+        state = value; generation = state.generation; token = ''; expiredByServer = false;
         stored = {}; preferences = {};
         if (state.connected) {
             state = await native('shared.state');
@@ -109,26 +109,32 @@
         let result;
         if (path === '/api/v1/auth/register') {
             await native('register', {...body, server: document.getElementById('rhvideo-server').value}); result = {status: 200, body: {registered: true}};
-        } else result = await native('shared.request', {method, path, ...(body === undefined ? {} : {body})});
+        } else {
+            result = await native('shared.request', {method, path, ...(body === undefined ? {} : {body})});
+            if (result?.status === 401) expiredByServer = true;
+        }
         if (options.signal?.aborted || epoch !== accountEpoch) throw new DOMException('Session changed', 'AbortError');
         return new Response([204, 205, 304].includes(result.status) ? null : JSON.stringify(mapAssets(result.body)), {status: result.status, headers: {'Content-Type': 'application/json'}});
     }
     const auth = {
         token: () => token,
         async login(credentials) {
-            accountEpoch++; clearTimeout(saveTimer);
-            const value = await native('connect', {...credentials, server: document.getElementById('rhvideo-server').value});
+            accountEpoch++; expiredByServer = false; clearTimeout(saveTimer);
+            const rememberPassword = document.getElementById('rhvideo-remember-password')?.checked !== false;
+            const value = await native('connect', {...credentials, rememberPassword, server: document.getElementById('rhvideo-server').value});
             return activate(value);
         },
         async logout() {
+            const keepPassword = expiredByServer;
+            expiredByServer = false;
             accountEpoch++; token = ''; clearTimeout(saveTimer);
             window.dispatchEvent(new Event('rhvideo-session'));
-            stored = {}; state = {}; await native('logout'); generation = undefined;
+            stored = {}; state = {}; await native('logout', keepPassword ? {keepPassword: true} : {}); generation = undefined;
         },
     };
     let readyState = false;
     const ready = (async () => {
-        let restored; try { restored = await native('restore'); } catch (error) { report(error); restored = await native('state'); }
+        let restored; try { restored = await native('restore', {fresh: true}); } catch (error) { report(error); restored = await native('state'); }
         await activate(restored); return state;
     })();
     const media = {nativeAvailable:mobile || platform === 'windows' || platform === 'macos',
@@ -152,6 +158,11 @@
         const label = document.createElement('label'); label.textContent = 'RHVideo 服务器地址'; label.htmlFor = 'rhvideo-server';
         const input = document.createElement('input'); input.id = 'rhvideo-server'; input.type = 'url'; input.placeholder = 'http://服务器:8000'; input.autocomplete = 'url';
         field.append(label, input); password.closest('.form-group').before(field);
+        const rememberRow = document.createElement('div'); rememberRow.className = 'form-group';
+        const rememberLabel = document.createElement('label'); rememberLabel.style.cssText = 'display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:normal';
+        const rememberInput = document.createElement('input'); rememberInput.type = 'checkbox'; rememberInput.id = 'rhvideo-remember-password'; rememberInput.checked = true; rememberInput.style.width = 'auto';
+        rememberLabel.append(rememberInput, document.createTextNode('记住密码（本机加密保存）'));
+        rememberRow.append(rememberLabel); password.closest('.form-group').after(rememberRow);
         const back=document.createElement('button');back.type='button';back.className='btn btn-secondary';back.textContent='返回 RHFiles';
         RHFilesUI.listen(back,'click',()=>api.invoke('rhvideo.close').catch(report),undefined,'rhvideo.shared.close');document.querySelector('.header-actions')?.prepend(back);
         ready.then(() => { input.value = state.server || ''; document.getElementById('username').value = state.username || ''; if (state.loginWarning) report(Error(state.loginWarning)); }).catch(report);

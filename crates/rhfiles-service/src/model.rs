@@ -51,6 +51,10 @@ pub struct Listing {
     pub entries: Vec<Entry>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -64,6 +68,8 @@ pub struct Status {
     pub discovery_error: Option<String>,
     pub recovery_warnings: Vec<String>,
     pub webdav_compatibility: Option<serde_json::Value>,
+    #[serde(default = "default_true")]
+    pub share_recycle_bin: bool,
 }
 
 #[derive(Clone, Debug)]

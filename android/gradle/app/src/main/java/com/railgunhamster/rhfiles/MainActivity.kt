@@ -203,7 +203,7 @@ class MainActivity : TauriActivity() {
   private fun shareUri(path:String):Uri = if(storage.isDocument(path)) storage.docUri(path) else {
     val f=storage.local(path);require(f.isFile && f.canRead()){"文件不可读取"};FileProvider.getUriForFile(this,"$packageName.fileprovider",f)
   }
-  internal fun fileServerState()=DeviceFileServer.state().put("autoStartError",fileServerLaunchError?:JSONObject.NULL)
+  internal fun fileServerState()=DeviceFileServer.state(this).put("autoStartError",fileServerLaunchError?:JSONObject.NULL)
 
   internal fun startFileServerOnLaunch(args:JSONObject)=synchronized(fileServerLaunchLock){
     if(!fileServerLaunchHandled&&(args.optJSONArray("roots")?.length()?:0)>0){

@@ -33,7 +33,11 @@
     select.addEventListener('change', () => setMode(select.value));
     RHVideo.ui.register({name:'media.decoder', description:'查看播放引擎设置', run:() => ({mode:mode(), modes:[...modes]})});
     RHVideo.ui.register({name:'media.setDecoder', parameters:['mode'], description:'选择播放引擎，下一次打开视频生效', run:setMode});
-    let polling = false, closed = false, timer, frame;
+    let polling = false, closed = false, timer, frame, pageScale = 0.2;
+    const nativeVolume = s => {
+        if (s.muted || s.volume <= 0 || pageScale <= 0) return 0;
+        return Math.max(1, Math.min(100, Math.round(s.volume * pageScale * 100)));
+    };
     const live = s => !s.retired && elements.get(s.node) === s;
     const nativeSlots = () => [...slots.values()].filter(s => s.native && !s.retired && !s.error);
     const elapsed = s => Math.round(performance.now() - s.start);
@@ -112,7 +116,12 @@
             });
             slot.abort.signal.addEventListener('abort', () => node.cancelVideoFrameCallback(handle), {once:true});
         }
-        node.src = RHVideoHost.asset(slot.src);
+        delete node.dataset.rhvideoNativeMedia;
+        const resolved = RHVideoHost.asset(slot.src);
+        try {
+            if (new URL(resolved, location.href).origin !== location.origin) node.crossOrigin = 'anonymous';
+        } catch (_) {}
+        node.src = resolved;
         node.playbackRate = slot.rate;
         if (options.resume === true) void node.play().catch(() => {});
         if (options.resume === false && node.autoplay) {
@@ -121,6 +130,7 @@
     }
     function startNative(slot) {
         const {node, revision} = slot;
+        node.dataset.rhvideoNativeMedia = 'true';
         node.controls = false;
         bindNative(slot);
         if (slot.controls) controls(slot);
@@ -130,7 +140,7 @@
         slot.serial = Promise.resolve().then(() => {
             if (!live(slot)) return;
             return driver.request('open', {key:slot.key, revision, path:slot.src, paused:slot.paused, interactive:slot.interactive,
-                seconds:slot.seconds, volume:slot.muted ? 0 : slot.volume * 100, rate:slot.rate});
+                seconds:slot.seconds, volume:nativeVolume(slot), rate:slot.rate});
         }).then(result => {
             if (!live(slot)) {
                 if (result?.inputId) void driver.request('close', {key:slot.key,revision,expectedInput:result.inputId}).catch(() => {});
@@ -145,6 +155,7 @@
         slots.delete(slot.key); elements.delete(node); slot.abort.abort();
         resize.unobserve(node); slot.toolbar?.remove();
         if (slot.native) {
+            delete node.dataset.rhvideoNativeMedia;
             for (const property of slot.properties) delete node[property];
             node.controls = slot.controls; node.volume = slot.volume; node.muted = slot.muted; node.playbackRate = slot.rate;
             void driver.request('close', {key:slot.key, revision:slot.revision, expectedInput:slot.input || undefined})
@@ -300,8 +311,8 @@
             void send(s, 'seek', Math.round(value * 1000)).catch(error => failure(s, error));
         });
         property('seeking', s => s.seeking !== null);
-        property('volume', s => s.volume, (s, value) => { if (!(value >= 0 && value <= 1)) throw new RangeError('Volume must be 0–1'); s.volume = Number(value); void send(s, 'volume', s.muted ? 0 : Math.round(value * 100)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
-        property('muted', s => s.muted, (s, value) => { s.muted = !!value; void send(s, 'volume', s.muted ? 0 : Math.round(s.volume * 100)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
+        property('volume', s => s.volume, (s, value) => { if (!(value >= 0 && value <= 1)) throw new RangeError('Volume must be 0–1'); s.volume = Number(value); void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
+        property('muted', s => s.muted, (s, value) => { s.muted = !!value; void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
         property('playbackRate', s => s.rate, (s, value) => { if (!(value >= .25 && value <= 4)) throw new RangeError('Rate must be .25–4'); s.rate = Number(value); void send(s, 'rate', value).catch(error => failure(s, error)); event(s.node, 'ratechange'); });
         for (const name of ['videoWidth','videoHeight']) property(name, s => s.state[name] || 0);
         function method(name, value) {
@@ -343,5 +354,13 @@
                 firstFrameMs:s.firstFrameMs ?? null, fallback:s.fallback, state};
         });
     }
-    window.RHVideoNativeMedia = Object.freeze({open, snapshot});
+    function setPageVolume(value) {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        pageScale = Math.min(1, Math.max(0, next));
+        for (const s of nativeSlots()) {
+            void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error));
+        }
+    }
+    window.RHVideoNativeMedia = Object.freeze({open, snapshot, setPageVolume});
 })();

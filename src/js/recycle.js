@@ -12,6 +12,10 @@ _builtinEn['recycle.title']='Recycle Bin';
 RECYCLE_COPY.zh.restoreFirst='请先恢复项目，再打开、编辑、复制或移动；回收站不接受直接粘贴。';
 RECYCLE_COPY.en.restoreFirst='Restore items before opening, editing, copying or moving them. Paste is unavailable in the Recycle Bin.';
 RECYCLE_COPY.zh.previousPage='显示上一批';RECYCLE_COPY.en.previousPage='Show previous items';
+RECYCLE_COPY.zh.backToDevice='返回设备';RECYCLE_COPY.en.backToDevice='Back to device';
+RECYCLE_COPY.zh.noWritePerm='设备组未授予写入权限，无法恢复';RECYCLE_COPY.en.noWritePerm='Write permission is required to restore items';
+RECYCLE_COPY.zh.noDeletePerm='设备组未授予删除权限，无法永久删除或清空';RECYCLE_COPY.en.noDeletePerm='Delete permission is required to permanently delete or empty';
+RECYCLE_COPY.zh.remoteEmptyHelp='此设备共享范围内移入回收站的文件会显示在这里。';RECYCLE_COPY.en.remoteEmptyHelp='Recycled files from this device’s shared folders appear here.';
 function recycleText(key,params={}) {
   let value=(RECYCLE_COPY[String(_lang||'').startsWith('zh')?'zh':'en'][key]||RECYCLE_COPY.en[key]||key);
   for(const [name,text]of Object.entries(params))value=value.replaceAll('{'+name+'}',String(text));
@@ -45,10 +49,26 @@ function recycleIcon(name) {
 const RECYCLE_ROOT='recycle://';
 let recycleBusy=false;
 function isRecyclePath(path){return /^recycle:\/\//i.test(String(path||''));}
+function parseRecycleDevice(path){
+  const match=/^recycle:\/\/device\/([a-f0-9]{64})\/([a-f0-9]{64})(?:\/.*)?$/i.exec(String(path||''));
+  if(!match)return null;
+  const group=match[1].toLowerCase(),peer=match[2].toLowerCase();
+  const deviceUri=typeof RHFilesDevicePaths==='object'?RHFilesDevicePaths.make(group,peer,'/'):`rhfiles-device://${group}/${peer}/`;
+  return {group,peer,deviceUri,uri:`recycle://device/${group}/${peer}`};
+}
+function makeRemoteRecyclePath(group,peer){
+  return `recycle://device/${String(group).toLowerCase()}/${String(peer).toLowerCase()}`;
+}
+function recycleLocationLabel(path){
+  const remote=parseRecycleDevice(path);
+  if(!remote)return recycleText('title');
+  const devName=typeof deviceBrowser==='object'&&typeof deviceBrowser.name==='function'?deviceBrowser.name(remote.group,remote.peer):'RHFiles · '+remote.peer.slice(0,8);
+  return devName+' · '+recycleText('title');
+}
 function recyclePane(){return G.dualOn&&G.lastActivePane==='right'?G.rp:getTab();}
 function recycleRequireLocation(pane){if(!isRecyclePath(pane?.path))throw Error('Open recycle:// first');}
 function recycleModel(pane=recyclePane()){
-  if(!pane._recycle)pane._recycle={items:[],total:0,truncated:false,query:'',sort:'deletedAt',descending:true,limit:200,loading:false,error:'',report:null,loadToken:0};
+  if(!pane._recycle)pane._recycle={items:[],total:0,truncated:false,query:'',sort:'deletedAt',descending:true,limit:200,loading:false,error:'',report:null,loadToken:0,remote:null,permissions:{write:true,delete:true}};
   return pane._recycle;
 }
 function recycleIsRight(pane){return G.dualOn&&G.rp===pane;}
@@ -87,59 +107,86 @@ function recycleSetSort(field,descending,pane=recyclePane()){
 async function recycleRefresh(pane=recyclePane()){
   if(!isRecyclePath(pane.path))throw Error('Open recycle:// first');
   const state=recycleModel(pane),token=++state.loadToken,selected=recycleSelectedIds(pane);
-  state.loading=true;state.error='';recyclePaint(pane);
+  const remote=parseRecycleDevice(pane.path);
+  state.remote=remote;state.loading=true;state.error='';recyclePaint(pane);
   try{
-    const snapshot=await call('recycle_bin_list',{});
+    let snapshot,permissions={write:true,delete:true};
+    if(remote){
+      const [listSnap,cap]=await Promise.all([
+        deviceBrowser.fs('recycle_list',remote.deviceUri),
+        deviceBrowser.fs('capabilities',remote.deviceUri).catch(()=>null),
+      ]);
+      snapshot=listSnap;
+      permissions={write:cap?.permissions?.write===true,delete:cap?.permissions?.delete===true};
+    }else{
+      snapshot=await call('recycle_bin_list',{});
+    }
     if(token!==state.loadToken||!isRecyclePath(pane.path))return;
-    Object.assign(state,{items:snapshot.items,total:snapshot.total,truncated:!!snapshot.truncated});
+    Object.assign(state,{items:snapshot.items||[],total:snapshot.total||0,truncated:!!snapshot.truncated,permissions});
     recycleRebuild(pane,selected);pane._loaded=true;
   }catch(error){if(token===state.loadToken)state.error=String(error);}
   finally{if(token===state.loadToken){state.loading=false;recyclePaint(pane);}}
   return recycleViewState(pane);
 }
-async function navigateRecycleLocation(pane,pushHistory,right){
-  if(IS_MAC){showNotice('This location currently uses the Windows Recycle Bin.');return false;}
-  const wasRecycle=isRecyclePath(pane.path);
-  if(pushHistory!==false&&!wasRecycle){const key=right?'histIdx':'historyIdx';pane.history=pane.history.slice(0,pane[key]+1);pane.history.push(RECYCLE_ROOT);pane[key]=pane.history.length-1;}
-  pane.path=RECYCLE_ROOT;pane.archivePath=null;delete pane._columnSelection;
-  if(!wasRecycle){pane.entries=[];pane.sel.clear();pane.lastIdx=-1;}
+async function navigateRecycleLocation(pane,pushHistory,right,targetPath=RECYCLE_ROOT){
+  const remote=parseRecycleDevice(targetPath);
+  const destination=remote?remote.uri:RECYCLE_ROOT;
+  if(!remote&&IS_MAC){showNotice('This location currently uses the Windows Recycle Bin.');return false;}
+  const sameLocation=pane.path===destination;
+  if(pushHistory!==false&&!sameLocation){const key=right?'histIdx':'historyIdx';pane.history=pane.history.slice(0,pane[key]+1);pane.history.push(destination);pane[key]=pane.history.length-1;}
+  pane.path=destination;pane.archivePath=null;delete pane._columnSelection;
+  if(!sameLocation){pane.entries=[];pane.sel.clear();pane.lastIdx=-1;const state=recycleModel(pane);state.items=[];state.total=0;state.report=null;state.error='';state.query='';state.start=0;}
   if(!right){hideHomePage();showFileContent();}
-  document.getElementById(right?'right-path-input':'path-input').value=RECYCLE_ROOT;
-  renderBreadcrumb(RECYCLE_ROOT,right?'right-breadcrumb':undefined,undefined,undefined,right);
+  document.getElementById(right?'right-path-input':'path-input').value=destination;
+  renderBreadcrumb(destination,right?'right-breadcrumb':undefined,undefined,undefined,right);
   if(!right){const input=document.getElementById('filter-input');if(input)input.value='';}
   renderTabs();updateSidebarSelection();saveTabState();updateSearchScopeUI();
-  syncDiskUsageWithActiveFolder(RECYCLE_ROOT,right);updatePreviewForSelection();
+  syncDiskUsageWithActiveFolder(destination,right);updatePreviewForSelection();
   if(typeof scheduleFileDialogIntegrationSync==='function')scheduleFileDialogIntegrationSync();
   await recycleRefresh(pane);return !recycleModel(pane).error;
 }
-async function openRecycleBin(right=G.dualOn&&G.lastActivePane==='right',newTab=false){
-  if(newTab){addTab(RECYCLE_ROOT,right);return {opened:true,path:RECYCLE_ROOT};}
-  await(right?rpNavigateTo(RECYCLE_ROOT):navigateTo(RECYCLE_ROOT));return recycleViewState(right?G.rp:getTab());
+async function openRecycleBin(right=G.dualOn&&G.lastActivePane==='right',newTab=false,targetPath=RECYCLE_ROOT){
+  if(newTab){addTab(targetPath,right);return {opened:true,path:targetPath};}
+  await(right?rpNavigateTo(targetPath):navigateTo(targetPath));return recycleViewState(right?G.rp:getTab());
+}
+async function openDeviceRecycleBin(group,peer,right=G.dualOn&&G.lastActivePane==='right',newTab=false){
+  return openRecycleBin(right,newTab,makeRemoteRecyclePath(group,peer));
 }
 async function closeRecycleBin(){const pane=recyclePane(),right=recycleIsRight(pane);if(isRecyclePath(pane.path)){const tabs=right?G.rpTabs:G.tabs;if(tabs.length>1)closeTab(pane.id,right);else await(right?rpNavigateTo(FS_ROOT):navigateTo('home://'));}return {closed:true};}
 function recycleControl(root,name){return root.querySelector('[data-recycle-control="'+name+'"]');}
 function recycleRender(pane,list,right){
-  const state=recycleModel(pane),selected=new Set(recycleSelectedIds(pane)),busy=recycleBusy||state.loading||!!state.error;
+  const state=recycleModel(pane),remote=parseRecycleDevice(pane.path),selected=new Set(recycleSelectedIds(pane)),busy=recycleBusy||state.loading||!!state.error;
+  const canWrite=!remote||state.permissions?.write===true,canDelete=!remote||state.permissions?.delete===true;
   const root=document.createElement('section');root.className='recycle-browser';root.dataset.tabId=pane.id;
-  const button=(id,key,icon,disabled)=>'<button class="dialog-btn '+(id==='restore'?'primary':'')+'" data-recycle-control="'+id+'"'+(disabled?' disabled':'')+'>'+(icon?recycleIcon(icon):'')+'<span>'+esc(recycleText(key))+'</span></button>';
-  root.innerHTML='<div class="recycle-toolbar" data-recycle-controls>'+button('restore','restore','restore',busy||!selected.size)+button('keep','keepBoth','',busy||!selected.size)+button('restore-all','restoreAll','',busy||!state.items.length||state.truncated)+button('empty','empty','trash',busy||!state.items.length||state.truncated)+'<span class="recycle-flex"></span>'+button('refresh','refresh','refresh',state.loading)+button('system','system','external',false)+'</div>'+
+  const button=(id,key,icon,disabled,title='')=>'<button class="dialog-btn '+(id==='restore'?'primary':'')+'" data-recycle-control="'+id+'"'+(disabled?' disabled':'')+(title?' title="'+esc(title)+'"':'')+'>'+(icon?recycleIcon(icon):'')+'<span>'+esc(recycleText(key))+'</span></button>';
+  root.innerHTML='<div class="recycle-toolbar" data-recycle-controls>'+
+    button('restore','restore','restore',busy||!selected.size||!canWrite,!canWrite?recycleText('noWritePerm'):'')+
+    button('keep','keepBoth','',busy||!selected.size||!canWrite,!canWrite?recycleText('noWritePerm'):'')+
+    button('restore-all','restoreAll','',busy||!state.items.length||state.truncated||!canWrite,!canWrite?recycleText('noWritePerm'):'')+
+    button('empty','empty','trash',busy||!state.items.length||state.truncated||!canDelete,!canDelete?recycleText('noDeletePerm'):'')+
+    '<span class="recycle-flex"></span>'+
+    button('refresh','refresh','refresh',state.loading)+
+    (remote?button('back-device','backToDevice','folder',false):button('system','system','external',false))+
+    '</div>'+
     '<div class="recycle-filters" data-recycle-controls><input type="search" data-recycle-control="search" placeholder="'+esc(recycleText('search'))+'" aria-label="'+esc(recycleText('search'))+'" value="'+esc(state.query)+'"><select data-recycle-control="sort" aria-label="'+esc(recycleText('date'))+'">'+[['deletedAt','date'],['name','name'],['originalFolder','folder'],['size','size'],['itemType','type']].map(([field,key])=>'<option value="'+field+'"'+(field===state.sort?' selected':'')+'>'+esc(recycleText(key))+'</option>').join('')+'</select><button class="tb" data-recycle-control="direction" aria-label="'+esc(recycleText(state.descending?'descending':'ascending'))+'">'+(state.descending?'↓':'↑')+'</button></div>'+
     (state.truncated?'<div class="recycle-banner">'+esc(recycleText('partial'))+'</div>':'')+
     (state.error?'<div class="recycle-banner recycle-error" role="alert">'+esc(recycleText('failed',{error:state.error}))+'</div>':'')+
-    '<div class="recycle-items" role="grid" aria-label="'+esc(recycleText('title'))+'"></div>'+
+    '<div class="recycle-items" role="grid" aria-label="'+esc(recycleLocationLabel(pane.path))+'"></div>'+
     '<div class="recycle-report" data-recycle-control="report" hidden></div>'+
-    '<footer class="recycle-footer" data-recycle-controls><label class="recycle-check-all"><input type="checkbox" data-recycle-control="all"'+(busy?' disabled':'')+'><span>'+esc(recycleText('all'))+'</span></label><span class="recycle-flex"></span>'+button('remove','remove','',busy||!selected.size)+'</footer>';
+    '<footer class="recycle-footer" data-recycle-controls><label class="recycle-check-all"><input type="checkbox" data-recycle-control="all"'+(busy?' disabled':'')+'><span>'+esc(recycleText('all'))+'</span></label><span class="recycle-flex"></span>'+button('remove','remove','',busy||!selected.size||!canDelete,!canDelete?recycleText('noDeletePerm'):'')+'</footer>';
   list.append(root);
-  const bind=(name,type,fn)=>RHFilesUI.listen(recycleControl(root,name),type,fn,undefined,'src.js.recycle.location.'+name+'.'+type);
+  const bind=(name,type,fn)=>{const node=recycleControl(root,name);if(node)RHFilesUI.listen(node,type,fn,undefined,'src.js.recycle.location.'+name+'.'+type);};
   bind('restore','click',()=>recycleRestore(false,false,pane).catch(()=>{}));bind('keep','click',()=>recycleRestore(true,false,pane).catch(()=>{}));
-  bind('restore-all','click',()=>recycleRestore(false,true,pane).catch(()=>{}));bind('remove','click',()=>recycleDelete(false,pane).catch(()=>{}));bind('empty','click',()=>recycleEmpty().catch(()=>{}));
-  bind('refresh','click',()=>recycleRefresh(pane));bind('system','click',()=>call('recycle_bin_open_system',{}).catch(error=>showNotice(String(error))));
+  bind('restore-all','click',()=>recycleRestore(false,true,pane).catch(()=>{}));bind('remove','click',()=>recycleDelete(false,pane).catch(()=>{}));bind('empty','click',()=>recycleEmpty(pane).catch(()=>{}));
+  bind('refresh','click',()=>recycleRefresh(pane));
+  if(remote)bind('back-device','click',()=>RHFilesAPI.invoke('devices.open',{group:remote.group,peer:remote.peer,pane:right?'right':'left'}).catch(error=>showNotice(String(error))));
+  else bind('system','click',()=>call('recycle_bin_open_system',{}).catch(error=>showNotice(String(error))));
   bind('sort','change',e=>recycleSetSort(e.target.value,state.descending,pane));bind('direction','click',()=>recycleSetSort(state.sort,!state.descending,pane));
   bind('search','input',event=>{const start=event.target.selectionStart;recycleSetQuery(event.target.value,pane);const input=recycleControl(recycleRoot(pane),'search');input.focus();try{input.setSelectionRange(start,start);}catch{}});
   bind('all','change',event=>recycleSetSelection(event.target.checked?pane.entries.map(e=>e.recycle_id):[],'replace',pane));
   const all=recycleControl(root,'all');all.checked=pane.entries.length>0&&pane.entries.every(e=>selected.has(e.recycle_id));all.indeterminate=selected.size>0&&!all.checked;
   const items=root.querySelector('.recycle-items'),visible=recycleViewItems(pane);
-  if(state.loading||!visible.length){const empty=document.createElement('div');empty.className='recycle-empty-state';empty.innerHTML=recycleIcon(state.loading?'refresh':'trash')+'<h2>'+esc(recycleText(state.loading?'loading':state.items.length?'noMatch':'emptyTitle'))+'</h2><p>'+esc(recycleText(state.items.length?'noMatchHelp':'emptyHelp'))+'</p>';items.append(empty);}
+  if(state.loading||!visible.length){const empty=document.createElement('div');empty.className='recycle-empty-state';empty.innerHTML=recycleIcon(state.loading?'refresh':'trash')+'<h2>'+esc(recycleText(state.loading?'loading':state.items.length?'noMatch':'emptyTitle'))+'</h2><p>'+esc(recycleText(state.items.length?'noMatchHelp':remote?'remoteEmptyHelp':'emptyHelp'))+'</p>';items.append(empty);}
   else{
     const head=document.createElement('div');head.className='recycle-columns';head.setAttribute('role','row');head.append(document.createElement('span'));
     for(const [field,key]of [['name','name'],['originalFolder','folder'],['deletedAt','date'],['size','size']]){
@@ -175,8 +222,9 @@ function recycleRender(pane,list,right){
   }
 }
 function recycleShowMenu(x,y,pane=recyclePane()){
-  const hasSelection=recycleSelectedIds(pane).length>0;
-  showMenuAt(x,y,[{label:recycleText('restore'),icon:'undo',disabled:!hasSelection||recycleBusy,action:()=>recycleRestore(false,false,pane)},{label:recycleText('keepBoth'),icon:'copy',disabled:!hasSelection||recycleBusy,action:()=>recycleRestore(true,false,pane)},{label:recycleText('copy'),icon:'copyPath',disabled:!hasSelection,action:()=>recycleCopyPaths(pane)},{label:recycleText('remove'),icon:'delete',disabled:!hasSelection||recycleBusy,action:()=>recycleDelete(false,pane)},{label:recycleText('empty'),icon:'delete',disabled:recycleBusy||!recycleModel(pane).items.length||recycleModel(pane).truncated,action:()=>recycleEmpty()}]);
+  const state=recycleModel(pane),remote=parseRecycleDevice(pane.path),hasSelection=recycleSelectedIds(pane).length>0;
+  const canWrite=!remote||state.permissions?.write===true,canDelete=!remote||state.permissions?.delete===true;
+  showMenuAt(x,y,[{label:recycleText('restore'),icon:'undo',disabled:!hasSelection||recycleBusy||!canWrite,action:()=>recycleRestore(false,false,pane)},{label:recycleText('keepBoth'),icon:'copy',disabled:!hasSelection||recycleBusy||!canWrite,action:()=>recycleRestore(true,false,pane)},{label:recycleText('copy'),icon:'copyPath',disabled:!hasSelection,action:()=>recycleCopyPaths(pane)},{label:recycleText('remove'),icon:'delete',disabled:!hasSelection||recycleBusy||!canDelete,action:()=>recycleDelete(false,pane)},{label:recycleText('empty'),icon:'delete',disabled:recycleBusy||!state.items.length||state.truncated||!canDelete,action:()=>recycleEmpty(pane)}]);
 }
 function recycleShowSidebarMenu(x,y){
   showMenuAt(x,y,[
@@ -187,22 +235,24 @@ function recycleShowSidebarMenu(x,y){
     {label:recycleText('empty'),icon:'delete',disabled:recycleBusy,action:()=>RHFilesAPI.invoke('recycle.empty')},
   ]);
 }
-async function recycleEmpty(){
+async function recycleEmpty(sourcePane=null){
   if(recycleBusy)throw Error(recycleText('busy'));
+  const targetPath=sourcePane&&isRecyclePath(sourcePane.path)?sourcePane.path:RECYCLE_ROOT;
+  const remote=parseRecycleDevice(targetPath);
   // A detached snapshot keeps this global action independent of tab changes,
   // filters and selection while preserving the existing two-confirmation plan.
-  const snapshotPane={path:RECYCLE_ROOT,entries:[],sel:new Set(),lastIdx:-1};
+  const snapshotPane={path:targetPath,entries:[],sel:new Set(),lastIdx:-1};
   recycleBusy=true;
   try{
     recyclePaintAll();
-    const snapshot=await call('recycle_bin_list',{});
+    const snapshot=remote?await deviceBrowser.fs('recycle_list',remote.deviceUri):await call('recycle_bin_list',{});
     if(snapshot.truncated)throw Error(recycleText('partial'));
-    Object.assign(recycleModel(snapshotPane),{items:snapshot.items,total:snapshot.total});
-    if(!snapshot.items.length){showNotice(recycleText('emptyTitle'));return;}
+    Object.assign(recycleModel(snapshotPane),{items:snapshot.items||[],total:snapshot.total||0,remote,permissions:sourcePane?recycleModel(sourcePane).permissions:{write:true,delete:true}});
+    if(!(snapshot.items||[]).length){showNotice(recycleText('emptyTitle'));return;}
   }catch(error){showNotice(String(error));throw error;}
   finally{recycleBusy=false;recyclePaintAll();}
   const outcome=await recycleDelete(true,snapshotPane);
-  if(outcome){for(const pane of [...G.tabs,...(G.rpTabs||[])])if(isRecyclePath(pane.path))recycleModel(pane).report=outcome;recyclePaintAll();}
+  if(outcome){for(const pane of [...G.tabs,...(G.rpTabs||[])])if(pane.path===targetPath)recycleModel(pane).report=outcome;recyclePaintAll();}
   return outcome;
 }
 async function recycleInspect(entry,pane=recyclePane()){
@@ -219,17 +269,23 @@ async function recycleCopyPaths(pane=recyclePane()){
 function recyclePaintAll(){for(const pane of [...G.tabs,...(G.rpTabs||[])])if(isRecyclePath(pane.path))recyclePaint(pane);}
 async function recycleRunOperation(ids,restore,keepBoth,plan,pane=recyclePane()){
   if(recycleBusy)throw Error(recycleText('busy'));if(!ids.length)return;
+  const remote=parseRecycleDevice(pane.path);
   recycleBusy=true;const state=recycleModel(pane);state.report=null;recyclePaintAll();
-  const taskId=showProgress(recycleText(restore?'restoring':'deleting',{count:ids.length}),{indeterminate:true,cancellable:true,totalItems:ids.length,aggregateProgress:true});
+  const taskId=showProgress(recycleText(restore?'restoring':'deleting',{count:ids.length}),{indeterminate:true,cancellable:!remote,totalItems:ids.length,aggregateProgress:true});
   try{
-    const result=await call(restore?'recycle_bin_restore':'recycle_bin_delete',restore?{ids,policy:keepBoth?'keepBoth':'skip',operationId:taskId}:{planId:plan.planId,confirmed:true,operationId:taskId});state.report=result;
+    const result=remote
+      ?(restore
+        ?await deviceBrowser.fs('recycle_restore',remote.deviceUri,{ids,policy:keepBoth?'keepBoth':'skip'})
+        :await deviceBrowser.fs('recycle_delete',remote.deviceUri,{planId:plan.planId,confirmed:true}))
+      :await call(restore?'recycle_bin_restore':'recycle_bin_delete',restore?{ids,policy:keepBoth?'keepBoth':'skip',operationId:taskId}:{planId:plan.planId,confirmed:true,operationId:taskId});
+    state.report=result;
     if(result.cancelled)cancelOperationTask(taskId,recycleText('cancelled'));
     else if(result.failed.length||result.skipped.length)completeOperationTask(taskId,{status:'failed',error:recycleText('report',{done:result.completed.length,skipped:result.skipped.length,failed:result.failed.length})});
     else completeOperationTask(taskId);return result;
   }catch(error){state.report={error:String(error)};failOperationTask(taskId,error);throw error;}
   finally{
     recycleBusy=false;
-    const panes=[...G.tabs,...(G.rpTabs||[])].filter(tab=>isRecyclePath(tab.path));
+    const panes=[...G.tabs,...(G.rpTabs||[])].filter(tab=>tab.path===pane.path);
     await Promise.all(panes.map(tab=>recycleRefresh(tab)));
     // Recovering files can affect an ordinary tab shown beside the bin.
     for(const [tab,right]of [[getTab(),false],[G.dualOn?G.rp:null,true]])if(tab&&!isRecyclePath(tab.path))void _refreshTabInBackground(tab,right);
@@ -237,21 +293,25 @@ async function recycleRunOperation(ids,restore,keepBoth,plan,pane=recyclePane())
 }
 async function recycleRestore(keepBoth=false,all=false,pane=recyclePane()){
   recycleRequireLocation(pane);
-  const state=recycleModel(pane);if(recycleBusy||state.loading)throw Error(recycleText('busy'));
+  const state=recycleModel(pane),remote=parseRecycleDevice(pane.path);
+  if(remote&&state.permissions?.write!==true){showNotice(recycleText('noWritePerm'));return;}
+  if(recycleBusy||state.loading)throw Error(recycleText('busy'));
   const ids=all?state.items.map(item=>item.id):recycleSelectedIds(pane);if(!ids.length)return;
   if(all){let confirmed;recycleBusy=true;recyclePaintAll();try{confirmed=await showConfirmDialog({kind:'restore',title:recycleText('restoreAllTitle'),message:recycleText('confirmRestoreAll',{count:ids.length}),confirmLabel:recycleText('restoreAll')});}finally{recycleBusy=false;recyclePaintAll();}if(!confirmed)return;}
   try{return await recycleRunOperation(ids,true,keepBoth,null,pane);}catch(error){showNotice(String(error));throw error;}
 }
 async function recycleDelete(all=false,pane=recyclePane()){
   recycleRequireLocation(pane);
-  const state=recycleModel(pane);if(recycleBusy||state.loading)throw Error(recycleText('busy'));if(all&&state.truncated)throw Error(recycleText('partial'));
+  const state=recycleModel(pane),remote=parseRecycleDevice(pane.path);
+  if(remote&&state.permissions?.delete!==true){showNotice(recycleText('noDeletePerm'));return;}
+  if(recycleBusy||state.loading)throw Error(recycleText('busy'));if(all&&state.truncated)throw Error(recycleText('partial'));
   const ids=all?state.items.map(item=>item.id):recycleSelectedIds(pane);if(!ids.length)return;
   let plan;recycleBusy=true;recyclePaintAll();
   try{
-    plan=await call('recycle_bin_prepare_delete',{ids});
+    plan=remote?await deviceBrowser.fs('recycle_prepare_delete',remote.deviceUri,{ids}):await call('recycle_bin_prepare_delete',{ids});
     if(!await showConfirmDialog({title:recycleText(all?'emptyTitleConfirm':'deleteTitle'),message:recycleText('deleteMessage',{count:plan.count}),detail:recycleText('warning')+'\n\n'+plan.names.join('\n'),confirmLabel:recycleText('continue')}))return;
     if(!await showConfirmDialog({title:recycleText('finalTitle'),message:recycleText('deleteMessage',{count:plan.count}),detail:recycleText('finalWarning'),confirmLabel:recycleText('remove')}))return;
     recycleBusy=false;return await recycleRunOperation(ids,false,false,plan,pane);
   }catch(error){state.report={error:String(error)};showNotice(String(error));throw error;}
-  finally{if(plan)await call('recycle_bin_discard_plan',{planId:plan.planId}).catch(()=>{});recycleBusy=false;recyclePaintAll();}
+  finally{if(plan)(remote?deviceBrowser.fs('recycle_discard_plan',remote.deviceUri,{planId:plan.planId}):call('recycle_bin_discard_plan',{planId:plan.planId})).catch(()=>{});recycleBusy=false;recyclePaintAll();}
 }

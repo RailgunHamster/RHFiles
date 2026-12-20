@@ -6,11 +6,55 @@
          let token = RHVideoHost.auth.token();
          const PAGE_VOLUME_DEFAULT = 0.2;
          let pageVolume = PAGE_VOLUME_DEFAULT;
+         let pageAudioContext = null;
+         let pageAudioGain = null;
+         const pageAudioSources = new WeakMap();
          function clampPageVolume(value, fallback) {
              value = parseFloat(value);
              if (!isFinite(value)) value = fallback;
              return Math.min(1, Math.max(0, value));
          }
+         function ensurePageAudioGraph() {
+             const Ctx = window.AudioContext || window.webkitAudioContext;
+             if (!Ctx) return null;
+             if (!pageAudioContext) {
+                 try {
+                     pageAudioContext = new Ctx();
+                     pageAudioGain = pageAudioContext.createGain();
+                     pageAudioGain.gain.value = pageVolume;
+                     pageAudioGain.connect(pageAudioContext.destination);
+                 } catch (e) {
+                     pageAudioContext = null;
+                     pageAudioGain = null;
+                     return null;
+                 }
+             }
+             return pageAudioGain;
+         }
+         function resumePageAudio() {
+             if (pageAudioContext && pageAudioContext.state === 'suspended') {
+                 pageAudioContext.resume().catch(function() {});
+             }
+         }
+         function pageVolumeUsesDirectScale(video) {
+             return !!video && (video.dataset?.rhvideoNativeMedia === 'true' || pageAudioSources.has(video));
+         }
+         function attachPageAudio(video) {
+             if (!video || video.dataset?.rhvideoNativeMedia === 'true') return false;
+             if (pageAudioSources.has(video)) return true;
+             const gain = ensurePageAudioGraph();
+             if (!gain || typeof pageAudioContext.createMediaElementSource !== 'function') return false;
+             try {
+                 const source = pageAudioContext.createMediaElementSource(video);
+                 source.connect(gain);
+                 pageAudioSources.set(video, source);
+                 return true;
+             } catch (e) {
+                 return false;
+             }
+         }
+         document.addEventListener('pointerdown', resumePageAudio, { passive: true });
+         document.addEventListener('keydown', resumePageAudio, { passive: true });
          function pageVolumeKey() {
              return 'rhvideo_page_volume_' + (token || 'guest');
          }
@@ -32,11 +76,20 @@
          }
          function pageVolumeApply(video, baseVolume) {
              if (!video) return;
-             let base = parseFloat(baseVolume);
-             if (!isFinite(base)) base = parseFloat(video.dataset.rhvideoBaseVolume);
+             const hasExplicit = isFinite(parseFloat(baseVolume));
+             let base = hasExplicit ? parseFloat(baseVolume) : parseFloat(video.dataset.rhvideoBaseVolume);
              if (!isFinite(base)) base = Number.isFinite(video.volume) ? video.volume : 1;
              base = clampPageVolume(base, 1);
              video.dataset.rhvideoBaseVolume = String(base);
+             attachPageAudio(video);
+             if (pageAudioGain) pageAudioGain.gain.value = pageVolume;
+             if (pageVolumeUsesDirectScale(video)) {
+                 video.dataset.rhvideoApplyingPageVolume = 'true';
+                 try {
+                     if (hasExplicit || Math.abs(video.volume - base) > 1e-4) video.volume = base;
+                 } finally { delete video.dataset.rhvideoApplyingPageVolume; }
+                 return;
+             }
              video.dataset.rhvideoApplyingPageVolume = 'true';
              try { video.volume = base * pageVolume; } finally { delete video.dataset.rhvideoApplyingPageVolume; }
          }
@@ -48,14 +101,24 @@
                      video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume, 1));
                  }
                  video.dataset.rhvideoPageVolumeBound = 'true';
+                 video.addEventListener('play', function() {
+                     attachPageAudio(video);
+                     resumePageAudio();
+                 });
                  video.addEventListener('volumechange', function() {
-                     if (video.dataset.rhvideoApplyingPageVolume === 'true' || pageVolume <= 0) return;
-                     video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume / pageVolume, 1));
+                     if (video.dataset.rhvideoApplyingPageVolume === 'true') return;
+                     if (pageVolumeUsesDirectScale(video)) {
+                         video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume, 1));
+                     } else if (pageVolume > 0) {
+                         video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume / pageVolume, 1));
+                     }
                  });
              }
-             pageVolumeApply(video);
+             pageVolumeApply(video, baseVolume);
          }
          function applyPageVolumeToVideos() {
+             if (pageAudioGain) pageAudioGain.gain.value = pageVolume;
+             if (window.RHVideoNativeMedia?.setPageVolume) window.RHVideoNativeMedia.setPageVolume(pageVolume);
              document.querySelectorAll('video').forEach(function(video) {
                  const cell = video.closest && video.closest('.grid-video-cell');
                  if (cell && typeof gridApplyVideoVolume === 'function') gridApplyVideoVolume(video);
@@ -2141,7 +2204,9 @@
              updateMediaProgressVisibility();
             if (item.type === 'video') {
                 container.innerHTML = `<video controls playsinline style="width:100%;height:100%;object-fit:contain"></video>`;
-                RHVideoHost.setVideoSource(container.querySelector("video"), item.url);
+                const viewerVideo = container.querySelector("video");
+                RHVideoHost.setVideoSource(viewerVideo, item.url);
+                pageVolumeBind(viewerVideo, 1);
                 actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h309" data-rh-a-h309="[]">← 返回截图</button>` : '');
                 controls.style.display = 'flex';
                 document.getElementById('mv-rot-btn').style.display = 'none';
@@ -5555,8 +5620,8 @@
                     </div>`
                 ).join('');
                 const video = document.getElementById('timeline-video');
-                 pageVolumeBind(video, 0.15);
                  RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${videoId}/play`);
+                 pageVolumeBind(video, 1);
                  video.play().catch(() => {});
                 video.onloadedmetadata = () => {
                     if (timelinePendingSeek !== null) {
@@ -6610,7 +6675,7 @@
 
             playlistAbortController = new AbortController();
             const video = document.getElementById('playlist-video');
-            pageVolumeBind(video, 0.2);
+            pageVolumeBind(video, 1);
             const preloadVideo = document.createElement('video');
             preloadVideo.preload = 'auto';
              pageVolumeBind(preloadVideo, 1);
@@ -7063,8 +7128,12 @@
             });
             video.addEventListener('volumechange', function() {
                 if (!isCurrentRender()) return;
-                if (video.dataset.rhvideoApplyingPageVolume !== 'true' && pageVolume > 0) {
-                    state.volume = clampPageVolume(video.volume / pageVolume, state.volume);
+                if (video.dataset.rhvideoApplyingPageVolume !== 'true') {
+                    if (pageVolumeUsesDirectScale(video)) {
+                        state.volume = clampPageVolume(video.volume, state.volume);
+                    } else if (pageVolume > 0) {
+                        state.volume = clampPageVolume(video.volume / pageVolume, state.volume);
+                    }
                 }
                 state.muted = video.muted;
                 if (state.volume > 0) state.lastVolume = state.volume;

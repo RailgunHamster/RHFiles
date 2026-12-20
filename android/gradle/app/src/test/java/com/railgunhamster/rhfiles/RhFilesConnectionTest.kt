@@ -52,6 +52,32 @@ class RhFilesConnectionTest {
     FileTasks.execute(context,job,storage)
     assertTrue(job.failures.toString(),job.failures.isEmpty());assertEquals(listOf(path),job.completed);assertEquals(1L,job.files);assertEquals(1L,job.done);assertEquals(1,writes.get())
   }}
+  @Test fun permanentDeleteIsRejectedOnRhFilesWithoutWalkingChildren(){GroupConnectionsTest().fixture{f->
+    f.onRequest={request->when(request.requestUrl!!.encodedPath){
+      "/api/v1/list","/api/v1/stat","/api/v1/delete","/api/v1/recycle-batch-checked"->throw AssertionError("Direct permanent delete must be rejected locally without network traversal")
+      else->null
+    }}
+    val context=org.robolectric.RuntimeEnvironment.getApplication();val remote=RemoteStorage(context,profileLookup={f.config()});val storage=NativeStorage(context){remote}
+    val path="remote://qa/Files/large-folder";val args=JSONObject().put("sources",org.json.JSONArray(listOf(path))).put("permanent",true)
+    val job=FileTasks.Job(java.util.UUID.randomUUID().toString(),"delete",args)
+    try{FileTasks.execute(context,job,storage);fail("Permanent delete must be rejected for RHFiles")}catch(e:IllegalArgumentException){assertTrue(e.message!!.contains("回收站"))}
+  }}
+  @Test fun remoteRecycleBinListsRestoresAndDeletesWithTwoStepPlan(){GroupConnectionsTest().fixture{f->
+    val id="0123456789abcdef"
+    f.onRequest={request->when(request.requestUrl!!.encodedPath){
+      "/api/v1/recycle-bin/list"->MockResponse().setBody("""{"items":[{"id":"$id","name":"demo.txt","originalPath":"/Files/demo.txt","originalFolder":"/Files","isDirectory":false,"size":4,"deletedAt":100,"itemType":"TXT"}],"total":1,"truncated":false}""")
+      "/api/v1/recycle-bin/restore"->MockResponse().setBody("""{"completed":[{"id":"$id","name":"demo.txt","destination":"/Files/demo.txt"}],"skipped":[],"failed":[],"cancelled":false}""")
+      "/api/v1/recycle-bin/prepare-delete"->MockResponse().setBody("""{"planId":"plan-token-123","count":1,"names":["demo.txt"]}""")
+      "/api/v1/recycle-bin/delete"->MockResponse().setBody("""{"completed":[{"id":"$id","name":"demo.txt","destination":null}],"skipped":[],"failed":[],"cancelled":false}""")
+      else->null
+    }}
+    val conn=RhFilesConnection(f.config())
+    assertEquals(1,conn.recycleBinList().getInt("total"))
+    assertEquals(1,conn.recycleBinRestore(listOf(id),"skip").getJSONArray("completed").length())
+    val plan=conn.recycleBinPrepareDelete(listOf(id))
+    assertEquals("plan-token-123",plan.getString("planId"))
+    assertEquals(1,conn.recycleBinDelete("plan-token-123",true).getJSONArray("completed").length())
+  }}
   private var baseline=0
   private fun https(block:(MockWebServer,JSONObject)->Unit){
     GroupConnectionsTest().fixture{f->

@@ -1,5 +1,6 @@
 //! RHVideo client, not a bundled server or a direct database connection.
-//! Passwords are used once; bearer tokens never enter the renderer or backups.
+//! Bearer tokens and optional remembered passwords stay encrypted in the OS
+//! vault and never enter the renderer, config files, sync, or backups.
 #[path="rhvideo_shared.rs"]
 mod shared_frontend;
 #[cfg(target_os="macos")]
@@ -75,7 +76,7 @@ fn login_deadline(expires:u64)->u64{chrono::Utc::now().timestamp().max(0)as u64+
 // Caller holds SESSION: persistence is part of the same account transaction.
 fn store_login(session:&Session){
     let result=(||{
-        let value=credentials::Record{version:1,server:session.base.to_string(),username:session.username.clone(),token:session.token.lock().map_err(|_|"登录状态不可用")?.clone(),refresh_at:session.refresh_at.load(Ordering::Relaxed)};
+        let value=credentials::Record{version:1,server:session.base.to_string(),username:session.username.clone(),token:session.token.lock().map_err(|_|"登录状态不可用")?.clone(),refresh_at:session.refresh_at.load(Ordering::Relaxed),password:session.password.clone()};
         credentials::Vault::profile()?.save(&value)
     })();
     if let Ok(mut state)=LOGIN_STATE.lock(){state.warning=result.err().map(|e|format!("本机登录未保存：{e}")).unwrap_or_default();}
@@ -83,17 +84,36 @@ fn store_login(session:&Session){
 fn store_active_login(session:&Session){
     if let Ok(slot)=SESSION.lock(){if slot.as_ref().is_some_and(|s|s.generation==session.generation)&&GENERATION.load(Ordering::SeqCst)==session.generation{store_login(session);}}
 }
-fn expire_login(session:&Session){
+fn expire_login(session:&Session,clear_password:bool){
     if let Ok(mut slot)=SESSION.lock(){if GENERATION.load(Ordering::SeqCst)==session.generation&&(slot.as_ref().is_some_and(|s|s.generation==session.generation)||slot.is_none()&&LOGIN_STATE.lock().is_ok_and(|v|v.restoring)){
         #[cfg(target_os="macos")] avplayer::stop(session.generation);
         slot.take();GENERATION.fetch_add(1,Ordering::SeqCst);
-        let result=credentials::Vault::profile().and_then(|v|v.clear());
-        if let Ok(mut state)=LOGIN_STATE.lock(){state.attempted=true;state.restoring=false;state.warning=result.err().unwrap_or_else(||"保存的登录已失效，请重新登录".into());}
+        let clear_vault=clear_password||session.password.is_none();
+        let result=if clear_vault{credentials::Vault::profile().and_then(|v|v.clear())}else{Ok(())};
+        if let Ok(mut state)=LOGIN_STATE.lock(){state.attempted=true;state.restoring=false;state.warning=result.err().unwrap_or_else(||if clear_vault{"保存的登录已失效，请重新登录".into()}else{"登录已过期，正在重新验证".into()});}
     }}
 }
-async fn session_from(base:Url,username:String,token:String,generation:u64,refresh_at:u64,client:reqwest::Client)->Result<Arc<Session>,String>{
+async fn password_login(http:&reqwest::Client,base:&Url,username:&str,password:&str)->Result<(String,u64),(bool,String)>{
+    let url=base.join("api/v1/auth/login").map_err(|_|(false,"服务器地址无效".to_owned()))?;
+    let response=http.post(url).json(&json!({"username":username,"password":password})).timeout(Duration::from_secs(20)).send().await.map_err(|e|(false,network_error(e)))?;
+    if response.status()==reqwest::StatusCode::UNAUTHORIZED{return Err((true,"已保存的 RHVideo 用户名或密码已失效（HTTP 401），请重新登录".into()));}
+    let login=json_response(response).await.map_err(|e|(false,e))?;
+    let token=login.get("access_token").and_then(Value::as_str).filter(|s|!s.is_empty()&&s.len()<32768&&!s.chars().any(char::is_control)).ok_or_else(||(false,"服务器未返回有效登录令牌".to_owned()))?.to_owned();
+    Ok((token,login_deadline(login["expires_in"].as_u64().unwrap_or(1800))))
+}
+async fn verify_identity(http:&reqwest::Client,base:&Url,token:&str,expected_user:&str)->Result<(),(bool,String)>{
+    let url=base.join("api/v1/auth/me").map_err(|_|(false,"接口路径无效".to_owned()))?;
+    let response=http.get(url).bearer_auth(token).timeout(Duration::from_secs(20)).send().await.map_err(|e|(false,network_error(e)))?;
+    if response.status()==reqwest::StatusCode::UNAUTHORIZED{return Err((true,"保存的登录已失效（HTTP 401）".into()));}
+    let identity=json_response(response).await.map_err(|e|(false,e))?;
+    if identity["username"].as_str()!=Some(expected_user)||identity["is_active"]==false{
+        return Err((true,"已保存的登录账户与服务器身份不一致，请重新登录".into()));
+    }
+    Ok(())
+}
+async fn session_from(base:Url,username:String,token:String,generation:u64,refresh_at:u64,password:Option<String>,client:reqwest::Client)->Result<Arc<Session>,String>{
     let mut bytes=[0u8;32];getrandom::fill(&mut bytes).map_err(|_|"无法生成安全的本机媒体通道")?;
-    Ok(Arc::new(Session{base,username,token:Mutex::new(token),refresh_at:AtomicU64::new(refresh_at),refresh_lock:tokio::sync::Mutex::new(()),capability:bytes.iter().map(|b|format!("{b:02x}")).collect(),port:broker().await?,generation,client,assets:Mutex::new(HashMap::new()),next_asset:AtomicU64::new(1),asset_revision:AtomicU64::new(0),videos:tokio::sync::Mutex::new(None),favorites:Mutex::new(HashSet::new()),preview:Mutex::new(PreviewState::default()),single_controls:Mutex::new(SingleControls::default()),play_preparation:play_intent::Epoch::default()}))
+    Ok(Arc::new(Session{base,username,token:Mutex::new(token),refresh_at:AtomicU64::new(refresh_at),password,refresh_lock:tokio::sync::Mutex::new(()),capability:bytes.iter().map(|b|format!("{b:02x}")).collect(),port:broker().await?,generation,client,assets:Mutex::new(HashMap::new()),next_asset:AtomicU64::new(1),asset_revision:AtomicU64::new(0),videos:tokio::sync::Mutex::new(None),favorites:Mutex::new(HashSet::new()),preview:Mutex::new(PreviewState::default()),single_controls:Mutex::new(SingleControls::default()),play_preparation:play_intent::Epoch::default()}))
 }
 async fn restore_login(fresh:bool)->Result<Value,String>{
     let observed=GENERATION.load(Ordering::SeqCst);let joined=LOGIN_STATE.lock().is_ok_and(|v|v.restoring);
@@ -105,14 +125,45 @@ async fn restore_login(fresh:bool)->Result<Value,String>{
         status.attempted=true;status.restoring=true;status.warning.clear();GENERATION.fetch_add(1,Ordering::SeqCst)+1
     };
     let result=async{
-        let saved={let _slot=SESSION.lock().map_err(|_|"媒体库状态不可用")?;if GENERATION.load(Ordering::SeqCst)!=ticket{return Ok(None);}credentials::Vault::profile()?.read()?};
+        let saved={let _slot=SESSION.lock().map_err(|_|(false,"媒体库状态不可用".to_owned()))?;if GENERATION.load(Ordering::SeqCst)!=ticket{return Ok(None);}credentials::Vault::profile().and_then(|v|v.read()).map_err(|e|(false,e))?};
         let Some(saved)=saved else{return Ok(None)};
-        let session=session_from(base_url(&saved.server)?,saved.username,saved.token,ticket,saved.refresh_at,client()?).await?;
-        let identity=session.request(reqwest::Method::GET,"api/v1/auth/me",&[],None).await?;
-        if identity["username"].as_str()!=Some(session.username.as_str())||identity["is_active"]==false{
-            return Err("已保存的登录账户与服务器身份不一致，请重新登录".into());
+        let base=base_url(&saved.server).map_err(|e|(false,e))?;
+        let http=client().map_err(|e|(false,e))?;
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let mut token=saved.token;
+        let mut refresh_at=saved.refresh_at;
+        let mut token_denied=false;
+        if now>=refresh_at {
+            let url=base.join("api/v1/auth/refresh").map_err(|_|(false,"接口路径无效".to_owned()))?;
+            let response=http.post(url).bearer_auth(&token).timeout(Duration::from_secs(20)).send().await.map_err(|e|(false,network_error(e)))?;
+            if response.status()==reqwest::StatusCode::UNAUTHORIZED {
+                token_denied=true;
+            } else {
+                let value=json_response(response).await.map_err(|e|(false,e))?;
+                token=value["access_token"].as_str().filter(|s|!s.is_empty()&&s.len()<32768&&!s.chars().any(char::is_control)).ok_or_else(||(false,"刷新登录令牌失败".to_owned()))?.to_owned();
+                refresh_at=login_deadline(value["expires_in"].as_u64().unwrap_or(1800));
+            }
         }
-        Ok::<_,String>(Some(session))
+        if !token_denied {
+            match verify_identity(&http,&base,&token,&saved.username).await {
+                Ok(())=>{}
+                Err((true,msg)) if msg.contains("HTTP 401")=>{token_denied=true;}
+                Err(err)=>return Err(err),
+            }
+        }
+        if token_denied {
+            if let Some(ref password)=saved.password {
+                // At most one re-authentication attempt using the OS-protected password.
+                let (fresh_token,fresh_deadline)=password_login(&http,&base,&saved.username,password).await?;
+                verify_identity(&http,&base,&fresh_token,&saved.username).await?;
+                token=fresh_token;
+                refresh_at=fresh_deadline;
+            } else {
+                return Err((true,"保存的登录已失效（HTTP 401），请重新登录".into()));
+            }
+        }
+        let session=session_from(base,saved.username,token,ticket,refresh_at,saved.password,http).await.map_err(|e|(false,e))?;
+        Ok::<_,(bool,String)>(Some(session))
     }.await;
     let _transition=LOGIN_TRANSITION.lock().await;
     let mut slot=SESSION.lock().map_err(|_|"媒体库状态不可用")?;
@@ -120,10 +171,9 @@ async fn restore_login(fresh:bool)->Result<Value,String>{
     match result {
         Ok(Some(session))=>{store_login(&session);*slot=Some(session);}
         Ok(None)=>{},
-        Err(error)=>{
+        Err((denied,error))=>{
             // A network outage is not a logout. Keep the protected record for
-            // a later app launch; do not loop or replay a password login.
-            let denied=error.contains("HTTP 401")||error.contains("身份不一致");
+            // a later app launch; clear only when credentials are rejected.
             let cleanup=if denied{credentials::Vault::profile().and_then(|v|v.clear()).err()}else{None};
             let safe=error.split_once("HTTP ").and_then(|(_,tail)|tail.get(..3)).filter(|code|code.bytes().all(|b|b.is_ascii_digit())).map(|code|format!("服务器验证失败（HTTP {code}）")).unwrap_or(error);
             if let Ok(mut status)=LOGIN_STATE.lock(){status.warning=format!("恢复登录失败：{safe}{}",cleanup.map(|e|format!("；{e}")).unwrap_or_default());}
@@ -449,6 +499,7 @@ struct Session {
     username: String,
     token: Mutex<String>,
     refresh_at: AtomicU64,
+    password: Option<String>,
     refresh_lock: tokio::sync::Mutex<()>,
     capability: String,
     port: u16,
@@ -832,19 +883,34 @@ impl Session {
             .send()
             .await
             .map_err(network_error)?;
-        if response.status()==reqwest::StatusCode::UNAUTHORIZED{expire_login(self);}
-        let value = json_response(response).await?;
-        let next = value["access_token"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() < 32768 && !s.chars().any(char::is_control))
-            .ok_or("刷新登录令牌失败")?
-            .to_owned();
+        let (next, next_refresh_at) = if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            if let Some(ref password) = self.password {
+                match password_login(&self.client, &self.base, &self.username, password).await {
+                    Ok(pair) => pair,
+                    Err((denied, message)) => {
+                        if denied {
+                            expire_login(self, true);
+                        }
+                        return Err(message);
+                    }
+                }
+            } else {
+                expire_login(self, true);
+                let _ = json_response(response).await?;
+                return Err("登录已失效，请重新登录".into());
+            }
+        } else {
+            let value = json_response(response).await?;
+            let next = value["access_token"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() < 32768 && !s.chars().any(char::is_control))
+                .ok_or("刷新登录令牌失败")?
+                .to_owned();
+            (next, login_deadline(value["expires_in"].as_u64().unwrap_or(1800)))
+        };
         if self.generation!=GENERATION.load(Ordering::SeqCst){return Err("媒体账户已改变，旧登录刷新未应用".into());}
         *self.token.lock().map_err(|_| "登录状态不可用")? = next.clone();
-        self.refresh_at.store(
-            login_deadline(value["expires_in"].as_u64().unwrap_or(1800)),
-            Ordering::Relaxed,
-        );
+        self.refresh_at.store(next_refresh_at, Ordering::Relaxed);
         store_active_login(self);
         Ok(next)
     }
@@ -886,7 +952,7 @@ impl Session {
                 .clone()
         } else {
             if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-                expire_login(self);
+                expire_login(self, false);
             }
             let value = json_response(response).await?;
             if !value.is_array() {
@@ -932,7 +998,7 @@ impl Session {
         }
         let response = request.send().await.map_err(network_error)?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            expire_login(self);
+            expire_login(self, false);
         }
         let value = json_response(response).await?;
         if GENERATION.load(Ordering::SeqCst) != self.generation {
@@ -1014,6 +1080,31 @@ impl Session {
         }))
     }
 }
+fn allowed_media_origin(headers: &HeaderMap) -> Option<&str> {
+    let origin = headers.get("origin")?.to_str().ok()?;
+    if matches!(
+        origin,
+        "http://tauri.localhost"
+            | "https://tauri.localhost"
+            | "tauri://localhost"
+            | "http://localhost:1420"
+    ) {
+        Some(origin)
+    } else {
+        None
+    }
+}
+async fn stream_preflight(headers: HeaderMap) -> Response {
+    let mut output = Response::builder().status(StatusCode::NO_CONTENT);
+    if let Some(origin) = allowed_media_origin(&headers) {
+        output = output
+            .header("access-control-allow-origin", origin)
+            .header("access-control-allow-methods", "GET, HEAD, OPTIONS")
+            .header("access-control-allow-headers", "range")
+            .header("vary", "origin");
+    }
+    output.body(Body::empty()).unwrap()
+}
 async fn broker() -> Result<u16, String> {
     BROKER
         .get_or_try_init(|| async {
@@ -1027,7 +1118,12 @@ async fn broker() -> Result<u16, String> {
             tauri::async_runtime::spawn(async move {
                 let _ = axum::serve(
                     listener,
-                    Router::new().route("/{cap}/{id}", get(stream_asset)).route("/{cap}/shared/{*path}",get(shared_frontend::stream)),
+                    Router::new()
+                        .route("/{cap}/{id}", get(stream_asset).options(stream_preflight))
+                        .route(
+                            "/{cap}/shared/{*path}",
+                            get(shared_frontend::stream).options(stream_preflight),
+                        ),
                 )
                 .await;
             });
@@ -1214,7 +1310,7 @@ async fn stream_asset(Path((cap, id)): Path<(String, String)>, headers: HeaderMa
     }
     if !response.status().is_success() {
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            expire_login(&session);
+            expire_login(&session, false);
         }
         return media_error_response(response.status(),response.headers());
     }
@@ -1253,6 +1349,12 @@ async fn stream_asset(Path((cap, id)): Path<(String, String)>, headers: HeaderMa
         .header("x-content-type-options", "nosniff")
         .header("content-type",content_type)
         .header("cache-control", "private, no-store");
+    if let Some(origin) = allowed_media_origin(&headers) {
+        output = output
+            .header("access-control-allow-origin", origin)
+            .header("access-control-expose-headers", "content-range, content-length, accept-ranges")
+            .header("vary", "origin");
+    }
     if image {output=output.header("content-security-policy","sandbox; default-src 'none'; style-src 'unsafe-inline'");}
     for name in [
         "content-length",
@@ -2012,7 +2114,10 @@ async fn rhvideo_dispatch(app:AppHandle,action:String,mut args:Value)->Result<Va
                     Ok(state())
                 };
             }
-            credentials::Vault::profile()?.clear()?;
+            let keep_password = args["keepPassword"] == true && slot.is_none();
+            if !keep_password {
+                credentials::Vault::profile()?.clear()?;
+            }
             {let mut status=LOGIN_STATE.lock().map_err(|_|"登录恢复状态不可用")?;status.attempted=true;status.restoring=false;status.warning.clear();}
             configuration::clear();
             exports::clear();
@@ -2047,6 +2152,8 @@ async fn rhvideo_dispatch(app:AppHandle,action:String,mut args:Value)->Result<Va
             let username=text(&args,"username",256)?.trim().to_owned();
             let password=text(&args,"password",4096)?;
             if username.is_empty()||password.is_empty(){return Err("请填写 RHVideo 用户名和密码".into());}
+            if args.get("rememberPassword").is_some_and(|v|!v.is_boolean()){return Err("记住密码参数无效".into());}
+            let remember_password=args.get("rememberPassword").and_then(Value::as_bool).unwrap_or(false);
             let generation = {
                 let _transition=LOGIN_TRANSITION.lock().await;
                 configuration::clear();flush_playback();
@@ -2086,7 +2193,7 @@ async fn rhvideo_dispatch(app:AppHandle,action:String,mut args:Value)->Result<Va
                 .filter(|s| !s.is_empty() && s.len() < 32768)
                 .ok_or("服务器未返回有效登录令牌")?
                 .to_owned();
-            let session=session_from(base,username.clone(),token,generation,login_deadline(login["expires_in"].as_u64().unwrap_or(1800)),client).await?;
+            let session=session_from(base,username.clone(),token,generation,login_deadline(login["expires_in"].as_u64().unwrap_or(1800)),if remember_password{Some(password.to_owned())}else{None},client).await?;
             session
                 .request(reqwest::Method::GET, "api/v1/auth/me", &[], None)
                 .await?;
@@ -2972,6 +3079,7 @@ mod tests {
             username: "test".into(),
             token: Mutex::new("test-only".into()),
             refresh_at: AtomicU64::new(u64::MAX),
+            password: None,
             refresh_lock: tokio::sync::Mutex::new(()),
             capability: "unused".into(),
             port: 0,

@@ -2,7 +2,7 @@
   "format": "rhvideo-frontend",
   "version": 1,
   "hostProtocol": 1,
-  "id": "35bf3cb4f6044e9a549fc910f23c25d2454c20a8d9e24a0e839b5ebd333d2113",
+  "id": "c3ae86df4db32501e341d18506fd5c565415bdf5d3069e454222fba5fe4cd81b",
   "entry": "static/index.html",
   "files": {
     "static/index.html": {
@@ -14,20 +14,20 @@
       "bytes": 67899
     },
     "static/app.js": {
-      "sha256": "19383237adb46b2bfd469e81dd20f7f78d1e9b3065d844f40db4928933bf8601",
-      "bytes": 500869
+      "sha256": "65448f030d679549ef06c9ebddafcf287d3b6e73854e3a4cc0841b4a8459da2e",
+      "bytes": 504282
     },
     "static/app-entry.js": {
       "sha256": "9fb0a0bc1a834b67b60887b31cad773a4c25d64cd3520165d8933204a0b3c916",
       "bytes": 1300
     },
     "static/platform.js": {
-      "sha256": "63642dfb37b4e94491499b810d38b11a341468be316ad179fbb797f1fa1bc019",
-      "bytes": 2521
+      "sha256": "6a5f270576429bc94a0470af26b1e9cdff757d4814e3b3beed010a832bb2a5de",
+      "bytes": 2766
     },
     "static/host-media.js": {
-      "sha256": "0ed61f6bd688d74d0042ccf4483fca6cc850dd682420793a845052661f80363e",
-      "bytes": 21569
+      "sha256": "79aa87b4a4a0d42f5a8dbe8584459b44fa2727adcff392da0c343e05cf8aa04a",
+      "bytes": 22369
     },
     "static/host-media.css": {
       "sha256": "c857c102d48f0c944aa34518bf5c44efdaded75f948aadb7d9174cd8d1167b18",
@@ -50,8 +50,8 @@
       "bytes": 24271
     },
     "static/operation-contract.json": {
-      "sha256": "35753be643fc4062b07b04008a31a492f0554bdb4a17bcf1a752ba6aaacb3194",
-      "bytes": 82163
+      "sha256": "b72d2a40607a943ad9411d0df9b6042ae01be95e766dd3791514103bd3a80f8e",
+      "bytes": 82270
     },
     "static/search-client.js": {
       "sha256": "ff3fdd0cc04857aa4d891d893e847d2e0d542456ab06fdda2fdca3291230b024",
@@ -141,16 +141,16 @@
   "inputs": {
     "static/index.html": "0ea73b23778bdc30a4f599e1f316301c9c2515bf9b6210e09f5b13daa3bebc67",
     "static/app.css": "24683023d967d310666deed8f295eeb1fd013026c90c3e7074331b71cffa0e6d",
-    "static/app.js": "27a28518eda0da8525cedbd2f1c7f1e8c3c7a3427b09cedf31ed00337ce59175",
+    "static/app.js": "80c2a83d54667d4f19d2e30296118d87a9e66abf101abb801c3558616d74839e",
     "static/app-entry.js": "9fb0a0bc1a834b67b60887b31cad773a4c25d64cd3520165d8933204a0b3c916",
-    "static/platform.js": "63642dfb37b4e94491499b810d38b11a341468be316ad179fbb797f1fa1bc019",
-    "static/host-media.js": "0ed61f6bd688d74d0042ccf4483fca6cc850dd682420793a845052661f80363e",
+    "static/platform.js": "6a5f270576429bc94a0470af26b1e9cdff757d4814e3b3beed010a832bb2a5de",
+    "static/host-media.js": "79aa87b4a4a0d42f5a8dbe8584459b44fa2727adcff392da0c343e05cf8aa04a",
     "static/host-media.css": "c857c102d48f0c944aa34518bf5c44efdaded75f948aadb7d9174cd8d1167b18",
     "static/rhvideo-icon.svg": "2f1bcc3529396b5fe5548f62fe826c59b3df94b207d65c976edbe8fbc37ad4a8",
     "static/rhvideo-icon.png": "e59f36aff7c3d2c4dd65b0d41e54a05b2b5d918c3d087044e764327c5f5f90ba",
     "static/rhvideo-icon.ico": "be43f8dea30e9d1bfc92d661d55586e60a1f664c06afa1ee7c96a2a646429f35",
     "static/automation-api.js": "103a92d0fa3aace2138975f7f11bc06551c8172f698e1026711424984751915a",
-    "static/operation-contract.json": "35753be643fc4062b07b04008a31a492f0554bdb4a17bcf1a752ba6aaacb3194",
+    "static/operation-contract.json": "b72d2a40607a943ad9411d0df9b6042ae01be95e766dd3791514103bd3a80f8e",
     "static/search-client.js": "ff3fdd0cc04857aa4d891d893e847d2e0d542456ab06fdda2fdca3291230b024",
     "static/search-core.js": "74fc781c94054e5d6a2a3287a0e8dfb07a6e8f3c6861f70b39ca285f98a5f7e0",
     "static/search-worker.js": "2b30be628808f91f0ecbb4b73a3840083e519ffe67e2c563e2ba869d3ec32491",

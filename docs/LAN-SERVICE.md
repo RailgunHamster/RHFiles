@@ -16,7 +16,12 @@ RHFiles 设备之间只使用[设备组](DEVICE-GROUPS.md)授权。Windows 0.1.8
 
 ## 网络与恢复
 
-Windows 0.1.124 起声明 `batch-recycle` 能力：`POST /api/v1/recycle-batch-checked` 接收 `entries:[{path,revision?}]`，每批最多 64 项且正文不超过 64 KiB。请求先检查共享边界、锁、权限和重复/嵌套来源，再捕获文件版本；提供的选择版本必须匹配。返回 `recycled:[{path,receipt}]` 和 `errors:[{path,code,message}]`，不是整批原子事务。普通删除在服务所在电脑回收整个来源文件夹，不在网络上逐个删除子文件。操作 ID 仍绑定成员和请求摘要；断线只查询回执，不重新提交写入。快速操作可直接返回结果，较长操作的回执读取最多等待 5 秒的完成通知，再返回处理中。
+Windows 0.1.124 起声明 `batch-recycle` 能力：`POST /api/v1/recycle-batch-checked` 接收 `entries:[{path,revision?}]`，每批最多 64 项且正文不超过 64 KiB。请求先检查共享边界、锁、权限和重复/嵌套来源，再捕获文件版本；提供的选择版本必须匹配。返回 `recycled:[{path,receipt}]` 和 `errors:[{path,code,message}]`，不是整批原子事务。RHFiles 协议下用户删除统一委托目标机直接移入回收站（Windows 使用系统回收站，非 Windows 使用共享内私有 `.rhfiles-service-trash`），禁止跨网直接彻底删除，也不在客户端跨网遍历统计文件夹大小。操作 ID 仍绑定成员和请求摘要；断线只查询回执，不重新提交写入。快速操作可直接返回结果，较长操作的回执读取最多等待 5 秒的完成通知，再返回处理中。
+
+服务端默认开放远程回收站访问（可在文件服务设置中随时开关，即时生效），声明 `remote-recycle-bin` 能力与 `recycleBinAccess` 状态：
+- `GET /api/v1/recycle-bin/list`：仅列出原始路径位于当前共享目录内且不在排除目录中的回收站项目，并以虚拟共享路径展示，不暴露未共享磁盘或本机绝对路径。
+- `POST /api/v1/recycle-bin/restore`：需设备组写入权限，支持 `skip` / `keepBoth` 策略，不覆盖已有同名文件。
+- `POST /api/v1/recycle-bin/prepare-delete`、`POST /api/v1/recycle-bin/delete`、`POST /api/v1/recycle-bin/discard-plan`：需设备组删除权限，使用绑定成员的一次性短期 `planId` 快照与明确确认，由目标机本地直接彻底删除，不在客户端跨网统计或逐项删除。
 
 ### 当前电脑客户端的边界
 

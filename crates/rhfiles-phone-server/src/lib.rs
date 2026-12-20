@@ -138,12 +138,17 @@ impl ServerGroupBackend for Authority {
         self.invoke("state", json!({}))
     }
 }
+fn default_true() -> bool {
+    true
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Config {
     directory: PathBuf,
     shares: Vec<ShareConfig>,
     port: u16,
+    #[serde(default = "default_true")]
+    share_recycle_bin: bool,
 }
 fn start(
     env: &mut JNIEnv<'_>,
@@ -190,6 +195,7 @@ fn start(
         groups,
     )
     .map_err(|e| e.to_string())?;
+    service.set_recycle_bin_access(config.share_recycle_bin);
     let result = json!(service.status());
     *all = Some(service);
     Ok(result)
@@ -220,7 +226,7 @@ unsafe fn handle(operation: &[u8], request: &RequestV1) -> Result<Value, String>
                 JObject::from_raw(record.authority.cast()),
             )
         }
-        b"state" | b"advertise" | b"stop" => {
+        b"state" | b"advertise" | b"stop" | b"recycle-on" | b"recycle-off" => {
             let mut service = slot().lock().map_err(|_| "文件服务状态不可用")?;
             match operation {
                 b"state" => Ok(service
@@ -232,6 +238,15 @@ unsafe fn handle(operation: &[u8], request: &RequestV1) -> Result<Value, String>
                         server.advertise_group_host().map_err(|e| e.to_string())?;
                     }
                     Ok(json!({}))
+                }
+                b"recycle-on" | b"recycle-off" => {
+                    let enabled = operation == b"recycle-on";
+                    if let Some(server) = service.as_ref() {
+                        server.set_recycle_bin_access(enabled);
+                        Ok(json!(server.status()))
+                    } else {
+                        Ok(json!({"running": false, "shareRecycleBin": enabled}))
+                    }
                 }
                 _ => {
                     service.take();

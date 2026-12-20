@@ -25,7 +25,13 @@
         asset: value => platform ? platform.asset(value) : value,
         setVideoSource(node, path, options = {}) {
             if (platform && window.RHVideoNativeMedia) return window.RHVideoNativeMedia.open(node, path, options);
-            if (path) node.src = platform ? platform.asset(path) : path;
+            if (path) {
+                const resolved = platform ? platform.asset(path) : path;
+                try {
+                    if (new URL(resolved, location.href).origin !== location.origin) node.crossOrigin = 'anonymous';
+                } catch (_) {}
+                node.src = resolved;
+            }
             else { node.removeAttribute('src'); node.load(); }
         },
         staticURL: value => new URL(value, assets).href,

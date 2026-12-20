@@ -107,6 +107,7 @@ const deviceBrowser=(()=>{
     const items=[
       {label:typeof t==='function'?t('sidebar.open'):text('打开','Open'),icon:'open',action:()=>window.RHFilesAPI.invoke('devices.open',{group:peer.group,peer:peer.peer}).catch(err=>showNotice(String(err)))},
       {label:typeof t==='function'?t('ctx.newTab'):text('在新标签页打开','Open in new tab'),icon:'tab',action:()=>window.RHFilesAPI.invoke('devices.open',{group:peer.group,peer:peer.peer,newTab:true}).catch(err=>showNotice(String(err)))},
+      ...(typeof openDeviceRecycleBin==='function'?[{label:text('打开回收站','Open Recycle Bin'),icon:'delete',action:()=>openDeviceRecycleBin(peer.group,peer.peer).catch(err=>showNotice(String(err)))}]:[]),
       {label:'-',action:null},
       {label:text('设置自定义名称…','Set custom name…'),icon:'rename',action:()=>promptAlias(peer)},
     ];
@@ -196,6 +197,10 @@ const deviceBrowser=(()=>{
       await api.invoke('navigation.open',{path,pane:p.pane||'active'});return {path};
     },{params:object({group:id,peer:id,path:{type:'string',maxLength:8192},newTab:{type:'boolean'},pane:{type:'string',enum:['active','left','right']}},['group','peer']),risk:'ui',description:'Browse an accepted group member in a regular file tab; connection recovery is lazy'});
     for(const [action,native]of [['entries','list'],['stat','stat'],['capabilities','capabilities'],['preview','preview'],['thumbnail','thumbnail']])api.register('devices.'+action,p=>fs(native,P.parse(p.path).uri),{params:object({path:string},['path']),risk:'read'});
+    api.register('devices.openRecycleBin',async p=>{
+      if(typeof openDeviceRecycleBin!=='function')throw Error('Recycle Bin view unavailable');
+      return openDeviceRecycleBin(p.group.toLowerCase(),p.peer.toLowerCase(),p.pane==='right',!!p.newTab);
+    },{params:object({group:id,peer:id,pane:{type:'string',enum:['left','right']},newTab:{type:'boolean'}},['group','peer']),risk:'ui',description:'Open a trusted device’s remote Recycle Bin in a tab.'});
     api.register('devices.search',p=>fs('search',P.parse(p.path).uri,{query:p.query}),{params:object({path:string,query:{type:'string',minLength:1,maxLength:512}},['path','query']),risk:'read',description:'Explicit recursive search; 15 seconds, 500 folders and 500 results maximum; no background continuation'});
     api.register('devices.resource',async p=>({url:await source(p.path)}),{params:object({path:string},['path']),risk:'read',description:'Revocable loopback-only media capability; never a remote password or bearer token'});
     api.register('devices.workingCopies',()=>call('device_transfer',{action:'working_copies',args:{}}),{params:object(),risk:'read',description:'List retained local working copies without probing any remote server'});

@@ -88,4 +88,40 @@ class RhVideoLoginTest {
       }finally{release.countDown();worker.shutdownNow()}
     }
   }
+  @Test fun rememberedPasswordIsEncryptedAndSilentlyReauthenticatesOnceWhenTokenExpires(){
+    val first=client()
+    server.enqueue(json("""{"access_token":"initial-token","expires_in":1800}"""))
+    first.connect(JSONObject().put("server",server.url("/").toString()).put("username","demo").put("password","remembered-secret-pass").put("rememberPassword",true))
+    assertEquals("/api/v1/auth/login",server.takeRequest(5,TimeUnit.SECONDS)!!.path)
+    val disk=File(context.noBackupFilesDir,"rhvideo-login-v1.enc").readBytes().toString(Charsets.UTF_8)
+    assertFalse(disk.contains("remembered-secret-pass"));assertFalse(disk.contains("initial-token"))
+    assertFalse(context.getSharedPreferences("rhvideo-client-v1",0).all.toString().contains("remembered-secret-pass"))
+    val backup=SettingsBackup(context).snapshot(JSONObject(),JSONObject()).toString()
+    assertFalse(backup.contains("remembered-secret-pass"))
+
+    // When the saved bearer token returns 401 on restore, re-login once with encrypted password.
+    server.enqueue(json("{}",401))
+    server.enqueue(json("""{"access_token":"reauthed-token","expires_in":1800}"""))
+    server.enqueue(json("""{"username":"demo","is_active":true}"""))
+    val restored=client().restore(true)
+    assertTrue(restored.getBoolean("connected"))
+    assertFalse(restored.toString().contains("remembered-secret-pass"))
+    assertFalse(restored.toString().contains("reauthed-token"))
+    assertEquals("/api/v1/auth/me",server.takeRequest(5,TimeUnit.SECONDS)!!.path)
+    val relogin=server.takeRequest(5,TimeUnit.SECONDS)!!
+    assertEquals("/api/v1/auth/login",relogin.path)
+    assertEquals("remembered-secret-pass",JSONObject(relogin.body.readUtf8()).getString("password"))
+    assertEquals("/api/v1/auth/me",server.takeRequest(5,TimeUnit.SECONDS)!!.path)
+    assertEquals("reauthed-token",vault().read()!!.token)
+    assertEquals("remembered-secret-pass",vault().read()!!.password)
+
+    // If the password itself is later rejected with 401, clear the vault and do not loop.
+    server.enqueue(json("{}",401))
+    server.enqueue(json("{}",401))
+    val rejected=client().restore(true)
+    assertFalse(rejected.getBoolean("connected"))
+    assertFalse(vault().exists())
+    assertEquals("/api/v1/auth/me",server.takeRequest(5,TimeUnit.SECONDS)!!.path)
+    assertEquals("/api/v1/auth/login",server.takeRequest(5,TimeUnit.SECONDS)!!.path)
+  }
 }

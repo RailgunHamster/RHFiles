@@ -831,10 +831,9 @@
 
     const fallback = document.createElement('div');
     fallback.className = 'mw-tile-fallback';
-    fallback.innerHTML = (isVideo
+    fallback.innerHTML = isVideo
       ? '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></svg>'
-      : '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="m3 17 5-5 4 4 4-6 5 7" stroke="currentColor" stroke-width="1.4"/></svg>')
-      + `<span>${esc(item.name)}</span>`;
+      : '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="m3 17 5-5 4 4 4-6 5 7" stroke="currentColor" stroke-width="1.4"/></svg>';
 
     const img = document.createElement('img');
     img.alt = item.name;

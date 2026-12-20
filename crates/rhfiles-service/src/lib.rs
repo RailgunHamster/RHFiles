@@ -404,7 +404,14 @@ impl Service {
             discovery_error: network.error.clone(),
             recovery_warnings: self.state.storage.recovery_warnings.lock().unwrap().clone(),
             webdav_compatibility:self.webdav.lock().unwrap().as_ref().map(|v|v.status()),
+            share_recycle_bin: self.recycle_bin_access(),
         }
+    }
+    pub fn set_recycle_bin_access(&self, enabled: bool) {
+        self.state.recycle_bin_access.store(enabled, Ordering::Release);
+    }
+    pub fn recycle_bin_access(&self) -> bool {
+        self.state.recycle_bin_access.load(Ordering::Acquire)
     }
     pub fn groups(&self) -> Arc<groups::Groups> {
         self.state.groups.clone()

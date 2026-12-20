@@ -89,6 +89,8 @@ pub struct State {
     pub(crate) activity: crate::activity::Activity,
     thumbnails: Arc<tokio::sync::Semaphore>,
     cache: Mutex<Cached>,
+    pub recycle_bin_access: std::sync::atomic::AtomicBool,
+    recycle_plans: crate::recycle::RecyclePlans,
 }
 impl State {
     #[cfg(test)]
@@ -127,6 +129,8 @@ impl State {
             activity: Default::default(),
             thumbnails: Arc::new(tokio::sync::Semaphore::new(3)),
             cache: Mutex::new(HashMap::new()),
+            recycle_bin_access: std::sync::atomic::AtomicBool::new(true),
+            recycle_plans: Default::default(),
         })
     }
     async fn unlocked(&self, path: &str, a: &Access) -> Result<()> {
@@ -150,7 +154,11 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self.code {
             "unauthorized" => 401,
-            "forbidden" | "invalid_path" | "compatibility_permission_required" | "compatibility_disabled" => 403,
+            "forbidden"
+            | "invalid_path"
+            | "compatibility_permission_required"
+            | "compatibility_disabled"
+            | "recycle_bin_disabled" => 403,
             "not_found" => 404,
             "conflict" | "offset_mismatch" => 409,
             "precondition_failed"=>412,
@@ -413,7 +421,12 @@ async fn handle(s: Arc<State>, r: Request) -> Result<Response> {
     let id=header(&r,crate::operations::HEADER).ok_or_else(||bad("操作标识无效"))?.to_owned();
     let endpoint=path.to_owned();
     let (parts,body)=r.into_parts();
-    let bytes=axum::body::to_bytes(body,65536).await.map_err(|_|bad("操作参数过大"))?;
+    let body_limit = if endpoint == "/api/v1/recycle-bin/restore" {
+        2 * 1024 * 1024
+    } else {
+        65536
+    };
+    let bytes=axum::body::to_bytes(body,body_limit).await.map_err(|_|bad("操作参数过大"))?;
     let digest=format!("{:x}",Sha256::digest([endpoint.as_bytes(),b"\0",bytes.as_ref()].concat()));
     let (receipt,fresh)=s.operations.submit(&id,&a.id,&digest)?;
     if fresh {
@@ -425,7 +438,7 @@ async fn handle(s: Arc<State>, r: Request) -> Result<Response> {
             let work=tokio::spawn(async move {handle_direct(s,Request::from_parts(parts,Body::from(bytes))).await});
             let response=match work.await {Ok(Ok(r))=>r,Ok(Err(e))=>e.into_response(),Err(_)=>Error::new("internal","远端任务异常结束，请核对结果；未重放操作").into_response()};
             let status=response.status();
-            match axum::body::to_bytes(response.into_body(),65536).await {
+            match axum::body::to_bytes(response.into_body(),8*1024*1024).await {
                 Ok(bytes)=>receipt.finish(status,bytes),
                 Err(_)=>receipt.finish(StatusCode::INTERNAL_SERVER_ERROR,bytes::Bytes::from_static(b"{\"error\":{\"code\":\"receipt_unavailable\"}}")),
             }
@@ -435,12 +448,16 @@ async fn handle(s: Arc<State>, r: Request) -> Result<Response> {
 }
 
 fn capabilities_json(s: &State, permissions: Permissions) -> serde_json::Value {
+    let recycle_bin_access = s
+        .recycle_bin_access
+        .load(std::sync::atomic::Ordering::Acquire);
     serde_json::json!({
         "protocol": 1,
         "name": "RHFiles",
         "permissions": permissions,
-        "features": ["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","direct-stream-upload","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","webdav-client-grant","symlink-mutations","conditional-uploads"],
-        "recycleBin": cfg!(windows),
+        "features": ["list","stat","range","versioned-ranges-sha256","mkdir","rename","delete","tus","direct-stream-upload","webdav","image-thumbnails","checked-mutations","async-mutation-receipts","batch-recycle","remote-recycle-bin","webdav-client-grant","symlink-mutations","conditional-uploads"],
+        "recycleBin": true,
+        "recycleBinAccess": recycle_bin_access,
         "windowsCompatibility": s.compatibility.lock().unwrap().clone(),
         "overwrite": false,
         "webdav": "/dav/",
@@ -839,6 +856,85 @@ async fn handle_direct(s: Arc<State>, mut r: Request) -> Result<Response> {
             let storage=s.storage.clone();let owner=a.id.clone();
             let result=tokio::task::spawn_blocking(move||storage.restore_recycled(&m.receipt,&owner,move||a.check(true,false))).await.map_err(|_|Error::new("internal","回收站还原失败"))?;
             s.invalidate();Ok(Json(result?).into_response())
+        },
+        ("GET","/api/v1/recycle-bin/list")=>{
+            if !s.recycle_bin_access.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::new("recycle_bin_disabled", "对方未开放远程回收站访问"));
+            }
+            a.check(false,false)?;
+            let storage=s.storage.clone();
+            let snapshot=tokio::task::spawn_blocking(move||crate::recycle::list(&storage))
+                .await
+                .map_err(|_|Error::new("internal","读取回收站失败"))??;
+            a.check(false,false)?;
+            Ok(Json(snapshot).into_response())
+        },
+        ("POST","/api/v1/recycle-bin/restore")=>{
+            if !s.recycle_bin_access.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::new("recycle_bin_disabled", "对方未开放远程回收站访问"));
+            }
+            #[derive(Deserialize)]
+            #[serde(rename_all="camelCase",deny_unknown_fields)]
+            struct RestoreBin {
+                ids: Vec<String>,
+                policy: crate::recycle::RestorePolicy,
+            }
+            let m:RestoreBin=json_limit(r,2*1024*1024).await?;
+            crate::recycle::validate_ids(&m.ids)?;
+            a.check(true,false)?;
+            let storage=s.storage.clone();
+            let outcome=tokio::task::spawn_blocking(move||{
+                crate::recycle::restore_items(&storage,m.ids,m.policy,move||a.check(true,false))
+            }).await.map_err(|_|Error::new("internal","回收站恢复失败"))??;
+            s.invalidate();
+            Ok(Json(outcome).into_response())
+        },
+        ("POST","/api/v1/recycle-bin/prepare-delete")=>{
+            if !s.recycle_bin_access.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::new("recycle_bin_disabled", "对方未开放远程回收站访问"));
+            }
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Prepare { ids: Vec<String> }
+            let m:Prepare=json_limit(r,2*1024*1024).await?;
+            crate::recycle::validate_ids(&m.ids)?;
+            a.check(false,true)?;
+            let storage=s.storage.clone();
+            let snapshot=tokio::task::spawn_blocking(move||crate::recycle::list(&storage))
+                .await
+                .map_err(|_|Error::new("internal","读取回收站失败"))??;
+            a.check(false,true)?;
+            let plan=s.recycle_plans.prepare(&a.id,m.ids,&snapshot)?;
+            Ok(Json(plan).into_response())
+        },
+        ("POST","/api/v1/recycle-bin/delete")=>{
+            if !s.recycle_bin_access.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::new("recycle_bin_disabled", "对方未开放远程回收站访问"));
+            }
+            #[derive(Deserialize)]
+            #[serde(rename_all="camelCase",deny_unknown_fields)]
+            struct DeleteBin { plan_id: String, confirmed: bool }
+            let m:DeleteBin=json(r).await?;
+            a.check(false,true)?;
+            let ids=s.recycle_plans.take(&a.id,&m.plan_id,m.confirmed)?;
+            let storage=s.storage.clone();
+            let outcome=tokio::task::spawn_blocking(move||{
+                crate::recycle::delete_items(&storage,ids,move||a.check(false,true))
+            }).await.map_err(|_|Error::new("internal","永久删除回收站项目失败"))??;
+            s.invalidate();
+            Ok(Json(outcome).into_response())
+        },
+        ("POST","/api/v1/recycle-bin/discard-plan")=>{
+            if !s.recycle_bin_access.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::new("recycle_bin_disabled", "对方未开放远程回收站访问"));
+            }
+            #[derive(Deserialize)]
+            #[serde(rename_all="camelCase",deny_unknown_fields)]
+            struct Discard { plan_id: String }
+            let m:Discard=json(r).await?;
+            a.check(false,false)?;
+            s.recycle_plans.discard(&a.id,&m.plan_id);
+            Ok(StatusCode::NO_CONTENT.into_response())
         },
         ("POST","/api/v1/rename-checked"|"/api/v1/delete-checked")=>{
             let m:CheckedMutation=json(r).await?;

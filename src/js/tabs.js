@@ -2,13 +2,13 @@
 
 function tabName(path) {
   if (path === "home://") return t('nav.home');
-  if (typeof isRecyclePath==='function'&&isRecyclePath(path)) return t('recycle.title');
+  if (typeof isRecyclePath==='function'&&isRecyclePath(path)) return typeof recycleLocationLabel==='function'?recycleLocationLabel(path):t('recycle.title');
   return displayPath(path);
 }
 
 function tabTooltip(path) {
   if (path === "home://") return t('nav.home');
-  if (typeof isRecyclePath==='function'&&isRecyclePath(path)) return t('recycle.title')+' · recycle://';
+  if (typeof isRecyclePath==='function'&&isRecyclePath(path)) return (typeof recycleLocationLabel==='function'?recycleLocationLabel(path):t('recycle.title'))+' · '+path;
   return displayPath(path);
 }
 
@@ -990,9 +990,27 @@ function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
     parts.forEach((label,index)=>{const item=document.createElement('span');item.className='bc-item';item.textContent=label;item.dataset.apiAction='devices.open';
       const destination='/'+location.parts.slice(0,index).join('/');
       RHFilesUI.listen(item,'click',()=>RHFilesAPI.invoke('devices.open',{group:location.group,peer:location.peer,path:destination,pane:isRight?'right':'left'}).catch(error=>showNotice(String(error))),undefined,'devices.breadcrumb.'+index);bc.append(item);});
-    const spacer=document.createElement('span');spacer.className='breadcrumb-spacer';RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'devices.breadcrumb.edit');bc.append(spacer);revealBreadcrumbTail(bc);return;
+    const spacer=document.createElement('span');spacer.className='breadcrumb-spacer';RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'devices.breadcrumb.edit');bc.append(spacer);
+    if(typeof openDeviceRecycleBin==='function'){
+      const binBtn=document.createElement('button');binBtn.type='button';binBtn.className='bc-item';binBtn.textContent=t('recycle.title');
+      binBtn.title=deviceBrowser.name(location.group,location.peer)+' · '+t('recycle.title');
+      binBtn.dataset.apiAction='devices.openRecycleBin';
+      RHFilesUI.listen(binBtn,'click',e=>{e.stopPropagation();openDeviceRecycleBin(location.group,location.peer,!!isRight,e.ctrlKey||e.metaKey).catch(error=>showNotice(String(error)));},undefined,'devices.breadcrumb.recycle');
+      bc.append(binBtn);
+    }
+    revealBreadcrumbTail(bc);return;
   }
   if(typeof isRecyclePath==='function'&&isRecyclePath(path)){
+    const remote=typeof parseRecycleDevice==='function'?parseRecycleDevice(path):null;
+    if(remote){
+      bc.replaceChildren();
+      const devItem=document.createElement('span');devItem.className='bc-item';devItem.textContent=deviceBrowser.name(remote.group,remote.peer);
+      RHFilesUI.listen(devItem,'click',()=>RHFilesAPI.invoke('devices.open',{group:remote.group,peer:remote.peer,path:'/',pane:isRight?'right':'left'}).catch(error=>showNotice(String(error))),undefined,'src.js.tabs.recycle.device');
+      const binItem=document.createElement('span');binItem.className='bc-item';binItem.textContent=t('recycle.title');binItem.dataset.path=remote.uri;
+      const spacer=document.createElement('span');spacer.className='breadcrumb-spacer';
+      RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'src.js.tabs.recycle.address');
+      bc.append(devItem,binItem,spacer);return;
+    }
     bc.innerHTML='<span class="bc-item" data-path="recycle://">'+esc(t('recycle.title'))+'</span><span class="breadcrumb-spacer"></span>';
     RHFilesUI.listen(bc.querySelector('.breadcrumb-spacer'),'click',()=>enterEditMode(isRight),undefined,'src.js.tabs.recycle.address');return;
   }
@@ -1416,7 +1434,7 @@ async function navigateTo(path, pushHistory) {
   // navigating away from search results clears search state
   G.searchActive = false;
   G.searchQuery = "";
-  if(typeof isRecyclePath==='function'&&isRecyclePath(path))return navigateRecycleLocation(navigatingTab,pushHistory,false);
+  if(typeof isRecyclePath==='function'&&isRecyclePath(path))return navigateRecycleLocation(navigatingTab,pushHistory,false,path);
   if (path === "home://") {
     const tab = getTab();
     if (pushHistory && path !== tab.path) {
