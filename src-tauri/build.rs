@@ -125,6 +125,15 @@ fn main() {
     println!("cargo:rerun-if-changed=../src");
     println!("cargo:rerun-if-changed=../src/css");
     println!("cargo:rerun-if-changed=../src/js");
+    #[cfg(target_os = "macos")]
+    {
+        println!("cargo:rerun-if-changed=src/rhvideo_avplayer.m");
+        cc::Build::new().file("src/rhvideo_avplayer.m").flag("-fobjc-arc")
+            .flag("-fblocks").compile("rhvideo_avplayer");
+        for framework in ["AVFoundation", "AppKit", "QuartzCore", "CoreMedia", "IOKit"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     build_update_splash();
     enable_common_controls_for_all_windows_targets();
     generate_release_history();

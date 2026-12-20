@@ -23,10 +23,10 @@ fn operation(method: &str, raw: &str) -> Result<(reqwest::Method, String), Strin
     if path.starts_with("/api/v1/auth/") && path != "/api/v1/auth/me" {
         return Err("请使用受保护的登录接口".into());
     }
-    let manifest: Value = serde_json::from_str(include_str!(
+    static CONTRACT: std::sync::OnceLock<Result<Value, serde_json::Error>> = std::sync::OnceLock::new();
+    let manifest = CONTRACT.get_or_init(|| serde_json::from_str(include_str!(
         "../../src/vendor/rhvideo/frontend/static/operation-contract.json"
-    ))
-    .map_err(|_| "前端接口清单无效")?;
+    ))).as_ref().map_err(|_| "前端接口清单无效")?;
     let admitted = manifest["business_operations"]
         .as_array()
         .ok_or("前端接口清单无效")?
@@ -182,18 +182,10 @@ pub(super) async fn request(app: AppHandle, action: &str, args: Value) -> Result
             let document = args.get("document").ok_or("缺少配置备份")?;
             configuration::document(document)?;
             let text = serde_json::to_string_pretty(document).map_err(|_| "备份无效")?;
-            #[cfg(windows)]
-            {
-                export_dialog_named(&app,&text,"RHVideo-configuration.json",&args,session.generation).await
-            }
-            #[cfg(not(windows))]
-            {
-                let _ = (app, text);
-                Err("此平台尚未接入系统保存对话框".into())
-            }
+            export_dialog_named(&app,&text,"RHVideo-configuration.json",&args,session.generation).await
         }
         value if value.starts_with("shared.media.") => {
-            #[cfg(windows)]
+            #[cfg(any(windows,target_os="macos"))]
             {
                 let url = if value == "shared.media.open" {
                     let (path, image) =
@@ -205,6 +197,9 @@ pub(super) async fn request(app: AppHandle, action: &str, args: Value) -> Result
                 } else {
                     None
                 };
+                #[cfg(target_os = "macos")]
+                return super::avplayer::request(app, value, args, url, session.generation).await;
+                #[cfg(windows)]
                 crate::rhvideo_player::shared_media::request(
                     app,
                     value,
@@ -214,7 +209,7 @@ pub(super) async fn request(app: AppHandle, action: &str, args: Value) -> Result
                 )
                 .await
             }
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows,target_os="macos")))]
             {
                 let _ = app;
                 Err("此平台尚未接入共享前端的原生解码器".into())
@@ -247,6 +242,9 @@ mod tests {
     fn media_proxy_does_not_accept_api_writes_or_external_sources() {
         assert!(media_path("api/v1/videos/id/play?quality=lowest").is_ok());
         assert!(media_path("api/v1/videos/id/thumbnail").is_ok());
+        assert!(media_path("api/v1/pictures/id/thumbnail").is_ok());
+        assert!(media_path("api/v1/pictures/id/thumbnail?url=other").is_err());
+        assert!(operation("GET", "/api/v1/files/path?path=foo").is_ok());
         for p in [
             "api/v1/auth/me",
             "api/v1/system/restart",

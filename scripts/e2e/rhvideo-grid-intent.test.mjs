@@ -4,7 +4,7 @@ for(const boundary of ['close','settings'])test('a late real gallery response ca
  let release;const held=new Promise(resolve=>release=resolve),app=await launchApp({emulateFocus:false}),receipt={passed:false,scope:'One real held metadata/close boundary, not performance acceptance'};let fixture,library;
  const native=(action,args={})=>app.evaluate('call("rhvideo_request",'+JSON.stringify({action,args})+')');
  try{
-  const file=path.join(app.directory,'grid-intent.mp4');generateClockMedia(file);fixture=await rhvideoFixture({videoFile:file,videoCount:4,galleryVideoCount:4,galleryFrameCount:2,pictureCount:0,videoDuration:20,beforeGallery:()=>held});await app.evaluate('RHFilesAPI.invoke("rhvideo.open")');
+  const file=path.join(app.directory,'grid-intent.mp4');generateClockMedia(file);fixture=await rhvideoFixture({videoFile:file,videoCount:4,galleryVideoCount:4,galleryFrameCount:2,pictureCount:0,videoDuration:20,beforeGallery:()=>held});await app.evaluate('RHFilesAPI.invoke("rhvideo.open",{shared:false})');
   const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(v=>new URL(v.url).pathname.endsWith('/rhvideo.html')),'actual library');library=await cdpSession(target,30000);
   await until(()=>library.evaluate('!!globalThis.RHFilesAPI&&["rhvideo.connection.connect","rhvideo.grid.open","rhvideo.grid.close","rhvideo.gallery.state"].every(id=>RHFilesAPI.list().some(v=>v.id===id))'),'actual required Grid APIs');
   const served=await library.evaluate('fetch("js/rhvideo-workbench.js").then(r=>r.text())'),sha=v=>createHash('sha256').update(v).digest('hex');assert.equal(sha(served),sha(fs.readFileSync(new URL('../../src/js/rhvideo-workbench.js',import.meta.url))));

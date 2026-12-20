@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal class CordisRhvideo : ManagedFeature {
   override fun MainActivity.register(m: FeatureModules.Module) {
     m.action("rhvideo.open") { _, args ->
-      onUi{startActivity(Intent(this,RhVideoActivity::class.java).putExtra("rhvideoSharedFrontend",args.optBoolean("shared",false)));JSONObject().put("opened",true)}
+      onUi{startActivity(Intent(this,RhVideoActivity::class.java).putExtra("rhvideoSharedFrontend",args.optBoolean("shared",true)));JSONObject().put("opened",true)}
     }
   }
 }

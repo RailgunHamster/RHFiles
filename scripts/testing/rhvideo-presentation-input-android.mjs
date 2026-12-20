@@ -41,7 +41,7 @@ async function main(){
   if(!installedOnly)run(['install','--no-incremental','-r',actual]);const installed=run(['shell','pm','path','com.railgunhamster.rhfiles']).trim().split(/\r?\n/);assert.equal(installed.length,1);assert.match(installed[0],/^package:\/data\/app\/[A-Za-z0-9_~+=./-]+\/base\.apk$/);assert.equal(run(['shell','sha256sum',installed[0].slice(8)]).slice(0,64),receipt.apkSha256,'Verify actual installed bytes');
   const movie=path.join(artifact,'markers.mp4');makePresentationMarkers(movie);fixture=await rhvideoFixture({videoFile:movie,videoCount:2,pictureCount:reveal?100:1,videoDuration:20});
   process.env.ANDROID_SDK_ROOT=sdk;app=await androidSession(serial);receipt.sessionArtifact=app.artifactDir;
-  await app.evaluate('(RHFilesAPI.forPane?RHFilesAPI.forPane("active"):RHFilesAPI).invoke("rhvideo.open")');
+  await app.evaluate('(RHFilesAPI.forPane?RHFilesAPI.forPane("active"):RHFilesAPI).invoke("rhvideo.open",{shared:false})');
   const pid=run(['shell','pidof','com.railgunhamster.rhfiles']).trim();assert.match(pid,/^\d+$/);receipt.pid=Number(pid);port=run(['forward','tcp:0','localabstract:webview_devtools_remote_'+pid]).trim();assert.match(port,/^\d+$/);
   const entry=await until(async()=>{const values=await(await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(2000)})).json();return values.find(p=>p.type==='page'&&p.url==='https://appassets.androidplatform.net/rhvideo/rhvideo.html');},'exact owned native library');
   page=await cdpSession(entry,30000);await page.send('Page.enable');await until(()=>page.evaluate('document.readyState==="complete"&&typeof RHVideoWorkbench==="object"&&!!RHFilesAPI.list().find(a=>a.id==="rhvideo.viewer.video")'),'initial packaged workbench');

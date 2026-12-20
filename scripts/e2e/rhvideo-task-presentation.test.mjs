@@ -18,7 +18,7 @@ test('actual task flow presents units, preserves reading state and reports unkno
     if(failure)return send(503,{detail:'Owned progress reader unavailable'});return send(200,detail);
   }});t.after(()=>fixture.close());
   const app=await launchApp({emulateFocus:true});t.after(()=>app.close());t.diagnostic('Task presentation evidence: '+app.artifactDir);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(page=>new URL(page.url).pathname==='/rhvideo.html');},'owned task presentation');
   const view=await cdpSession(target,30000);t.after(()=>view.close());await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});
   const invoke=(name,args={})=>view.evaluate(`RHFilesAPI.invoke(${JSON.stringify('rhvideo.'+name)},${JSON.stringify(args)})`),open=()=>invoke('task.detail',{kind:'default',id:'video:video-0'});

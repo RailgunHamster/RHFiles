@@ -5,7 +5,7 @@ import {clientControlsFixture,exerciseClientControls} from '../testing/rhvideo-c
 test('media cards preserve actual favorite and image failures in their UI receipts',{timeout:60000},async()=>{
  const app=await launchApp({emulateFocus:true}),receipt={passed:false};let page,fixture;
  try{
-  fixture=await clientControlsFixture();await app.evaluate('RHFilesAPI.invoke("rhvideo.open")');
+  fixture=await clientControlsFixture();await app.evaluate('RHFilesAPI.invoke("rhvideo.open",{shared:false})');
   const target=await until(async()=>{const pages=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned client-controls library');
   page=await cdpSession(target,30000);await until(()=>page.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.media.open")'),'actual media API');
   const sha=bytes=>createHash('sha256').update(bytes).digest('hex');for(const file of ['rhvideo-client.js','rhvideo-workbench.js'])assert.equal(sha(await page.evaluate('fetch('+JSON.stringify('js/'+file)+').then(r=>r.text())')),sha(fs.readFileSync(new URL('../../src/js/'+file,import.meta.url))));

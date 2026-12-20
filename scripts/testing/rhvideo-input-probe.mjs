@@ -17,7 +17,7 @@ try{
   execFileSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-loglevel','error','-filter_threads','1','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-t','30','-c:v','libx264','-threads','2','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest','-movflags','+faststart',file],{windowsHide:true,timeout:30000});
   fixture=await rhvideoFixture({videoFile:file,videoDuration:30,videoCount:slideshow?0:6,pictureCount:slideshow?4:8});
   if(slideshow)for(let i=0;i<4;i++)fixture.favorites.add('picture:picture-'+i);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=async file=>until(async()=>{const tabs=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return tabs.find(t=>new URL(t.url).pathname.endsWith('/'+file));},file);
   library=await cdpSession(await target('rhvideo.html'),30000);
   await until(()=>library.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.playlist.sequential")'),'library ready');

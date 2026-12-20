@@ -66,7 +66,7 @@ try {
         );
         page = app;
       } else {
-        await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+        await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
         const t = await until(async () => {
           const all = await (
             await fetch("http://127.0.0.1:" + app.port + "/json/list")

@@ -9,7 +9,7 @@ RHVideoHost.ready.then(() => {
 }).catch(error => showStartupError('媒体库启动失败：' + error.message));
 function loadApplication() {
     const script = document.createElement('script');
-    script.src = RHVideoHost.staticURL('app.js');
+    script.src = RHVideoHost.staticURL('app.js?v=20261220-masonry-video-1');
     script.onload = () => window.dispatchEvent(new Event('rhvideo-ready'));
     script.onerror = () => showStartupError('媒体库界面加载失败，请重新打开');
     document.body.append(script);

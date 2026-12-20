@@ -13,7 +13,7 @@ export async function rhvideoFixture({videoFile=null,videoFiles={},videoResoluti
   const watch=[{id:'watch-0',path:'D:\\FixtureMedia',enabled:true,last_scan_result:{videos:3,pictures:2}}],trash=[],batches=[];
   const folders=['山野与旅途','日常片段','城市观察','慢生活'];
   const names=['沿着山脊，看见清晨','海边的蓝色时刻','森林里的一场小雨','城市醒来之前','周末，留一点空白','穿过落日的列车','湖面与风的形状','路过人间烟火','一个很慢的下午','远山，云与自由','星空下的营地','把日子过成风景'];
-  const videos=Array.from({length:videoCount},(_,i)=>({id:'video-'+i,original_filename:names[i%names.length]+(i>11?' · '+(i+1):'')+'.mp4',duration_seconds:videoDuration??126+i*31,original_resolution:videoResolutions[i]||(i%3?'1920×1080':'3840×2160'),folder_label:videoFolders[i]??folders[i%folders.length],status:'ready'}));
+  const videos=Array.from({length:videoCount},(_,i)=>({id:'video-'+i,created_at:new Date(Date.UTC(2026,4,25-i)).toISOString(),original_duration:videoDuration??126+i*31,original_filename:names[i%names.length]+(i>11?' · '+(i+1):'')+'.mp4',duration_seconds:videoDuration??126+i*31,original_resolution:videoResolutions[i]||(i%3?'1920×1080':'3840×2160'),folder_label:videoFolders[i]??folders[i%folders.length],status:'ready'}));
   const pictures=Array.from({length:pictureCount},(_,i)=>({id:'picture-'+i,original_filename:['山间留白','远行手记','夏日的海','微光森林'][i%4]+'.webp',webp_path:'pictures/'+i+'.svg',folder_label:folders[i%4],original_resolution:'2560×1600',status:'active'}));
   const novels=[{id:'novel-0',title:'沿途的风景',folder_label:'旅行与散文',word_count:216000,chapter_count:chapterCount,status:'active',progress:null},{id:'novel-1',title:'城市以外',folder_label:'小说书架',word_count:128000,chapter_count:chapterCount,status:'active',progress:{chapter_index:1,scroll_ratio:.2,percent:40}}];
   const svg=(index)=>{

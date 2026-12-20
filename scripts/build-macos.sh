@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ "$(uname -s):$(uname -m)" == Darwin:arm64 ]] || { echo 'Build on an Apple Silicon Mac with Xcode command line tools.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-bash scripts/prepare-7zip-macos.sh
+bash scripts/prepare-7zip-macos.sh "${RHFILES_MAC_7ZIP_ARCHIVE:-}"
 iconset="$(mktemp -d)/RHFiles.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do

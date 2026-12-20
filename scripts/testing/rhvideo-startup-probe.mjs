@@ -41,7 +41,7 @@ try{
   receipt.sourceSha256=createHash('sha256').update(fs.readFileSync(sourceFile)).digest('hex');
   app=await launchApp({emulateFocus,traceOutput:true,nativeDiagnostics:readback==='stdio'});receipt.readback=readback;receipt.mainFocusEmulation=emulateFocus;
   fixture=await rhvideoFixture({videoFile:sourceFile,videoCount:1,pictureCount:0,galleryVideoCount:1,galleryFrameCount:1,videoDuration:12,videoResolutions:[`${width}x${height}`],beforeMedia:({path:request,range,requestIndex})=>{if(started!==undefined&&request.endsWith('/play'))receipt.mediaRequests.push({atMs:performance.now()-started,range:range||null,requestIndex});}});
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(p=>new URL(p.url).pathname.endsWith('/rhvideo.html'));},'library target');
   library=await cdpSession(target,30000);
   receipt.libraryFocusEmulation=emulateLibraryFocus;

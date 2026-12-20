@@ -49,6 +49,9 @@ try {
             cargo run --quiet --locked --manifest-path $manifestPath -p rhfiles-plugin-updates --bin cordis-pack -- stage-android-surfaces $dest (Join-Path $dest $assetRoot)
         }
     }
+    if ($paths -match '^src/(vendor/rhvideo/frontend/|rhvideo-shared\.html|js/rhvideo-shared-host\.js)') {
+        node (Join-Path $PSScriptRoot 'rhvideo-frontend.mjs') --check-plugin (Join-Path $scratch 'base') (Join-Path $scratch 'updated')
+    }
     $pkg=Join-Path $scratch 'packages'
     $toolNames=@()
     if ($RuntimeDirectory) {

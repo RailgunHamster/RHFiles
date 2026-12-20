@@ -21,7 +21,7 @@ async function viewFor(app,file){
 }
 const invoke=(view,name,args={})=>view.evaluate('RHFilesAPI.invoke('+JSON.stringify(playerAction(view,name))+','+JSON.stringify(args)+')');
 async function library(app,fixture){
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const view=await viewFor(app,'rhvideo.html');
   await invoke(view,'category',{kind:'video'});await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
   return view;

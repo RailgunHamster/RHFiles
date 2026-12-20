@@ -10,7 +10,7 @@ test('packaged worker searches raw technical fields and favorite filenames throu
   const fixture=await rhvideoFixture({videoCount:3}),app=await launchApp({emulateFocus:true});let view;
   t.after(async()=>{view?.close();await app.close();await fixture.close();});
   configureSearchFixture(fixture);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(row=>new URL(row.url).pathname==='/rhvideo.html'),'packaged search library');
   view=await cdpSession(target,30000);
   await until(()=>view.evaluate('!!window.RHFilesAPI?.snapshot().state.application.ready'),'library startup settled');

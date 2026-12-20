@@ -114,6 +114,12 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            // An opt-in, separately installed fixture for non-rooted hardware.
+            // The normal application never exposes the library activity.
+            if (providers.gradleProperty("rhfilesIsolatedMediaQa").orNull == "true") {
+                applicationIdSuffix = ".mediaqa"
+                sourceSets.getByName("debug").manifest.srcFile(rootProject.file("../../../../android/manifest/media-qa.xml"))
+            }
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true

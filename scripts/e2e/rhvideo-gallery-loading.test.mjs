@@ -11,7 +11,7 @@ const invoke=(view,name,args={})=>view.evaluate('RHFilesAPI.invoke('+JSON.string
 async function setup(options,{catalog=true}={}){
   const fixture=await rhvideoFixture(options),app=await launchApp({emulateFocus:true});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(p=>new URL(p.url).pathname.endsWith('/rhvideo.html'));},'library target');
     view=await cdpSession(target,30000);await until(()=>view.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.gallery.state")'),'gallery state API');
     for(const file of ['rhvideo-client.js','rhvideo-workbench.js','rhvideo-index.js','rhvideo-worker.js']){const served=await view.evaluate('fetch('+JSON.stringify('js/'+file)+').then(r=>r.text())'),source=fs.readFileSync(new URL('../../src/js/'+file,import.meta.url),'utf8'),hash=v=>createHash('sha256').update(v).digest('hex');assert.equal(hash(served),hash(source),'Use the actual embedded '+file);}

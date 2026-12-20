@@ -130,6 +130,8 @@
         let pendingStageDeleteStep = 0;
                  let pendingPreviewDeletes = new Map();
                  let previewDeleteExecution = null;
+        let previewDeleteQueueExpanded = false;
+        let previewDeleteQueueTimer = null;
                  let trashItems = [];
                  let currentPage = 1;
         let pageSize = 30;
@@ -253,6 +255,7 @@
             startQueuePolling();
             startProgressPolling();
             loadReplacementJobs();
+            queueMicrotask(openNovelFromAddress);
         }
         function logout() {
             RHDuplicates.reset();
@@ -260,7 +263,13 @@
             RHFavoriteExports.reset();
             RHSettings.reset();
             RHStorageSavings.reset();
+            resetPreviewDeleteQueue();
             RHImagePreview.close();
+            cancelPicStripHover();
+            clearPicStripSelection();
+            restorePicStripActive();
+            closePicStripPlayer();
+            picStripVideoPositions.clear();
             RHTaskCenter.close();
             clearTimeout(storagePollTimer);
             clearTimeout(watchUsagePollTimer);
@@ -362,6 +371,73 @@
             }
         }
 
+        function contextImageFile(value) {
+            if (!value) return null;
+            try {
+                const url = new URL(value, location.href);
+                if (url.origin !== location.origin) return null;
+                const thumbnail = url.pathname.match(/^\/api\/v1\/(videos|pictures)\/([^/]+)\/thumbnail$/);
+                if (thumbnail) return { kind: thumbnail[1] === 'videos' ? 'video-cover' : 'picture', reference: decodeURIComponent(thumbnail[2]) };
+                if (url.pathname.startsWith('/storage/')) return { kind: 'stored-image', reference: decodeURIComponent(url.pathname.slice(9)) };
+                return null;
+            } catch (error) { return null; }
+        }
+
+        async function copyLibraryFilePath(kind, reference) {
+            const query = new URLSearchParams({ kind, reference });
+            const response = await fetch(`${API_BASE}/files/path?${query}`, {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            const result = await response.json();
+            if (!response.ok || typeof result.path !== 'string' || !result.path) throw new Error(result.detail || '无法获取文件路径');
+            await copyContextText(result.path);
+            notify('已复制文件路径', 'success');
+        }
+
+        function openNovelFromAddress() {
+            const id = new URLSearchParams(location.search).get('novel');
+            if (!token || !id || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return;
+            switchTab('novels');
+            return openNovelReaderById(id);
+        }
+
+        function contextImageCanvas(image) {
+            if (!image.naturalWidth) throw new Error('图片尚未加载，请稍后重试');
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, 4096 / Math.max(image.naturalWidth, image.naturalHeight));
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+            return canvas;
+        }
+
+        async function copyContextImage(image) {
+            if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+                const png = image.decode().then(() => new Promise((resolve, reject) => {
+                    contextImageCanvas(image).toBlob(blob => blob ? resolve(blob) : reject(new Error('图片无法转换')), 'image/png');
+                }));
+                // Reserve clipboard access during the click, including on Safari.
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+                notify('已复制图片', 'success');
+                return;
+            }
+
+            const embedded = document.createElement('img');
+            embedded.src = contextImageCanvas(image).toDataURL('image/png');
+            let copied = false;
+            const write = event => {
+                if (!event.clipboardData) return;
+                event.clipboardData.setData('text/html', embedded.outerHTML);
+                event.preventDefault();
+                copied = true;
+            };
+            document.addEventListener('copy', write, { once: true });
+            try { document.execCommand('copy'); }
+            finally { document.removeEventListener('copy', write); }
+            if (!copied) throw new Error('浏览器无法复制图片，请通过 HTTPS 打开');
+            notify('已复制，可粘贴到支持富文本的应用', 'success');
+        }
+
         function contextMenuItems(target) {
             const items = [];
             const field = target.closest('input, textarea');
@@ -392,9 +468,8 @@
             if (row && !videoMultiSelect) {
                 if (items.length) items.push(null);
                 row.querySelectorAll('.video-actions button').forEach(button => {
-                    const label = button.classList.contains('fav-star')
-                        ? (button.classList.contains('active') ? '取消收藏' : '收藏')
-                        : (button.classList.contains('btn-danger') ? '删除视频…' : button.textContent.trim());
+                    if (button.classList.contains('fav-star')) return;
+                    const label = button.classList.contains('btn-danger') ? '删除视频…' : button.textContent.trim();
                     items.push({ label, disabled: button.disabled, danger: button.classList.contains('btn-danger'), action: () => button.click() });
                 });
                 items.push(null, { label: '多选视频', action: () => { toggleVideoMultiSelect(true); toggleVideoSelect(row.dataset.videoId, true); } });
@@ -416,10 +491,32 @@
                         { label: video.muted ? '取消静音' : '静音', action: () => { video.muted = !video.muted; } }
                     );
                 }
-                const image = target.closest('img');
-                if (image?.currentSrc || image?.src) items.push({ label: '复制图片地址', action: () => copyContextText(image.currentSrc || image.src) });
-                const link = target.closest('a[href]');
-                if (link) items.push({ label: '复制链接地址', action: () => copyContextText(link.href) });
+            }
+            const image = !target.closest('video') && (target.closest('img') || target.closest('[data-image-preview=""]')?.querySelector('img'));
+            const imageURL = image && (image.dataset.fullSrc || image.currentSrc || image.getAttribute('src'));
+            const media = browseContextTarget(target);
+            const mediaActions = browseContextMenuItems(target, media);
+            if (mediaActions.length) {
+                if (items.length) items.push(null);
+                items.push(...mediaActions);
+            }
+            const novelId = target.closest('[data-novel-id]')?.dataset.novelId;
+            if (novelId) {
+                if (items.length) items.push(null);
+                items.push({ label: '复制小说地址', action: () => copyLibraryFilePath('novel', novelId) });
+            }
+            const imageFile = media?.type === 'picture' && media.id
+                ? { kind: 'picture', reference: media.id }
+                : contextImageFile(imageURL);
+            if (media?.type === 'video' && media.id && (!media.linked || !imageFile)) {
+                items.push({ label: '复制视频地址', action: () => copyLibraryFilePath('video', media.id) });
+            }
+            if (imageURL || imageFile) {
+                if (items.length) items.push(null);
+                const frame = image.closest('[data-grid-index][data-play-index]');
+                if (frame && picStripSource === 'grid' && !picStripSelectMode) items.push({ label: '查看截图', action: () => openPicStripScreenshot(Number(frame.dataset.gridIndex), image) });
+                if (imageFile) items.push({ label: '复制图片地址', action: () => copyLibraryFilePath(imageFile.kind, imageFile.reference) });
+                if (imageURL) items.push({ label: '复制图片', action: () => copyContextImage(image) });
             }
             if (items.length) items.push(null);
             items.push({ label: '刷新页面', action: () => location.reload() });
@@ -432,6 +529,12 @@
             event.stopImmediatePropagation();
             if (appContextMenu.contains(event.target)) return;
             closeAppContextMenu();
+            if (isPicStripTouchMenu(event)) return;
+            const stripTile = event.target.closest('.is-masonry [data-strip-selection]');
+            if (stripTile) {
+                cancelPicStripHover();
+                selectPicStripImage(stripTile, false);
+            }
             const items = contextMenuItems(event.target);
             contextMenuReturnFocus = document.activeElement;
             items.forEach(item => {
@@ -476,9 +579,13 @@
             const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
             if (!appContextMenu.contains(event.target) || outside) closeAppContextMenu();
         }, true);
-        document.addEventListener('scroll', event => {
+        // Scroll notifications from pagination or focus may arrive after the
+        // menu opens. Dismiss on a new scroll gesture outside the fixed menu.
+        const dismissMenuOnScrollGesture = event => {
             if (!appContextMenu.contains(event.target)) closeAppContextMenu();
-        }, true);
+        };
+        document.addEventListener('wheel', dismissMenuOnScrollGesture, { capture: true, passive: true });
+        document.addEventListener('touchmove', dismissMenuOnScrollGesture, { capture: true, passive: true });
         window.addEventListener('resize', () => closeAppContextMenu());
         window.addEventListener('blur', () => closeAppContextMenu());
         document.addEventListener('fullscreenchange', () => closeAppContextMenu());
@@ -504,6 +611,7 @@
 
         // ============ Tabs ============
         function switchTab(tab) {
+            const previousTab = document.querySelector('[id^="tab-btn-"].active')?.id;
             ['list','grid','pictures','novels','favorites','duplicates','storage'].forEach(id => {
                 const el = document.getElementById('tab-'+id);
                 const btn = document.getElementById('tab-btn-'+id);
@@ -526,6 +634,7 @@
             if (tab === 'favorites' && favItems.length) renderFavorites();
             if (tab === 'grid' && gridRefreshPending) loadGrid(false);
             clearHighlight();
+            if (previousTab && previousTab !== 'tab-btn-' + tab) startPreviewDeleteExecution();
         }
 
         function clearHighlight() {
@@ -670,7 +779,7 @@
                     <button type="button" data-rule-action="select" data-rule-path="${key}" aria-pressed="${key === mediaTagGroupPath.join('.')}" aria-label="向${name}添加标签">${name}</button>
                     <select data-rule-action="mode" data-rule-path="${key}" aria-label="${name}组合方式"><option value="and" ${group.mode === 'and' ? 'selected' : ''}>全部满足 AND</option><option value="or" ${group.mode === 'or' ? 'selected' : ''}>任一满足 OR</option></select>
                     <button type="button" data-rule-action="add" data-rule-path="${key}" aria-label="在${name}添加子分组">＋ 子组</button><button type="button" data-rule-action="remove" data-rule-path="${key}" aria-label="移除${name}">×</button></div>
-                    <div class="media-tag-chips" data-rh-click="h306" data-rh-a-h306="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">${mediaTagChips(group, indexes, false)}</div>${!RHTagFilter.active(group) ? '<p class="media-rule-empty">在下方选择标签加入本组，空分组不影响结果。</p>' : ''}${renderMediaRuleTree(group, indexes)}</section>`;
+                    <div class="media-tag-chips" data-rh-click="h316" data-rh-a-h316="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">${mediaTagChips(group, indexes, false)}</div>${!RHTagFilter.active(group) ? '<p class="media-rule-empty">在下方选择标签加入本组，空分组不影响结果。</p>' : ''}${renderMediaRuleTree(group, indexes)}</section>`;
             }).join('');
         }
 
@@ -839,7 +948,7 @@
             if (ticket !== searchRenderTickets.get('grid-tags')) return;
             if (count) count.textContent = rows.length ? rows.length + ' 个标签' : '暂无标签';
             const allActive = !RHTagFilter.active(mediaTagFilter);
-            let html = `<button class="grid-tag-item ${allActive ? 'active' : ''}" data-rh-click="h305" data-rh-a-h305="${RHVideoBindings.encode([null,null])}">
+            let html = `<button class="grid-tag-item ${allActive ? 'active' : ''}" data-rh-click="h315" data-rh-a-h315="${RHVideoBindings.encode([null,null])}">
                 <span class="grid-tag-item-name">不限标签</span><span class="grid-tag-item-count">${gridTagAllCountText()}</span>
             </button>`;
             if (!filtered.length) {
@@ -847,10 +956,10 @@
             } else {
                 const collapsed = !!gridTagCollapsed.all;
                 html += `<div class="grid-tag-group">
-                    <button class="grid-tag-group-head" data-rh-click="h304" data-rh-a-h304="${RHVideoBindings.encode([null,null])}"><span class="grid-tag-group-chevron">${collapsed ? '▸' : '▾'}</span><span>目录标签</span><span style="margin-left:auto;color:#94a3b8;font-weight:400">${filtered.length}</span></button>`;
-                if (!collapsed) html += filtered.map(row => `<div class="media-tag-row"><button type="button" role="checkbox" aria-checked="${editing.include.includes(row.name)}" aria-label="包含标签：${favEsc(row.name)}" data-tag-choice="include" data-tag-label="${favEsc(row.name)}" class="grid-tag-item ${editing.include.includes(row.name) ? 'active' : ''}" data-rh-click="h302" data-rh-a-h302="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}" title="${favEsc(row.name)}">
+                    <button class="grid-tag-group-head" data-rh-click="h314" data-rh-a-h314="${RHVideoBindings.encode([null,null])}"><span class="grid-tag-group-chevron">${collapsed ? '▸' : '▾'}</span><span>目录标签</span><span style="margin-left:auto;color:#94a3b8;font-weight:400">${filtered.length}</span></button>`;
+                if (!collapsed) html += filtered.map(row => `<div class="media-tag-row"><button type="button" role="checkbox" aria-checked="${editing.include.includes(row.name)}" aria-label="包含标签：${favEsc(row.name)}" data-tag-choice="include" data-tag-label="${favEsc(row.name)}" class="grid-tag-item ${editing.include.includes(row.name) ? 'active' : ''}" data-rh-click="h312" data-rh-a-h312="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}" title="${favEsc(row.name)}">
                     <span class="media-tag-check" aria-hidden="true"></span><span class="grid-tag-item-name">${favEsc(row.name)}</span><span class="grid-tag-item-count">${gridTagCountText(row)}</span>
-                </button><button type="button" class="media-tag-exclude" aria-pressed="${editing.exclude.includes(row.name)}" aria-label="排除标签：${favEsc(row.name)}" data-tag-choice="exclude" data-tag-label="${favEsc(row.name)}" data-rh-click="h303" data-rh-a-h303="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">排除</button></div>`).join('');
+                </button><button type="button" class="media-tag-exclude" aria-pressed="${editing.exclude.includes(row.name)}" aria-label="排除标签：${favEsc(row.name)}" data-tag-choice="exclude" data-tag-label="${favEsc(row.name)}" data-rh-click="h313" data-rh-a-h313="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">排除</button></div>`).join('');
                 html += '</div>';
             }
             const focus = list.contains(document.activeElement) ? { label: document.activeElement.dataset.tagLabel, choice: document.activeElement.dataset.tagChoice } : null;
@@ -885,8 +994,8 @@
             const title = favEsc(media.title || '');
             const info = favEsc(media.info || '');
             const star = media.videoId ? starBtnHtml('video', media.videoId) : starBtnHtml('picture', media.pictureId);
-            return `<div class="screenshot-item" data-rh-click="h300" data-rh-a-h300="${RHVideoBindings.encode([index,null,null,null,null,null,null,null])}">
-                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h301" data-rh-a-h301="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}">
+            return `<div class="screenshot-item" ${browseMediaAttrs(media, !!media.videoId)} data-rh-click="h310" data-rh-a-h310="${RHVideoBindings.encode([null,index,null,null,null,null,null,null,null])}">
+                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h311" data-rh-a-h311="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null])}">
                 ${media.canFavorite === false ? '' : star}
                 ${media.videoId ? '<div class="play-icon"></div>' : ''}
                 <div class="overlay"><div class="fname" title="${title}">${title}</div><div class="time">${info}</div></div>
@@ -949,7 +1058,7 @@
                     for (const shot of shots) {
                         totalShots++;
                         const info = formatTime(shot.time_seconds) + ' / ' + formatTime(video.duration);
-                        nextMedia.push({ url: shot.url, title, info, videoId: video.video_id });
+                        nextMedia.push({ url: shot.url, title, info, videoId: video.video_id, resolution: video.resolution });
                     }
                 }
                 if (mixPics) {
@@ -958,7 +1067,7 @@
                         if (!matchTags(p.folder_label)) continue;
                         const title = (p.folder_label ? '['+p.folder_label+'] ' : '') + p.original_filename;
                         const info = (p.original_resolution||'?') + ' | ' + (p.original_filesize/1024/1024).toFixed(1) + 'MB';
-                        picMedia.push({ url: RHVideoHost.asset('/storage/' + p.webp_path), title, info, pictureId: p.id, canFavorite: p.can_favorite });
+                        picMedia.push({ url: RHVideoHost.asset('/storage/' + p.webp_path), title, info, pictureId: p.id, resolution: p.original_resolution, canFavorite: p.can_favorite });
                     }
                     gridMedia = picMedia.concat(nextMedia);
                 } else {
@@ -1495,7 +1604,7 @@
         function restoreGridOrder() {
             noAutoShuffle = true;
             RHVideoHost.storage.removeItem('rhvideo_shuffle_' + (token || ''));
-            loadGrid();
+            return loadGrid();
         }
 
         async function cleanupFrames() {
@@ -1541,7 +1650,6 @@
             mediaIsGridSession = items === gridMedia;
             renderMediaItem();
             const viewer = document.getElementById('media-viewer');
-            viewer.dataset.imagePreview = items === gridMedia || items === picMedia || items === favMedia ? 'off' : 'on';
             viewer.classList.remove('hidden');
             viewer.addEventListener('touchstart', mediaTouchStart);
             viewer.addEventListener('touchend', mediaTouchEnd);
@@ -1569,7 +1677,9 @@
                 saveBrowsePosition();
             }
             const viewer = document.getElementById('media-viewer');
+            const fromStrip = viewer.classList.contains('over-pic-strip');
             viewer.classList.add('hidden');
+            viewer.classList.remove('over-pic-strip');
             document.getElementById('media-content').innerHTML = '';
              document.getElementById('media-content').classList.remove('media-video-active', 'media-sequence-active');
             flushFavoritesRefresh();
@@ -1580,7 +1690,9 @@
             document.removeEventListener('keydown', mediaKeyHandler);
             mediaItems = []; mediaIndex = 0; mediaStack = []; mediaIsGridSession = false;
             document.getElementById('media-controls').style.display = 'none';
-             startPreviewDeleteExecution();
+            if (fromStrip) picStripScreenshotOpener?.focus({ preventScroll: true });
+            else startPreviewDeleteExecution();
+            picStripScreenshotOpener = null;
 
             document.getElementById('mv-rot-btn').style.display = 'none';
             if (_rotResizeBound) { window.removeEventListener('resize', _rotResizeBound); _rotResizeBound = null; }
@@ -2028,8 +2140,9 @@
             const controls = document.getElementById('media-controls');
              updateMediaProgressVisibility();
             if (item.type === 'video') {
-                container.innerHTML = `<video src="${item.url}" controls playsinline style="width:100%;height:100%;object-fit:contain"></video>`;
-                actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h299" data-rh-a-h299="[]">← 返回截图</button>` : '');
+                container.innerHTML = `<video controls playsinline style="width:100%;height:100%;object-fit:contain"></video>`;
+                RHVideoHost.setVideoSource(container.querySelector("video"), item.url);
+                actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h309" data-rh-a-h309="[]">← 返回截图</button>` : '');
                 controls.style.display = 'flex';
                 document.getElementById('mv-rot-btn').style.display = 'none';
                 setTimeout(() => {
@@ -2062,12 +2175,12 @@
                  if (currentVideo && currentVideo.paused) currentVideo.play().catch(() => {});
              }, 60);
              } else if (item.videoId) {
-                container.innerHTML = `<span data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([item.videoId,null])}" style="cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;height:100%">
+                container.innerHTML = `<span data-rh-click="h308" data-rh-a-h308="${RHVideoBindings.encode([item.videoId,null])}" style="cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;height:100%">
                     <img src="${item.url}" alt="">
                 </span>`;
-                actions.innerHTML = `${mediaStarBtn(item)}${mediaDeleteBtn(item)}<button class="btn-sm" data-rh-click="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,item.videoId,null,null])}">▶ 播放</button>
-                    <button class="btn-sm" data-rh-click="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,item.videoId,null])}">🕒 时间轴</button>
-                    <button class="btn-sm" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,item.videoId])}">📄 列表定位</button>`;
+                actions.innerHTML = `${mediaStarBtn(item)}${mediaDeleteBtn(item)}<button class="btn-sm" data-rh-click="h305" data-rh-a-h305="${RHVideoBindings.encode([null,null,item.videoId,null,null])}">▶ 播放</button>
+                    <button class="btn-sm" data-rh-click="h306" data-rh-a-h306="${RHVideoBindings.encode([null,null,null,item.videoId,null])}">🕒 时间轴</button>
+                    <button class="btn-sm" data-rh-click="h307" data-rh-a-h307="${RHVideoBindings.encode([null,null,null,null,item.videoId])}">📄 列表定位</button>`;
                 controls.style.display = 'none';
             } else {
                 container.innerHTML = `<img src="${item.url}" alt="${item.title||''}">`;
@@ -2111,11 +2224,15 @@
             }
         }
         function mediaKeyHandler(e) {
+            if (e.defaultPrevented) return;
             if (e.key === 'ArrowLeft') navMedia(-1);
             else if (e.key === 'ArrowRight') navMedia(1);
             else if (e.key === 'Escape') { closeMediaViewer(null); }
             else if (e.key === 'Home') { mediaProgressCommit({ value: '0' }); }
             else if (e.key === 'End') { mediaProgressCommit({ value: '1000' }); }
+            else return;
+            e.preventDefault();
+            e.stopPropagation();
         }
         function mediaWheelHandler(e) {
             e.preventDefault();
@@ -2123,7 +2240,9 @@
             else navMedia(-1);
         }
         function jumpToVideo(videoId) {
+            const fromStrip = document.getElementById('media-viewer').classList.contains('over-pic-strip');
             closeMediaViewer(null);
+            if (fromStrip) closePicStrip();
             switchTab('list');
             const videos = filteredVideos.length ? filteredVideos : allVideos;
             const idx = videos.findIndex(v => v.id === videoId);
@@ -2182,18 +2301,18 @@
                 const summary = [r.new ? `新增${r.new}` : null, r.updated ? `更新${r.updated}` : null, r.moved ? `移动${r.moved}` : null, r.failed ? `失败${r.failed}` : null, r.waiting_stable ? `待稳定${r.waiting_stable}` : null, r.busy ? `被占用${r.busy}` : null].filter(Boolean).join(' / ') || '暂无';
                 const last = f.last_scan_at ? new Date(f.last_scan_at).toLocaleString() : '尚未扫描';
                 return `<div class="watch-item">
-                    <label class="switch"><input type="checkbox" ${f.enabled?'checked':''} data-rh-change="h292" data-rh-a-h292="${RHVideoBindings.encode([null,f.id,null,null,null,null,null,null,null])}"><span class="slider"></span></label>
+                    <label class="switch"><input type="checkbox" ${f.enabled?'checked':''} data-rh-change="h302" data-rh-a-h302="${RHVideoBindings.encode([null,f.id,null,null,null,null,null,null,null])}"><span class="slider"></span></label>
                     <div style="min-width:0;flex:1">
                         <div class="path" title="${f.path}">${typeBadge}${f.path}</div>
                         <div class="meta">上次扫描: ${last} &bull; ${summary}</div>
                     </div>
-                    <button class="btn btn-secondary" data-rh-click="h293" data-rh-a-h293="${RHVideoBindings.encode([null,null,null,null,null,null,null,f.id,null])}">立即扫描</button>
-                    <button class="btn btn-danger" data-rh-click="h294" data-rh-a-h294="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,f.id])}">移除</button>
+                    <button class="btn btn-secondary" data-rh-click="h303" data-rh-a-h303="${RHVideoBindings.encode([null,null,null,null,null,null,null,f.id,null])}">立即扫描</button>
+                    <button class="btn btn-danger" data-rh-click="h304" data-rh-a-h304="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,f.id])}">移除</button>
                 </div>`;
             }).join('');
         }
         function syncGlobalQueueVisibility() {
-            const expanded = !!token && !globalQueueHidden;
+            const expanded = !!token && (!globalQueueHidden || previewDeleteQueueExpanded);
             document.getElementById('global-queue-status')?.classList.toggle('hidden', !expanded);
             const toggle = document.getElementById('global-queue-reopen');
             toggle?.classList.toggle('hidden', !token);
@@ -2204,10 +2323,11 @@
             }
         }
         function setGlobalQueueExpanded(expanded) {
+            previewDeleteQueueExpanded = false;
             globalQueueHidden = !expanded;
             syncGlobalQueueVisibility();
         }
-        function toggleGlobalQueue() { setGlobalQueueExpanded(globalQueueHidden); }
+        function toggleGlobalQueue() { setGlobalQueueExpanded(globalQueueHidden && !previewDeleteQueueExpanded); }
         function hideGlobalQueue() { setGlobalQueueExpanded(false); }
         function showGlobalQueue() { setGlobalQueueExpanded(true); }
         function renderQueueContext(id, filename, summary) {
@@ -2224,12 +2344,6 @@
             const pending = Number(queue.pending || 0);
             const processing = Number(queue.processing || 0);
             const failed = Number(queue.failed || 0);
-            const retryBtn = document.getElementById('retry-failed-btn');
-             if (retryBtn && !retryFailedBusy) {
-                 retryBtn.disabled = failed === 0;
-                 retryBtn.textContent = failed ? `失败重试 (${failed})` : '失败重试';
-                 retryBtn.title = failed ? `查看 ${failed} 个失败任务，逐项重试` : '当前没有失败的视频';
-             }
              const ready = Number(queue.ready || 0);
             const active = pending + processing > 0;
             const failedInfo = Array.isArray(queue.failed_items) && queue.failed_items.length ? queue.failed_items[0] : null;
@@ -2590,6 +2704,7 @@
             const onPage = currentPageVideos.filter(v => videoBatchIds.has(v.id)).length;
             document.getElementById('video-batch-count').textContent = `已选 ${videoBatchIds.size} 个 · 本页 ${onPage} 个`;
             document.getElementById('batch-replace-btn').disabled = videoBatchIds.size === 0;
+            document.getElementById('video-masonry-btn').disabled = videoMultiSelect;
         }
         // Capture before inline button handlers (including handlers that stop propagation).
         document.getElementById('videos-grid').addEventListener('click', event => {
@@ -2693,7 +2808,7 @@
                 return `<div class="video-card" data-video-id="${v.id}">
                     <div class="video-thumbnail" data-image-preview aria-label="视频缩略图">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
-                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h283" data-rh-a-h283="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h293" data-rh-a-h293="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h294" data-rh-a-h294="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
                     </div>
                     <div class="video-info">
                         <h3 title="${v.original_filename}">${v.original_filename}</h3>
@@ -2709,14 +2824,14 @@
                     <div class="video-actions">
                         ${videoMultiSelect ? `<input class="video-select-checkbox" type="checkbox" tabindex="-1" aria-hidden="true" ${videoBatchIds.has(v.id) ? 'checked' : ''} style="width:16px;height:16px;flex:0 0 auto">` : ''}
                         ${starBtnHtml('video', v.id)}
-                        <button class="btn btn-success" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">播放</button>
-                        <button class="btn btn-secondary" data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">超压播放</button>
-                        <button class="btn" data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
-                        <button class="btn" data-rh-click="h288" data-rh-a-h288="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">本地打开</button>
-                        <button class="btn" data-rh-click="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null])}" style="padding:4px 12px;font-size:0.8em">打开文件夹</button>
-                                                 <button class="btn btn-secondary" data-rh-click="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null])}" style="padding:4px 10px;font-size:0.8em" title="把原文件替换成更小的压缩版本（旧原片备份30天）">⇄ 替换原片</button>
-                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h282" data-rh-a-h282="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
-                                                 <button class="btn btn-danger" data-rh-click="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id])}" style="padding:2px 8px;font-size:1.1em;line-height:1" title="删除源文件并暂存30天">&times;</button>
+                        <button class="btn btn-success" data-rh-click="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">播放</button>
+                        <button class="btn btn-secondary" data-rh-click="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">超压播放</button>
+                        <button class="btn" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
+                        <button class="btn" data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">本地打开</button>
+                        <button class="btn" data-rh-click="h299" data-rh-a-h299="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null])}" style="padding:4px 12px;font-size:0.8em">打开文件夹</button>
+                                                 <button class="btn btn-secondary" data-rh-click="h300" data-rh-a-h300="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null])}" style="padding:4px 10px;font-size:0.8em" title="把原文件替换成更小的压缩版本（旧原片备份30天）">⇄ 替换原片</button>
+                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h292" data-rh-a-h292="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
+                                                 <button class="btn btn-danger" data-rh-click="h301" data-rh-a-h301="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id])}" style="padding:2px 8px;font-size:1.1em;line-height:1" title="删除源文件并暂存30天">&times;</button>
                     </div>
                 </div>`;
             }).join('');
@@ -2754,7 +2869,7 @@
                 <p>已选 <b>${replaceBatchIds.length}</b> 个视频，合计约 <b>${totalMB.toFixed(1)} MB</b>。确认后整批提交后端，按列表顺序排队，刷新或关闭页面不影响执行：</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h280" data-rh-a-h280="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -2763,7 +2878,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h281" data-rh-a-h281="${RHVideoBindings.encode([null,null])}">
+                            data-rh-input="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -2792,7 +2907,7 @@
                 <p>当前原片：<b>${sizeMB} MB</b> · ${favEsc(String(v.original_resolution || 'N/A'))} · ${favEsc(String(v.codec || '?'))}</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h288" data-rh-a-h288="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -2801,7 +2916,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h279" data-rh-a-h279="${RHVideoBindings.encode([null,null,null,null])}">
+                            data-rh-input="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -2938,9 +3053,6 @@
                     active: active.length > 0, summary: job ? replacementSummary(job) + (active.length > 1 ? ` · 另 ${active.length - 1} 批等待` : '') : '暂无替换任务' });
                 label.title = text + (job?.current?.message ? '\n' + job.current.message : '');
                 document.getElementById(prefix + 'replacement-queue-dot').classList.toggle('active', active.length > 0);
-                const stop = document.getElementById(prefix + 'replacement-stop-btn');
-                stop.classList.toggle('hidden', !active.length);
-                stop.disabled = job?.status === 'stopping';
             }
             renderQueueContext('replacement-queue-context', current?.filename,
                 job ? replacementSummary(job) + (active.length > 1 ? ` · 另 ${active.length - 1} 批等待` : '') : '暂无替换任务');
@@ -3116,7 +3228,7 @@
             const marked = isPreviewDeleteMarked(target.type, target.id);
             const label = compact ? (marked ? '↶' : '×') : (marked ? '取消标记' : '标记删除');
             const title = (marked ? '取消标记删除：' : '标记删除：') + target.name + '（Delete）';
-            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
+            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
         }
 
         function previewDeleteShortcutButton(event) {
@@ -3183,6 +3295,11 @@
             if (item.pictureId) return { type: 'picture', id: item.pictureId, name: item.title || '图片' };
             return null;
         }
+        function browseMediaAttrs(item, linked = false) {
+            const media = mediaDeleteTarget(item);
+            if (!media) return '';
+            return `data-browse-type="${media.type}" data-browse-id="${favEsc(media.id)}" data-browse-name="${favEsc(media.name)}"${linked ? ' data-browse-linked' : ''}${item.canFavorite === false ? ' data-browse-no-favorite' : ''}`;
+        }
 
         function mediaDeleteBtn(item) {
             const target = mediaDeleteTarget(item);
@@ -3202,110 +3319,102 @@
         }
 
         function renderPreviewDeleteExecution(run) {
-            const body = document.getElementById('preview-delete-body');
-            if (!body || !run) return;
-            const completed = run.completed.size;
+            const row = document.getElementById('preview-delete-queue-row');
+            const label = document.getElementById('preview-delete-queue-text');
+            const cancel = document.getElementById('preview-delete-cancel-btn');
+            row.classList.toggle('hidden', !run);
+            if (!run) return;
+            const processed = run.completed + run.errors.size;
             const current = run.targets[run.currentIndex];
-            const intro = run.cancelRequested
-                ? '正在取消剩余删除，请等待当前请求结束。'
-                : `正在执行标记删除（${completed}/${run.targets.length}）${current ? '：' + favEsc(current.name) : ''}`;
-            const items = run.targets.map((target, index) => {
-                const key = previewDeleteKey(target.type, target.id);
-                let status = '等待中';
-                let className = '';
-                if (run.completed.has(key)) { status = '已完成'; className = 'preview-delete-done'; }
-                else if (run.failed.has(key)) { status = '失败：' + (run.errors.get(key) || '未知错误'); className = 'preview-delete-failed'; }
-                else if (run.cancelRequested && index >= run.currentIndex) status = '已取消';
-                else if (index === run.currentIndex) status = '处理中';
-                return `<li class="${className}">${favEsc(target.name)}：${favEsc(status)}</li>`;
-            }).join('');
-            body.innerHTML = `<p>${intro}</p><ul class="preview-delete-items">${items}</ul>`;
+            label.textContent = run.finished
+                ? `标记删除 · 完成 ${run.completed} 项${run.errors.size ? ` · 失败 ${run.errors.size} 项` : ''}${run.cancelRequested ? ' · 剩余已取消' : ''}`
+                : `标记删除 ${processed}/${run.targets.length}${run.cancelRequested ? ' · 等待当前项结束' : current ? ' · ' + current.name : ''}`;
+            label.title = Array.from(run.errors.values()).join('\n') || label.textContent;
+            cancel.classList.toggle('hidden', !!run.finished);
+            cancel.disabled = run.cancelRequested;
         }
 
-        function startPreviewDeleteExecution() {
-            if (previewDeleteExecution || !pendingPreviewDeletes.size) return;
-            const run = {
-                targets: Array.from(pendingPreviewDeletes.values()),
-                currentIndex: -1,
-                completed: new Set(),
-                failed: new Set(),
-                errors: new Map(),
-                controller: new AbortController(),
-                cancelRequested: false,
-            };
+        function resetPreviewDeleteQueue() {
+            clearTimeout(previewDeleteQueueTimer);
+            previewDeleteQueueExpanded = false;
+            previewDeleteExecution = null;
+            pendingPreviewDeletes.clear();
+            renderPreviewDeleteExecution(null);
+        }
+
+        function startPreviewDeleteExecution(targets = Array.from(pendingPreviewDeletes.values())) {
+            if (!token || !targets.length || playbackViewerIsOpen()) return;
+            if (previewDeleteExecution) {
+                const active = previewDeleteExecution;
+                for (const target of targets) {
+                    const key = previewDeleteKey(target.type, target.id);
+                    if (!active.keys.has(key)) active.next.set(key, target);
+                }
+                return;
+            }
+            clearTimeout(previewDeleteQueueTimer);
+            const run = { token, targets, currentIndex: -1, completed: 0, errors: new Map(),
+                keys: new Set(targets.map(target => previewDeleteKey(target.type, target.id))), next: new Map(), cancelRequested: false };
             previewDeleteExecution = run;
-            document.getElementById('preview-delete-title').textContent = '执行标记删除';
-            document.getElementById('preview-delete-cancel-btn').textContent = '取消剩余删除';
-            document.getElementById('preview-delete-cancel-btn').disabled = false;
-            document.getElementById('preview-delete-modal').classList.add('show');
+            previewDeleteQueueExpanded = globalQueueHidden;
+            syncGlobalQueueVisibility();
             renderPreviewDeleteExecution(run);
             executePreviewDeleteQueue(run);
         }
 
         async function executePreviewDeleteQueue(run) {
-            for (let index = 0; index < run.targets.length; index++) {
-                if (run.cancelRequested) break;
-                const target = run.targets[index];
+            for (const [index, target] of run.targets.entries()) {
+                if (run.cancelRequested || previewDeleteExecution !== run || token !== run.token) break;
                 const key = previewDeleteKey(target.type, target.id);
-                if (!pendingPreviewDeletes.has(key)) continue;
+                if (pendingPreviewDeletes.get(key) !== target) continue;
                 run.currentIndex = index;
                 renderPreviewDeleteExecution(run);
                 try {
                     const res = await fetch(`${API_BASE}/trash/${target.type}/${encodeURIComponent(target.id)}`, {
-                        method: 'POST', headers: { 'Authorization': `Bearer ${token}` }, signal: run.controller.signal
+                        method: 'POST', headers: { Authorization: `Bearer ${run.token}` }
                     });
                     const data = await res.json().catch(() => ({}));
+                    if (previewDeleteExecution !== run || token !== run.token) return;
                     if (!res.ok) throw new Error(data.detail || '暂存删除失败');
                     pendingPreviewDeletes.delete(key);
-                    run.completed.add(key);
-                } catch (e) {
-                    if (run.cancelRequested) break;
-                    run.failed.add(key);
-                    run.errors.set(key, e.message);
+                    run.completed++;
+                } catch (error) {
+                    if (previewDeleteExecution !== run || token !== run.token) return;
+                    run.errors.set(key, `${target.name} ${error.message}`);
                 }
-                renderPreviewDeleteExecution(run);
+                updatePreviewDeleteUi();
             }
-
-            const cancelled = run.cancelRequested;
-            const completed = run.completed.size;
-            const failed = run.failed.size;
-            const remaining = Array.from(pendingPreviewDeletes.values()).filter(target =>
-                run.targets.some(item => previewDeleteKey(item.type, item.id) === previewDeleteKey(target.type, target.id))
-            );
+            if (previewDeleteExecution !== run || token !== run.token) return;
             previewDeleteExecution = null;
-            const body = document.getElementById('preview-delete-body');
-            const cancelBtn = document.getElementById('preview-delete-cancel-btn');
-            if (cancelled) {
-                body.innerHTML = `<p>已取消剩余删除。已完成 <b>${completed}</b> 项，仍保留 <b>${remaining.length}</b> 项待删标记。</p>`;
-                notify('已取消剩余删除，未完成项目仍保留标记', 'info');
-            } else {
-                body.innerHTML = `<p>标记删除处理完成：成功 <b>${completed}</b> 项${failed ? '，失败 <b>' + failed + '</b> 项' : ''}。</p>` +
-                    (remaining.length ? `<p class="text-sm">失败项目仍保留标记，可在下次关闭预览时重试。</p>` : '');
-                if (completed) {
-                    loadVideos(); loadGrid(); loadFolders(); loadPictures(); loadNovels(); loadFavoriteIds();
-                    requestFavoritesRefresh();
-                }
-                if (completed) notify('已将 ' + completed + ' 项源文件移入暂存区', 'success');
-                if (failed) notify('有 ' + failed + ' 项标记删除失败，可稍后重试', 'error');
+            run.finished = true;
+            renderPreviewDeleteExecution(run);
+            if (run.completed) {
+                loadVideos(); loadFolders(); loadFavoriteIds();
+                gridRefreshPending = true;
+                if (!document.getElementById('pic-strip-viewer').classList.contains('hidden')) pictureListReloadPending = true;
+                else loadPictures();
+                if (!playbackViewerIsOpen() && !document.getElementById('tab-grid').classList.contains('hidden')) loadGrid(false);
+                if (run.targets.some(target => target.type === 'novel')) loadNovels();
+                requestFavoritesRefresh();
             }
-            cancelBtn.textContent = '关闭';
-            cancelBtn.disabled = false;
+            if (!run.cancelRequested && run.next.size && !playbackViewerIsOpen()) {
+                startPreviewDeleteExecution(Array.from(run.next.values()));
+                return;
+            }
+            previewDeleteQueueTimer = setTimeout(() => {
+                previewDeleteQueueExpanded = false;
+                syncGlobalQueueVisibility();
+            }, 3200);
         }
 
         function cancelPreviewDeleteExecution() {
-            if (!previewDeleteExecution) {
-                document.getElementById('preview-delete-modal').classList.remove('show');
-                return;
-            }
+            if (!previewDeleteExecution) return;
             previewDeleteExecution.cancelRequested = true;
-            if (previewDeleteExecution.controller) previewDeleteExecution.controller.abort();
-            const button = document.getElementById('preview-delete-cancel-btn');
-            button.disabled = true;
-            button.textContent = '正在取消...';
             renderPreviewDeleteExecution(previewDeleteExecution);
         }
+        window.addEventListener('rhimagepreviewclosed', () => startPreviewDeleteExecution());
+        document.getElementById('dup-rules-dialog').addEventListener('close', () => startPreviewDeleteExecution());
 
-        // ============ Stage source deletion (list and shelf) ==========
         function beginStageDelete(type, id, name) {
             pendingStageDelete = { type, id, name: name || '未命名媒体' };
             pendingStageDeleteStep = 1;
@@ -3584,7 +3693,7 @@
                     const expires = item.expires_at ? new Date(item.expires_at).toLocaleString() : '未知';
                     const type = item.media_type === 'video' ? '视频' : item.media_type === 'novel' ? '小说' : '图片';
                     const preview = item.preview_url
-                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h276" data-rh-a-h276="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
+                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
                              <img src="${favEsc(item.preview_url)}" loading="lazy" alt="${favEsc(item.filename)}">
                              <span class="trash-preview-type">${type}</span>
                            </button>`
@@ -3593,7 +3702,7 @@
                         ${preview}
                         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${favEsc(item.filename)}">${type}：${favEsc(item.filename)}</span>
                         <span class="text-sm" style="white-space:nowrap;color:#888">到期：${expires}</span>
-                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
+                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
                     </div>`;
                 }).join('');
             } catch (e) { list.innerHTML = `<p class="empty">加载失败: ${favEsc(e.message)}</p>`; }
@@ -3869,10 +3978,10 @@
                     const mediaIndex = start + i;
                     const escapedName = (p.original_filename||'').replace(/'/g,"\\'").replace(/"/g,'&quot;');
                     const folderHtml = p.folder_label ? `<span class="folder-badge">${favEsc(p.folder_label)}</span>` : '';
-                    return `<div class="screenshot-item" style="cursor:pointer" data-rh-click="h272" data-rh-a-h272="${RHVideoBindings.encode([mediaIndex,null,null,null,null,null,null,null,null,null])}">
-                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">
+                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h282" data-rh-a-h282="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h283" data-rh-a-h283="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null])}">
                         ${pictureStarBtnHtml(p)}
-                                                 <button class="pic-stage-delete" data-rh-click="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                                                 <button class="pic-stage-delete" data-rh-click="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                         <div class="overlay">
                             <div class="fname" title="${escapedName}">${folderHtml}${p.original_filename}</div>
                             <div class="time">${p.original_resolution||'?'} &bull; ${(p.original_filesize/1024/1024).toFixed(1)}MB</div>
@@ -3916,10 +4025,22 @@
         // ============ Picture Continuous Strip ============
         let picStripItems = [];
         let picStripActiveId = null;
+        let picStripSelectMode = false;
+        const picStripSelected = new Map();
+        let picStripTouch = null;
         let picStripOrderSigValue = '';
         let picStripScrollTimer = null;
         let picStripLayout = 'single';   // single | double（横向）
-        let picStripVMode = false;       // 竖向长卷模式
+        let picStripMode = 'horizontal';
+        let picStripSource = 'pictures';
+        let picStripScreenshotOpener = null;
+        let picStripVideoSession = null;
+        let picStripPlayerOpener = null;
+        let picStripHover = null;
+        let picStripVideoWheel = null;
+        const picStripVideoPositions = new Map();
+        let picStripDensity = 'standard';
+        const PIC_STRIP_MASONRY_WIDTHS = { roomy: [96, 144], standard: [72, 108], dense: [54, 84] };
         let picStripSpeed = 2;           // 速度倍率
         let picStripAutoOn = false;
         let picStripAutoRaf = null;
@@ -3938,14 +4059,11 @@
         const PS_TAIL_CELL_MAX = 4000;   // 循环尾巴最多复制多少个片段（超宽图兜底）
         const psRowStates = new Map();   // rowId -> 行/竖卷的懒渲染状态
 
-        function psEsc(value) {
-            return String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        }
         function psItemLabel(p) {
             return (p.folder_label ? '[' + p.folder_label + '] ' : '') + (p.original_filename || '');
         }
         function psParseSize(p) {
-            const res = String(p.original_resolution || '').split('x');
+            const res = String(p.original_resolution || p.resolution || '').split('x');
             const w = parseInt(res[0], 10), h = parseInt(res[1], 10);
             return (w > 0 && h > 0) ? { w: w, h: h } : null;
         }
@@ -4021,24 +4139,77 @@
             } else {
                 node.innerHTML = `<img src="${url}" alt="${label.replace(/"/g, '&quot;')}" loading="eager" decoding="async" draggable="false" style="width:100%;height:100%;object-fit:contain;display:block">${pictureStarBtnHtml(p)}`;
             }
-            node.onclick = function () { showPicStripFavorite(node); };
-            if (String(p.id) === String(picStripActiveId)) node.classList.add('pic-strip-active');
+            bindPicStripImage(node, `picture:${p.id}`, p.id, () => previewPicStripPicture(node));
             return node;
         }
         function psVCellNode(st, index) {
             const cell = st.vcells[index];
             if (!cell) return null;
             const p = cell.p;
+            const screenshots = st.source === 'grid';
+            const favorites = st.source === 'favorites';
+            const mixed = screenshots || favorites;
+            const videos = st.source === 'videos';
             const node = document.createElement('div');
             node.className = 'pic-strip-vitem';
-            node.dataset.pictureId = p.id;
+            if (mixed) node.dataset.gridIndex = index;
+            else if (!videos) node.dataset.pictureId = p.id;
             node.style.top = cell.x + 'px';
             node.style.height = cell.h + 'px';
-            const label = psItemLabel(p);
-            node.title = label + ' · 双击放大';
-            node.innerHTML = `<img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" alt="${label.replace(/"/g, '&quot;')}" loading="eager" decoding="async" draggable="false">${pictureStarBtnHtml(p)}`;
-            node.onclick = function () { showPicStripFavorite(node); };
-            if (String(p.id) === String(picStripActiveId)) node.classList.add('pic-strip-active');
+            const label = videos ? p.title : mixed ? [p.title, p.info].filter(Boolean).join(' · ') : psItemLabel(p);
+            node.title = label + (p.videoId ? ' · 点击播放' : st.masonry ? ' · 点击浏览' : ' · 双击放大');
+            node.dataset.stripName = label;
+            if (p.canFavorite === false || p.can_favorite === false) node.dataset.stripFavorite = 'off';
+            const image = document.createElement('img');
+            const full = mixed || videos ? p.url : RHVideoHost.asset('/storage/' + p.webp_path);
+            const pictureId = videos ? null : mixed ? p.pictureId : p.id;
+            const open = () => {
+                if (p.videoId) playPicStripVideo(index);
+                else if (screenshots) openPicStripScreenshot(index, image);
+                else previewPicStripPicture(node, st.masonry ? index : null);
+            };
+            image.alt = label;
+            image.decoding = 'async';
+            image.draggable = false;
+            if (st.masonry) {
+                node.style.left = cell.left + 'px';
+                node.style.width = cell.w + 'px';
+                image.dataset.fullSrc = full;
+                image.loading = 'lazy';
+                if (pictureId != null) {
+                    image.addEventListener('error', () => { image.src = full; }, { once: true });
+                    image.src = RHVideoHost.asset(`${API_BASE}/pictures/${encodeURIComponent(pictureId)}/thumbnail`);
+                } else {
+                    image.src = full;
+                }
+            } else {
+                image.src = full;
+            }
+            if (!mixed && !videos && !st.masonry) node.innerHTML = pictureStarBtnHtml(p);
+            node.prepend(image);
+            if (p.videoId) {
+                node.classList.add('pic-strip-video-card');
+                node.dataset.playIndex = index;
+            }
+            if (videos) {
+                node.dataset.stripSelection = gridMediaOrderKey(p);
+                node.tabIndex = 0;
+                node.setAttribute('role', 'button');
+                node.onclick = open;
+                node.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!event.repeat) open();
+                });
+                image.addEventListener('error', () => {
+                    node.classList.add('is-missing-cover');
+                    node.textContent = label;
+                }, { once: true });
+                updatePicStripImageTile(node);
+            } else {
+                bindPicStripImage(node, mixed ? gridMediaOrderKey(p) : `picture:${p.id}`, pictureId, open);
+            }
             return node;
         }
         // 把窗口内应有的节点补齐、窗口外的回收掉
@@ -4061,8 +4232,8 @@
             st.to = to;
         }
         function psWindowRange(st, offset, viewSize) {
-            const pad = Math.max(1200, viewSize * 1.5);   // 视口两侧各留一屏多的缓冲
-            let from = psLowerBound(st.vx, offset - pad);
+            const pad = st.masonry ? Math.min(180, viewSize * 0.3) : Math.max(1200, viewSize * 1.5);
+            let from = psLowerBound(st.vx, offset - pad - (st.maxCellHeight || 0));
             if (from > 0) from -= 1;                      // 起点在窗口左侧、但仍可见的那一张
             const to = psLowerBound(st.vx, offset + viewSize + pad);
             return [from, to];
@@ -4113,14 +4284,25 @@
         function psBuildVerticalLayout() {
             const vcontent = picStripVContent();
             const W = vcontent.clientWidth || window.innerWidth;
+            const masonry = picStripMode === 'masonry';
+            const gap = masonry ? 4 : 0;
+            const widths = PIC_STRIP_MASONRY_WIDTHS[picStripDensity];
+            const columns = masonry ? Math.max(2, Math.round(W / widths[W <= 600 ? 0 : 1])) : 1;
+            const width = Math.max(1, (W - gap * (columns + 1)) / columns);
+            const bottoms = Array(columns).fill(gap);
             const cells = [];
-            let total = 0;
+            let maxCellHeight = 0;
             for (const p of picStripItems) {
                 const size = psParseSize(p);
-                const h = size ? W * size.h / size.w : W * 0.75;
-                cells.push({ p: p, x: total, w: W, h: h, seg: 0, segCount: 1, segW: W });
-                total += h;
+                const ratio = size ? size.h / size.w : 0.75;
+                const h = width * (masonry ? Math.max(0.58, Math.min(1.65, ratio)) : ratio);
+                // Shortest column first keeps the original order from top to bottom.
+                const column = bottoms.indexOf(Math.min(...bottoms));
+                cells.push({ p, x: bottoms[column], left: gap + column * (width + gap), w: width, h });
+                bottoms[column] += h + gap;
+                maxCellHeight = Math.max(maxCellHeight, h);
             }
+            const total = Math.max(...bottoms);
             const vx = new Float64Array(cells.length);
             for (let i = 0; i < cells.length; i++) vx[i] = cells[i].x;
             const layer = document.createElement('div');
@@ -4128,68 +4310,535 @@
             layer.style.height = Math.max(total, 1) + 'px';
             vcontent.replaceChildren(layer);
 
-            const st = { row: vcontent, vertical: true, H: W, cells: cells, vcells: cells, vx: vx,
+            const st = { row: vcontent, vertical: true, masonry, source: picStripSource, maxCellHeight: masonry ? maxCellHeight : 0,
+                         cells: cells, vcells: cells, vx: vx,
                          layer: layer, mainW: total, rendered: new Map(), from: -1, to: -1 };
             psRowStates.set(vcontent.id, st);
             psUpdateVWindow(st, true);
         }
 
         function picStripShuffleKey() { return 'rhvideo_picstrip_shuffle_' + (token || ''); }
-        function picStripScrollKey() { return 'rhvideo_picstrip_scroll_' + (token || ''); }
+        function picStripScrollKey() { return 'rhvideo_picstrip_scroll_' + (picStripSource === 'pictures' ? '' : picStripSource + '_') + (token || ''); }
+        function picStripDensityKey() { return 'rhvideo_picstrip_density_' + (token || ''); }
         function picStripLayoutKey() { return 'rhvideo_picstrip_layout_' + (token || ''); }
         function picStripSpeedKey() { return 'rhvideo_picstrip_speed_' + (token || ''); }
         function picStripRowA() { return document.getElementById('pic-strip-row-a'); }
         function picStripRowB() { return document.getElementById('pic-strip-row-b'); }
         function picStripVContent() { return document.getElementById('pic-strip-vcontent'); }
-        function picStripRows() { return picStripVMode ? [] : (picStripLayout === 'double' ? [picStripRowA(), picStripRowB()] : [picStripRowA()]); }
+        function picStripIsVertical() { return picStripMode !== 'horizontal'; }
+        function picStripRows() { return picStripIsVertical() ? [] : (picStripLayout === 'double' ? [picStripRowA(), picStripRowB()] : [picStripRowA()]); }
+        function picStripDeleteTargets() {
+            if (picStripSource !== 'pictures') return [];
+            if (picStripSelected.size) return [...picStripSelected.values()].filter(target => target.id != null);
+            const picture = picStripActiveId && allPictures.find(p => String(p.id) === String(picStripActiveId));
+            return picture ? [{ type: 'picture', id: String(picture.id), name: picture.original_filename || '图片' }] : [];
+        }
         function updatePicStripDeleteButton() {
             const button = document.getElementById('pic-strip-delete-btn');
             if (!button) return;
-            const picture = picStripActiveId && allPictures.find(p => String(p.id) === String(picStripActiveId));
-            button.disabled = !picture;
-             const marked = picture && isPreviewDeleteMarked('picture', picture.id);
-             button.classList.toggle('marked', !!marked);
-             button.textContent = marked ? '取消标记' : '标记删除';
-            button.title = picture
-                 ? (marked ? `取消“${picture.original_filename || '图片'}”的删除标记（Delete）` : `标记“${picture.original_filename || '图片'}”删除，关闭预览后执行（Delete）`)
-                 : '先点击要标记删除的图片（Delete）';
+            const targets = picStripDeleteTargets();
+            const marked = targets.length > 0 && targets.every(target => isPreviewDeleteMarked('picture', target.id));
+            button.disabled = targets.length === 0;
+            button.classList.toggle('marked', marked);
+            button.textContent = marked ? '取消标记' : '标记删除';
+            button.title = targets.length ? `${button.textContent}所选图片（Delete），关闭浏览后执行` : '请先选择图片（Delete）';
             const label = document.getElementById('pic-strip-selected');
-            if (label) label.textContent = picture ? `已选：${picture.original_filename || '图片'}${marked ? ' · 已标记删除' : ''}` : '未选择图片';
+            const single = picStripSelected.values().next().value || targets[0];
+            if (picStripSelectMode) label.textContent = `已选 ${picStripSelected.size} 张`;
+            else if (single) label.textContent = `已选：${single.name}${marked ? ' · 已标记删除' : ''}`;
+            else label.textContent = matchMedia('(pointer: coarse)').matches ? '轻点打开 · 长按选择' : '未选择图片';
         }
         function showPicStripFavorite(item) {
-            const content = document.getElementById('pic-strip-content');
-            content.querySelectorAll('.pic-strip-active').forEach(el => el.classList.remove('pic-strip-active'));
-            item.classList.add('pic-strip-active');
-            picStripActiveId = item.dataset.pictureId || null;
-            updatePicStripDeleteButton();
+            selectPicStripImage(item, false);
         }
-        function requestPicStripDelete() {
-            if (!picStripActiveId) return;
-            const picture = allPictures.find(p => String(p.id) === String(picStripActiveId));
-            if (picture) togglePreviewDelete('picture', picture.id, picture.original_filename);
+        function bindPicStripImage(item, key, pictureId, open) {
+            const image = item.querySelector('img');
+            item.dataset.stripSelection = key;
+            if (pictureId != null) item.dataset.stripPictureId = pictureId;
+            image.tabIndex = 0;
+            image.setAttribute('role', 'button');
+            image.addEventListener('keydown', event => {
+                if (event.key !== 'Enter' && !(picStripSelectMode && event.key === ' ')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.repeat) return;
+                if (picStripSelectMode) selectPicStripImage(item);
+                else open();
+            });
+            item.onclick = event => {
+                if (event.target.closest('button,a,input,select')) return;
+                const touch = isPicStripTouchEvent(event, item);
+                if (touch && picStripTouch?.item === item && (picStripTouch.held || picStripTouch.cancelled)) return;
+                if (picStripSelectMode) selectPicStripImage(item);
+                else if (touch || item.closest('.is-masonry')) open();
+                else showPicStripFavorite(item);
+            };
+            updatePicStripImageTile(item);
         }
-        function previewPicStripPicture(item) {
-            const source = item?.querySelector('img');
-            if (!source) return;
-            showPicStripFavorite(item);
+        function selectPicStripImage(item, toggle = true) {
+            const key = item.dataset.stripSelection;
+            if (!key) return;
+            const selected = picStripSelected.has(key);
+            if (!picStripSelectMode) picStripSelected.clear();
+            if (toggle && selected) picStripSelected.delete(key);
+            else picStripSelected.set(key, { type: 'picture', id: item.dataset.stripPictureId, name: item.dataset.stripName || item.querySelector('img')?.alt || '图片' });
+            picStripActiveId = !picStripSelectMode && picStripSelected.has(key) ? item.dataset.stripPictureId || null : null;
+            restorePicStripActive();
+        }
+        function updatePicStripImageTile(item) {
+            const selected = picStripSelected.has(item.dataset.stripSelection);
+            item.classList.toggle('pic-strip-active', selected);
+            if (!item.matches('[role="button"]')) item.querySelector('img')?.setAttribute('aria-pressed', String(selected));
+            if (item.hasAttribute('data-play-index')) updatePicStripVideoTile(item);
+        }
+        function togglePicStripSelectionMode(force = !picStripSelectMode) {
+            if (picStripSource === 'videos' || force === picStripSelectMode) return;
+            if (force) cancelPicStripHover();
+            if (force && picStripAutoOn) togglePicStripAuto(false);
+            picStripSelectMode = force;
+            if (!force) clearPicStripSelection();
+            restorePicStripActive();
+        }
+        function clearPicStripSelection() {
+            picStripSelectMode = false;
+            picStripSelected.clear();
+            picStripActiveId = null;
+            clearTimeout(picStripTouch?.timer);
+            picStripTouch = null;
+        }
+        function isPicStripTouchEvent(event, item) {
+            if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return true;
+            const touch = picStripTouch;
+            return touch?.item === item && (touch.releasedAt === null || performance.now() - touch.releasedAt < 800);
+        }
+        function isPicStripTouchMenu(event) {
+            const image = event.target.closest('[data-strip-selection]:not([role="button"]) > img');
+            return image && isPicStripTouchEvent(event, image.parentElement);
+        }
+        function cancelPicStripTouch() {
+            if (!picStripTouch || picStripTouch.releasedAt !== null) return;
+            clearTimeout(picStripTouch.timer);
+            picStripTouch.cancelled = true;
+        }
+        const picStripContent = document.getElementById('pic-strip-content');
+        picStripContent.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'touch' && !event.isPrimary) { cancelPicStripTouch(); return; }
+            clearTimeout(picStripTouch?.timer);
+            picStripTouch = null;
+            const image = event.target.closest('[data-strip-selection]:not([role="button"]) > img');
+            if (!image || event.pointerType !== 'touch') return;
             if (picStripAutoOn) togglePicStripAuto(false);
-            RHImagePreview.open(source);
+            const touch = { id: event.pointerId, item: image.parentElement, x: event.clientX, y: event.clientY,
+                held: false, cancelled: false, releasedAt: null };
+            picStripTouch = touch;
+            touch.timer = setTimeout(() => {
+                if (picStripTouch !== touch || !touch.item.isConnected || touch.cancelled || touch.releasedAt !== null) return;
+                touch.held = true;
+                selectPicStripImage(touch.item);
+            }, 500);
+        }, { passive: true });
+        document.addEventListener('pointermove', event => {
+            const touch = picStripTouch;
+            if (touch?.id === event.pointerId && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) cancelPicStripTouch();
+        }, { passive: true });
+        for (const type of ['pointerup', 'pointercancel']) {
+            document.addEventListener(type, event => {
+                const touch = picStripTouch;
+                if (touch?.id !== event.pointerId) return;
+                if (type === 'pointercancel') cancelPicStripTouch();
+                clearTimeout(touch.timer);
+                touch.releasedAt = performance.now();
+            }, { passive: true });
         }
-        document.getElementById('pic-strip-content').addEventListener('dblclick', event => {
+        picStripContent.addEventListener('scroll', () => {
+            cancelPicStripTouch();
+            cancelPicStripHover();
+        }, { capture: true, passive: true });
+        function requestPicStripDelete() {
+            const targets = picStripDeleteTargets();
+            if (targets.length === 0) return;
+            if (targets.length === 1) {
+                togglePreviewDelete('picture', targets[0].id, targets[0].name);
+                return;
+            }
+            const unmark = targets.every(target => isPreviewDeleteMarked('picture', target.id));
+            for (const target of targets) {
+                const key = previewDeleteKey('picture', target.id);
+                if (unmark) pendingPreviewDeletes.delete(key);
+                else pendingPreviewDeletes.set(key, target);
+            }
+            updatePreviewDeleteUi();
+            notify(unmark ? `已取消 ${targets.length} 张图片的删除标记` : `已标记 ${targets.length} 张图片删除，关闭浏览后执行`, 'info');
+        }
+        function browseContextTarget(target) {
+            const slideshow = target.closest('#favshow-stage');
+            if (slideshow) {
+                const layer = [...slideshow.querySelectorAll('.favshow-layer')]
+                    .sort((a, b) => Number(getComputedStyle(b).opacity) - Number(getComputedStyle(a).opacity))[0];
+                target = layer?.querySelector('img,video') || target;
+            }
+            const identity = target.closest('[data-browse-id]');
+            if (identity) return { type: identity.dataset.browseType, id: identity.dataset.browseId, name: identity.dataset.browseName,
+                linked: identity.hasAttribute('data-browse-linked'), canFavorite: !identity.hasAttribute('data-browse-no-favorite') };
+            const row = target.closest('#videos-grid .video-card, #grid-content .grid-video-cell');
+            if (row) return !row.dataset.videoId || row.closest('#videos-grid') && videoMultiSelect ? null
+                : previewDeleteLookup('video', row.dataset.videoId, row.querySelector('h3')?.textContent);
+            const tile = target.closest('#pic-strip-content [data-strip-selection]');
+            if (tile) {
+                const index = tile.dataset.gridIndex ?? tile.dataset.playIndex;
+                const media = index == null
+                    ? { type: 'picture', id: tile.dataset.stripPictureId, name: tile.dataset.stripName || tile.querySelector('img')?.alt }
+                    : mediaDeleteTarget(picStripItems[Number(index)]);
+                return media && { ...media, linked: picStripSource === 'grid', canFavorite: tile.dataset.stripFavorite !== 'off' };
+            }
+            if (target.closest('#image-preview > img')) {
+                const context = RHImagePreview.browseContext();
+                return context?.item ? mediaDeleteTarget(context.item) : context?.source ? browseContextTarget(context.source) : null;
+            }
+            if (target.closest('#media-content')) {
+                const item = mediaItems[mediaIndex];
+                const media = mediaDeleteTarget(item);
+                return media && { ...media, linked: item.type !== 'video' && !!item.videoId, canFavorite: item.canFavorite !== false };
+            }
+            if (target.closest('#pic-strip-player-media') && picStripVideoSession) return mediaDeleteTarget(picStripVideoSession.entry);
+            if (target.closest('#timeline-video, #timeline-strip') && timelineVideoId) {
+                return { ...previewDeleteLookup('video', timelineVideoId), linked: !target.closest('#timeline-video') };
+            }
+            if (target.closest('#playlist-video')) {
+                const item = playlistEntries?.[playlistCurrentIdx];
+                return item && mediaDeleteTarget({ ...item, videoId: item.videoId || item.video_id });
+            }
+            const ken = target.closest('#kenburns-stage') && (kenLayerState.find(layer => layer.el === target)
+                || kenLayerState.filter(layer => layer.idx >= 0 && Number(layer.el.style.opacity) > 0)
+                    .sort((a, b) => Number(b.el.style.zIndex) - Number(a.el.style.zIndex))[0]);
+            if (ken) {
+                const item = kenItems[ken.idx];
+                const media = mediaDeleteTarget(item);
+                return media && { ...media, linked: !!item.videoId };
+            }
+            return null;
+        }
+        function browseContextMenuItems(target, media = browseContextTarget(target)) {
+            if (!media?.id) return [];
+            const { type, id, name } = media;
+            const favorite = favSetFor(type).has(String(id));
+            const marked = isPreviewDeleteMarked(type, id);
+            const items = [];
+            if (media.canFavorite !== false) items.push({ label: favorite ? '取消收藏' : '收藏', action: () => toggleFavorite(type, id, !favorite) });
+            const suffix = type === 'video' ? (media.linked ? '对应视频' : '视频') : '';
+            items.push({ label: marked ? `取消删除标记${suffix ? `（${suffix}）` : ''}` : `标记删除${suffix}`, action: () => togglePreviewDelete(type, id, name) });
+            return items;
+        }
+        function previewPicStripPicture(item, index = null) {
+            const source = item?.querySelector('img');
+            if (!source || picStripSelectMode) return;
+            if (picStripAutoOn) togglePicStripAuto(false);
+            if (index == null) { RHImagePreview.open(source); return; }
+            const items = picStripItems;
+            const pictures = picStripSource === 'favorites' ? items.filter(entry => entry.pictureId) : items;
+            RHImagePreview.open(source, { length: pictures.length, index: pictures.indexOf(items[index]), itemAt: position => {
+                const picture = pictures[position];
+                return picture.pictureId ? { url: picture.url, title: picture.title, pictureId: picture.pictureId }
+                    : { url: RHVideoHost.asset('/storage/' + picture.webp_path), title: psItemLabel(picture), pictureId: picture.id };
+            } });
+        }
+        function openPicStripScreenshot(index, opener) {
+            if (picStripSelectMode || picStripSource !== 'grid' || !picStripItems[index]) return;
+            if (picStripAutoOn) togglePicStripAuto(false);
+            const viewer = document.getElementById('media-viewer');
+            if (viewer.classList.contains('over-pic-strip')) return;
+            cancelPicStripHover();
+            picStripVideoSession?.video.pause();
+            picStripScreenshotOpener = opener;
+            viewer.classList.add('over-pic-strip');
+            openMediaViewer(picStripItems, index);
+            viewer.querySelector('.media-close')?.focus({ preventScroll: true });
+        }
+        function updatePicStripVideoTile(node) {
+            const entry = picStripItems[Number(node.dataset.playIndex)];
+            if (!entry) return;
+            const current = picStripVideoSession;
+            const active = current?.entry === entry;
+            const playing = active && !current.video.paused && !current.video.ended;
+            node.classList.toggle('is-video-active', active);
+            const screenshot = node.hasAttribute('data-grid-index');
+            const control = screenshot ? node.querySelector('img') : node;
+            control.setAttribute('aria-label', screenshot && picStripSelectMode
+                ? `选择截图 ${entry.title}` : `${playing ? '暂停' : '播放'}视频 ${entry.title}`);
+            if (!screenshot) control.setAttribute('aria-pressed', String(playing));
+        }
+        function syncPicStripVideoTiles() {
+            picStripVContent().querySelectorAll('[data-play-index]').forEach(updatePicStripVideoTile);
+        }
+        function picStripPlaybackStatus(message) {
+            const status = document.getElementById('pic-strip-player-status');
+            status.textContent = message;
+            status.classList.toggle('hidden', !message);
+        }
+        const picStripPlayerMedia = document.getElementById('pic-strip-player-media');
+        function fitPicStripVideo() {
+            const current = picStripVideoSession;
+            if (!current || current.floating) return;
+            const { video, zoom } = current;
+            const scale = zoom / 100;
+            if (RHVideoHost.media || !CSS.supports('object-view-box', 'inset(1%)')) {
+                video.style.transform = scale === 1 ? '' : `scale(${scale})`;
+                return;
+            }
+            // Crop the frame inside the visible video element so native controls stay reachable.
+            const width = picStripPlayerMedia.clientWidth;
+            const height = picStripPlayerMedia.clientHeight;
+            if (!width || !height) return;
+            const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+            const frameWidth = Math.min(width, height * ratio) * scale;
+            const frameHeight = frameWidth / ratio;
+            const cropX = Math.max(0, 1 - width / frameWidth) * 50;
+            const cropY = Math.max(0, 1 - height / frameHeight) * 50;
+            video.style.width = Math.min(width, frameWidth) + 'px';
+            video.style.height = Math.min(height, frameHeight) + 'px';
+            video.style.objectViewBox = cropX || cropY ? `inset(${cropY}% ${cropX}%)` : '';
+        }
+        new ResizeObserver(fitPicStripVideo).observe(picStripPlayerMedia);
+        function zoomPicStripVideo(direction) {
+            const current = picStripVideoSession;
+            if (!current || current.floating || ![-1, 0, 1].includes(direction)) return;
+            const zoom = direction === 0 ? 100 : Math.max(50, Math.min(300, current.zoom + direction * 25));
+            current.zoom = zoom;
+            document.getElementById('pic-strip-zoom-value').value = zoom + '%';
+            document.getElementById('pic-strip-zoom-out').disabled = zoom === 50;
+            document.getElementById('pic-strip-zoom-in').disabled = zoom === 300;
+            document.getElementById('pic-strip-zoom-reset').disabled = zoom === 100;
+            fitPicStripVideo();
+            return zoom;
+        }
+        function releasePicStripVideo() {
+            const current = picStripVideoSession;
+            if (!current) return;
+            const { video, id } = current;
+            if (!current.floating) {
+                if (video.ended) picStripVideoPositions.delete(id);
+                else if (Number.isFinite(video.currentTime) && video.currentTime > 0) picStripVideoPositions.set(id, video.currentTime);
+            }
+            picStripVideoSession = null;
+            video.pause();
+            RHVideoHost.setVideoSource(video, '');
+            video.remove();
+        }
+        function setPicStripFullscreen(panel, fullscreen) {
+            if (panel.classList.contains('is-fullscreen') === fullscreen) return;
+            if (fullscreen) picStripPlayerOpener = document.activeElement;
+            panel.classList.toggle('is-fullscreen', fullscreen);
+            document.getElementById('app').inert = fullscreen;
+            picStripContent.inert = fullscreen;
+            document.querySelector('#pic-strip-viewer > .pic-strip-topbar').inert = fullscreen;
+            if (fullscreen) {
+                panel.setAttribute('role', 'dialog');
+                panel.setAttribute('aria-modal', 'true');
+                panel.querySelector('[aria-label="关闭播放器"]').focus({ preventScroll: true });
+            } else {
+                panel.removeAttribute('role');
+                panel.removeAttribute('aria-modal');
+                if (picStripPlayerOpener?.isConnected) picStripPlayerOpener.focus({ preventScroll: true });
+                picStripPlayerOpener = null;
+            }
+        }
+        function closePicStripPlayer() {
+            const panel = document.getElementById('pic-strip-player');
+            if (panel.classList.contains('hidden')) return;
+            releasePicStripVideo();
+            panel.classList.add('hidden');
+            panel.classList.remove('is-floating');
+            setPicStripFullscreen(panel, false);
+            picStripPlaybackStatus('');
+            syncPicStripVideoTiles();
+        }
+        function cancelPicStripHover() {
+            clearTimeout(picStripHover?.timer);
+            picStripHover = null;
+            if (picStripVideoSession?.floating) closePicStripPlayer();
+        }
+        function positionPicStripPreview(panel, point) {
+            const { width, height } = panel.getBoundingClientRect();
+            const left = point.x + width + 14 <= innerWidth - 8 ? point.x + 14 : point.x - width - 14;
+            const top = point.y + height + 14 <= innerHeight - 8 ? point.y + 14 : point.y - height - 14;
+            panel.style.setProperty('--pic-strip-preview-x', Math.max(8, left) + 'px');
+            panel.style.setProperty('--pic-strip-preview-y', Math.max(8, top) + 'px');
+        }
+        async function playPicStripVideo(index, point = null) {
+            const entry = picStripItems[index];
+            if (picStripSelectMode || !entry?.videoId || document.getElementById('pic-strip-viewer').classList.contains('hidden')) return;
+            const floating = point !== null;
+            if (floating && picStripVideoSession && !picStripVideoSession.floating) return;
+            if (!floating) {
+                clearTimeout(picStripHover?.timer);
+                picStripHover = null;
+            }
+            const id = String(entry.videoId);
+            if (picStripAutoOn) togglePicStripAuto(false);
+            const panel = document.getElementById('pic-strip-player');
+            const wasFullscreen = panel.classList.contains('is-fullscreen');
+            let current = picStripVideoSession;
+            if (current?.id === id && current.floating === floating) {
+                const sameTile = current.entry === entry;
+                current.entry = entry;
+                if (!current.video.paused && !current.video.ended) {
+                    if (sameTile && !floating) current.video.pause();
+                    syncPicStripVideoTiles();
+                    return;
+                }
+            } else {
+                const previewTime = current?.floating && current.id === id ? current.video.currentTime : 0;
+                releasePicStripVideo();
+                const video = document.createElement('video');
+                current = { id, entry, video, floating, zoom: 100 };
+                picStripVideoSession = current;
+                if (!floating) zoomPicStripVideo(0);
+                video.controls = !floating;
+                video.muted = floating;
+                video.playsInline = true;
+                video.preload = 'metadata';
+                video.poster = entry.url;
+                video.setAttribute('aria-label', entry.title);
+                const fitVideo = () => {
+                    if (video.videoWidth && video.videoHeight) video.style.setProperty('--pic-strip-aspect', video.videoWidth / video.videoHeight);
+                    if (picStripVideoSession === current) fitPicStripVideo();
+                };
+                video.addEventListener('resize', fitVideo);
+                video.addEventListener('loadedmetadata', () => {
+                    fitVideo();
+                    const saved = floating ? 0 : (picStripVideoPositions.get(id) || previewTime);
+                    if (saved > 0 && saved < video.duration) video.currentTime = saved;
+                }, { once: true });
+                for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, syncPicStripVideoTiles);
+                video.addEventListener('playing', () => { if (picStripVideoSession === current) picStripPlaybackStatus(''); });
+                video.addEventListener('error', () => { if (picStripVideoSession === current) picStripPlaybackStatus('视频暂时无法播放'); });
+                picStripPlayerMedia.append(video);
+                pageVolumeBind(video);
+                RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${encodeURIComponent(id)}/play?quality=lowest`);
+            }
+            const title = document.getElementById('pic-strip-player-title');
+            title.textContent = entry.title;
+            title.title = entry.title;
+            picStripPlaybackStatus('');
+            panel.classList.toggle('is-floating', floating);
+            panel.classList.remove('hidden');
+            setPicStripFullscreen(panel, !floating);
+            if (floating) positionPicStripPreview(panel, point);
+            const started = current.video.play();
+            if (!floating && !wasFullscreen) picStripVideoWheel = null;
+            syncPicStripVideoTiles();
+            try { await started; }
+            catch (error) {
+                if (picStripVideoSession === current && error.name !== 'AbortError') {
+                    picStripPlaybackStatus(!floating && error.name === 'NotAllowedError' ? '点击播放器中的播放键继续' : '视频暂时无法播放');
+                    syncPicStripVideoTiles();
+                }
+            }
+        }
+        function navPicStripVideo(direction) {
+            const current = picStripVideoSession;
+            if (!current || current.floating || picStripSelectMode || !direction) return;
+            const length = picStripItems.length;
+            const step = direction < 0 ? -1 : 1;
+            const currentIndex = picStripItems.indexOf(current.entry);
+            const start = currentIndex >= 0 ? currentIndex : step > 0 ? -1 : length;
+            for (let offset = 1; offset <= length; offset++) {
+                const index = (start + offset * step + length) % length;
+                const item = picStripItems[index];
+                if (item?.videoId && String(item.videoId) !== current.id) return playPicStripVideo(index);
+            }
+        }
+        document.getElementById('pic-strip-player').addEventListener('wheel', event => {
+            const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            if (event.ctrlKey || !delta || !picStripVideoSession || picStripVideoSession.floating) return;
+            event.preventDefault();
+            // Treat a trackpad's momentum as one gesture, but allow an immediate reversal.
+            const direction = Math.sign(delta);
+            const now = performance.now();
+            const previous = picStripVideoWheel;
+            picStripVideoWheel = { direction, at: now };
+            if (previous?.direction === direction && now - previous.at < 180) return;
+            navPicStripVideo(direction);
+        }, { capture: true, passive: false });
+        let picStripSwiped = false;
+        picStripPlayerMedia.addEventListener('pointerdown', event => {
+            picStripSwiped = false;
+            const current = picStripVideoSession;
+            if (!current || current.floating) return;
+            current.swipe = null;
+            if (!event.isPrimary || event.button !== 0) return;
+            // Browser video controls live in a closed shadow tree. Reserve the seek bar area.
+            if (event.target === current.video) {
+                const rect = current.video.getBoundingClientRect();
+                if (rect.bottom - event.clientY < Math.min(54, rect.height * 0.35)) return;
+            }
+            current.swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        }, true);
+        picStripPlayerMedia.addEventListener('touchmove', event => {
+            // A browser fling can consume the next tap even on a non-scrolling player.
+            const start = picStripVideoSession?.swipe;
+            if (!start || event.touches.length !== 1 || !event.cancelable) return;
+            const touch = event.touches[0];
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) event.preventDefault();
+        }, { passive: false });
+        picStripPlayerMedia.addEventListener('pointercancel', () => {
+            if (picStripVideoSession) picStripVideoSession.swipe = null;
+        }, true);
+        picStripPlayerMedia.addEventListener('pointerup', event => {
+            const start = picStripVideoSession?.swipe;
+            if (start?.id !== event.pointerId) return;
+            picStripVideoSession.swipe = null;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+            picStripSwiped = true;
+            navPicStripVideo(dx < 0 ? 1 : -1);
+        }, true);
+        picStripPlayerMedia.addEventListener('click', event => {
+            if (picStripSwiped) {
+                picStripSwiped = false;
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+            }
+            if (event.target === picStripPlayerMedia && picStripVideoSession && !picStripVideoSession.floating) closePicStripPlayer();
+        }, true);
+        picStripContent.addEventListener('pointerover', event => {
+            if (event.pointerType !== 'mouse' || event.buttons || picStripSelectMode || document.querySelector('dialog[open]')) return;
+            if (picStripVideoSession && !picStripVideoSession.floating) return;
+            const tile = event.target.closest('[data-play-index]');
+            if (!tile || tile === picStripHover?.tile) return;
+            cancelPicStripHover();
+            const pending = { tile, x: event.clientX, y: event.clientY };
+            pending.timer = setTimeout(() => {
+                if (picStripHover === pending && tile.isConnected && !document.querySelector('dialog[open]')) {
+                    playPicStripVideo(Number(tile.dataset.playIndex), pending);
+                }
+            }, 650);
+            picStripHover = pending;
+        });
+        picStripContent.addEventListener('pointermove', event => {
+            if (event.pointerType !== 'mouse' || !picStripHover) return;
+            picStripHover.x = event.clientX; picStripHover.y = event.clientY;
+        }, { passive: true });
+        picStripContent.addEventListener('pointerout', event => {
+            if (picStripHover?.tile.contains(event.target) && !picStripHover.tile.contains(event.relatedTarget)) cancelPicStripHover();
+        });
+        window.addEventListener('blur', cancelPicStripHover);
+        picStripContent.addEventListener('dblclick', event => {
+            if (picStripSource !== 'pictures' || picStripMode === 'masonry' || picStripSelectMode) return;
             if (event.target.closest('button,a,input,select')) return;
             const item = event.target.closest('.pic-strip-item,.pic-strip-vitem');
-            if (!item) return;
+            if (!item || isPicStripTouchEvent(event, item)) return;
             event.preventDefault(); event.stopPropagation();
             previewPicStripPicture(item);
         });
         function restorePicStripActive() {
-            const content = document.getElementById('pic-strip-content');
-            content.querySelectorAll('.pic-strip-active').forEach(el => el.classList.remove('pic-strip-active'));
-            if (picStripActiveId) {
-                // 懒渲染下 DOM 里只有视口附近几十张，查询依然很便宜
-                const active = content.querySelector(`[data-picture-id="${psEsc(picStripActiveId)}"]`);
-                if (active) active.classList.add('pic-strip-active');
-            }
+            document.getElementById('pic-strip-viewer').classList.toggle('is-selecting', picStripSelectMode);
+            const button = document.getElementById('pic-strip-select-btn');
+            button.textContent = picStripSelectMode ? '退出选择' : '选择';
+            button.setAttribute('aria-pressed', String(picStripSelectMode));
+            picStripContent.querySelectorAll('[data-strip-selection]').forEach(updatePicStripImageTile);
             updatePicStripDeleteButton();
         }
 
@@ -4205,7 +4854,7 @@
                 allPictures: allPictures.length,
                 stripItems: picStripItems.length,
                 auto: picStripAutoOn,
-                vertical: picStripVMode
+                vertical: picStripIsVertical()
             });
 
             allPictures = allPictures.filter(p => String(p.id) !== key);
@@ -4213,7 +4862,8 @@
             favPictureIds.delete(key);
             picStripItems = picStripItems.filter(p => String(p.id) !== key);
             picStripRowAItems = picStripRowAItems.filter(p => String(p.id) !== key);
-            picStripActiveId = null;
+            picStripSelected.delete(`picture:${key}`);
+            if (picStripActiveId === key) picStripActiveId = null;
             rhDebug('state:arrays', { allPictures: allPictures.length, stripItems: picStripItems.length, ms: Math.round(performance.now() - stateStartedAt) });
             document.getElementById('pic-count').textContent = `共 ${allPicturesTotal} 张`;
             updatePicStripDeleteButton();
@@ -4225,10 +4875,10 @@
             pictureGridRefreshPending = true;
             // 懒渲染下重建整个布局只要几毫秒，不需要再对 DOM 做外科手术
             // 两列模式两行宽度不同（按比例联动），必须各存各的滚动位置
-            const savedPositions = picStripVMode ? [] : picStripRows().map(row => row.scrollLeft);
-            const savedTop = picStripVMode ? picStripVContent().scrollTop : 0;
+            const savedPositions = picStripIsVertical() ? [] : picStripRows().map(row => row.scrollLeft);
+            const savedTop = picStripIsVertical() ? picStripVContent().scrollTop : 0;
             renderPicStrip();
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 const vcontent = picStripVContent();
                 vcontent.scrollTop = Math.min(savedTop, Math.max(0, vcontent.scrollHeight - vcontent.clientHeight));
             } else {
@@ -4240,7 +4890,12 @@
             savePicStripScroll();
             rhDebug('layout:done', { ms: Math.round(performance.now() - stateStartedAt) });
         }
-        function picStripScrollSig() { return RHTagFilter.key(mediaTagFilter) + '|' + (document.getElementById('pic-search')?.value || '') + '|' + (picStripVMode ? 'v' : 'h') + '|' + picStripLayout + '|' + picStripOrderSigValue; }
+        function picStripScrollSig() {
+            if (picStripSource === 'grid') return [gridLoadedScope, picStripDensity, picStripOrderSigValue].join('|');
+            if (picStripSource === 'videos' || picStripSource === 'favorites') return [picStripDensity, picStripOrderSigValue].join('|');
+            const layout = picStripMode === 'masonry' ? picStripDensity : picStripLayout;
+            return [RHTagFilter.key(mediaTagFilter), document.getElementById('pic-search')?.value || '', picStripMode[0], layout, picStripOrderSigValue].join('|');
+        }
 
         function picStripHashIds(ids) {
             let h = 0;
@@ -4307,7 +4962,7 @@
             // 懒渲染：重排只是重建一遍坐标表，DOM 里始终只有视口附近那几十张
             picStripItems = items;
             const rowH = picStripRowAH;
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 if (!psRowStates.has(picStripVContent().id)) return false;
                 psBuildVerticalLayout();
             } else if (rowH > 0) {
@@ -4327,7 +4982,7 @@
                 return false;   // 还没有布局信息，交给 renderPicStrip 兜底
             }
             rhDebug(operation + ':fast-done', {
-                mode: picStripVMode ? 'vertical' : picStripLayout,
+                mode: picStripIsVertical() ? 'vertical' : picStripLayout,
                 items: items.length,
                 ms: Math.round(performance.now() - startedAt)
             });
@@ -4335,18 +4990,20 @@
         }
 
         function renderPicStrip() {
+            cancelPicStripHover();
             const content = document.getElementById('pic-strip-content');
             const H = content.clientHeight || window.innerHeight;
             const rowA = picStripRowA();
             const rowB = picStripRowB();
             const vcontent = picStripVContent();
             const minimap = document.getElementById('pic-strip-minimap');
+            vcontent.classList.toggle('is-masonry', picStripMode === 'masonry');
             psRowStates.clear();
             picStripLoopOffsets = {};
             picStripRowAItems = [];
             picStripRowAH = 0;
 
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 rowA.classList.add('hidden');
                 rowB.classList.add('hidden');
                 rowA.replaceChildren();
@@ -4378,9 +5035,18 @@
                 renderPicStripMinimap();
             }
 
-            document.getElementById('pic-strip-count').textContent = picStripItems.length + ' 张';
+            document.getElementById('pic-strip-count').textContent = picStripItems.length + (picStripSource === 'videos' ? ' 个' : ' 张');
             document.getElementById('pic-strip-layout-btn').textContent = picStripLayout === 'double' ? '单列' : '两列';
-            document.getElementById('pic-strip-vmode-btn').textContent = picStripVMode ? '横向' : '竖卷';
+            document.getElementById('pic-strip-vmode-btn').textContent = picStripMode === 'vertical' ? '横向' : '竖卷';
+            document.getElementById('pic-strip-masonry-btn').setAttribute('aria-pressed', String(picStripMode === 'masonry'));
+            document.getElementById('pic-strip-density-control').classList.toggle('hidden', picStripMode !== 'masonry');
+            document.getElementById('pic-strip-density').value = picStripDensity;
+            document.querySelectorAll('[data-picture-strip-only]').forEach(el => el.classList.toggle('hidden', picStripSource !== 'pictures'));
+            document.querySelectorAll('[data-pic-strip-order]').forEach(el => el.classList.toggle('hidden', ['videos', 'favorites'].includes(picStripSource)));
+            document.getElementById('pic-strip-select-btn').classList.toggle('hidden', picStripSource === 'videos');
+            document.getElementById('pic-strip-selected').classList.toggle('hidden', picStripSource === 'videos');
+            const title = { grid: '截图瀑布流', videos: '视频瀑布流', favorites: '喜爱瀑布流' }[picStripSource];
+            document.getElementById('pic-strip-title').textContent = title || (picStripMode === 'masonry' ? '紧凑瀑布流' : '连续浏览');
             restorePicStripActive();
         }
         function renderPicStripMinimap() {
@@ -4415,7 +5081,7 @@
         }
         function savePicStripScroll() {
             try {
-                const pos = picStripVMode ? picStripVContent().scrollTop : picStripRowA().scrollLeft;
+                const pos = picStripIsVertical() ? picStripVContent().scrollTop : picStripRowA().scrollLeft;
                 RHVideoHost.storage.setItem(picStripScrollKey(), JSON.stringify({ scrollLeft: pos, sig: picStripScrollSig() }));
             } catch (e) {}
         }
@@ -4423,7 +5089,7 @@
             try {
                 const saved = JSON.parse(RHVideoHost.storage.getItem(picStripScrollKey()) || 'null');
                 if (saved && saved.sig === picStripScrollSig() && saved.scrollLeft > 0) {
-                    if (picStripVMode) {
+                    if (picStripIsVertical()) {
                         picStripVContent().scrollTop = saved.scrollLeft;
                     } else {
                         const rowA = picStripRowA();
@@ -4468,14 +5134,15 @@
             psUpdateWindows();
         }
         function onPicStripVScroll() {
-            if (picStripAutoOn) togglePicStripAuto(false);
+            if (picStripAutoOn && performance.now() >= picStripProgrammaticUntil) togglePicStripAuto(false);
             psUpdateWindows();
             clearTimeout(picStripScrollTimer);
             picStripScrollTimer = setTimeout(savePicStripScroll, 150);
         }
         function onPicStripVWheel(e) {
-            e.preventDefault();
             if (picStripAutoOn) togglePicStripAuto(false);
+            if (picStripMode === 'masonry') return; // Native wheel, touch and trackpad scrolling.
+            e.preventDefault();
             const vcontent = picStripVContent();
             const delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
             vcontent.scrollTop += delta * picStripSpeed;
@@ -4486,12 +5153,13 @@
             const dt = Math.min(0.1, (ts - picStripAutoLastTs) / 1000);
             picStripAutoLastTs = ts;
             const speed = 200 * picStripSpeed; // 基准 200px/s × 倍率
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 const vcontent = picStripVContent();
                 const max = vcontent.scrollHeight - vcontent.clientHeight;
                 if (max <= 0) { togglePicStripAuto(false); return; }
                 let y = vcontent.scrollTop + speed * dt;
                 if (y >= max) { y = max; togglePicStripAuto(false); }
+                picStripProgrammaticUntil = performance.now() + 80;
                 vcontent.scrollTop = y;
                 psUpdateWindows();
                 picStripAutoRaf = picStripAutoOn ? requestAnimationFrame(picStripAutoTick) : null;
@@ -4529,6 +5197,7 @@
             }
         }
         function togglePicStripLayout() {
+            if (picStripSource !== 'pictures') return;
             if (picStripAutoOn) togglePicStripAuto(false);
             picStripLayout = picStripLayout === 'double' ? 'single' : 'double';
             try { RHVideoHost.storage.setItem(picStripLayoutKey(), picStripLayout); } catch (e) {}
@@ -4537,12 +5206,40 @@
             restorePicStripScroll();
         }
         function togglePicStripVMode() {
+            setPicStripMode(picStripMode === 'vertical' ? 'horizontal' : 'vertical');
+        }
+        function togglePicStripMasonry() {
+            setPicStripMode(picStripMode === 'masonry' ? 'horizontal' : 'masonry');
+        }
+        function setPicStripMode(mode) {
+            if (picStripSource !== 'pictures' || !['horizontal', 'vertical', 'masonry'].includes(mode)) return;
             if (picStripAutoOn) togglePicStripAuto(false);
-            picStripVMode = !picStripVMode;
+            clearTimeout(picStripScrollTimer);
+            picStripMode = mode;
             renderPicStrip();
-            if (picStripVMode) picStripVContent().scrollTop = 0;
+            if (picStripIsVertical()) picStripVContent().scrollTop = 0;
             else for (const row of picStripRows()) row.scrollLeft = 0;
             restorePicStripScroll();
+        }
+        function setPicStripDensity(density) {
+            if (!Object.hasOwn(PIC_STRIP_MASONRY_WIDTHS, density) || density === picStripDensity) return;
+            picStripDensity = density;
+            try { RHVideoHost.storage.setItem(picStripDensityKey(), density); } catch (e) {}
+            document.getElementById('pic-strip-density').value = density;
+            if (picStripAutoOn) togglePicStripAuto(false);
+            reflowPicStripMasonry();
+        }
+        function reflowPicStripMasonry() {
+            cancelPicStripHover();
+            const content = picStripVContent();
+            const previous = psRowStates.get(content.id);
+            if (!previous?.masonry || !previous.cells.length) return;
+            const index = Math.min(previous.cells.length - 1, psLowerBound(previous.vx, content.scrollTop));
+            const offset = content.scrollTop - previous.vx[index];
+            psBuildVerticalLayout();
+            content.scrollTop = psRowStates.get(content.id).vx[index] + offset;
+            psUpdateWindows();
+            savePicStripScroll();
         }
         function updatePicStripSpeedUI() {
             const slider = document.getElementById('pic-strip-speed');
@@ -4552,8 +5249,21 @@
         }
         function picStripKeyHandler(e) {
             const viewer = document.getElementById('pic-strip-viewer');
-            if (viewer.classList.contains('hidden')) return;
-            if (e.key === 'Escape') { e.preventDefault(); closePicStrip(); }
+            if (viewer.classList.contains('hidden') || e.defaultPrevented
+                || document.getElementById('media-viewer').classList.contains('over-pic-strip')) return;
+            if (e.key === 'Escape') {
+                if (document.fullscreenElement) return;
+                e.preventDefault();
+                if (picStripSelectMode) togglePicStripSelectionMode(false);
+                else if (picStripHover) cancelPicStripHover();
+                else if (picStripVideoSession) closePicStripPlayer();
+                else closePicStrip();
+            } else if (picStripVideoSession && !picStripVideoSession.floating) {
+                if (!e.target.closest?.('video,input') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                    e.preventDefault();
+                    navPicStripVideo(['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1);
+                }
+            } else if (e.target.closest?.('input,select,button,video')) return;
             else if (e.key === ' ') {
                 e.preventDefault();
                 togglePicStripAuto();
@@ -4561,13 +5271,13 @@
                 e.preventDefault();
                 if (picStripAutoOn) togglePicStripAuto(false);
                 const step = window.innerWidth * 0.8 * picStripSpeed;
-                if (picStripVMode) picStripVContent().scrollBy({ top: -step, behavior: 'smooth' });
+                if (picStripIsVertical()) picStripVContent().scrollBy({ top: -step, behavior: 'smooth' });
                 else picStripRowA().scrollBy({ left: -step, behavior: 'smooth' });
             } else if (e.key === 'ArrowRight') {
                 e.preventDefault();
                 if (picStripAutoOn) togglePicStripAuto(false);
                 const step = window.innerWidth * 0.8 * picStripSpeed;
-                if (picStripVMode) picStripVContent().scrollBy({ top: step, behavior: 'smooth' });
+                if (picStripIsVertical()) picStripVContent().scrollBy({ top: step, behavior: 'smooth' });
                 else picStripRowA().scrollBy({ left: step, behavior: 'smooth' });
             }
         }
@@ -4579,7 +5289,7 @@
             picStripResizeTimer = setTimeout(() => {
                 if (viewer.classList.contains('hidden')) return;
                 // 两行宽度不同，按各自比例保留位置
-                const vertical = picStripVMode;
+                const vertical = picStripIsVertical();
                 const keep = vertical ? [] : picStripRows().map(row => row.clientWidth ? row.scrollLeft / Math.max(1, row.scrollWidth - row.clientWidth) : 0);
                 const keepTop = vertical ? picStripVContent().scrollTop : 0;
                 renderPicStrip();
@@ -4595,18 +5305,73 @@
                 psUpdateWindows();
             }, 150);
         }
-        async function openPicStrip() {
+        async function openPicStrip(mode = 'horizontal') {
             if (!allPictures.length) await loadPictures();
             if (!allPictures.length) { notify('还没有图片，请先在图片页添加监控目录', 'error'); return; }
             await renderPictures();
             picStripItems = buildPicStripOrder();
             if (!picStripItems.length) { notify('当前筛选下没有可浏览的图片', 'info'); return; }
+            picStripSource = 'pictures';
+            picStripMode = mode === 'masonry' ? 'masonry' : 'horizontal';
             let savedIds = null;
             try { savedIds = JSON.parse(RHVideoHost.storage.getItem(picStripShuffleKey()) || 'null'); } catch (e) {}
             picStripOrderSigValue = Array.isArray(savedIds)
                 ? 'rnd:' + picStripHashIds(savedIds)
                 : 'seq:' + allPictures.length;
+            showPicStripViewer();
+        }
+        async function openGridMasonry() {
+            if (gridRefreshPending || !gridMedia.length || !document.getElementById('grid-loading').classList.contains('hidden')) {
+                await loadGrid(false);
+            }
+            if (!gridMedia.length || gridRefreshPending) { notify('当前筛选下没有可浏览的截图', 'info'); return; }
+            picStripSource = 'grid';
+            picStripMode = 'masonry';
+            picStripItems = gridMedia;
+            picStripOrderSigValue = gridOrderHash(gridMedia);
+            showPicStripViewer();
+        }
+        async function openVideoMasonry() {
+            if (videoMultiSelect) return;
+            const session = token;
+            if (!allVideos.length || videosLoadPromise) await loadVideos();
+            await filterVideos(false);
+            if (token !== session || videoMultiSelect) return;
+            if (!filteredVideos.length) { notify('当前筛选下没有可浏览的视频', 'info'); return; }
+            picStripSource = 'videos';
+            picStripMode = 'masonry';
+            picStripItems = filteredVideos.map(video => ({
+                videoId: video.id,
+                title: video.original_filename || video.id,
+                resolution: video.original_resolution || '1920x1080',
+                url: RHVideoHost.asset(`${API_BASE}/videos/${encodeURIComponent(video.id)}/thumbnail`),
+            }));
+            picStripOrderSigValue = gridOrderHash(picStripItems);
+            showPicStripViewer();
+        }
+        async function openFavMasonry() {
+            const session = token;
+            if (!favItems.length || !document.getElementById('fav-loader').classList.contains('hidden')) await loadFavorites();
+            else await renderFavorites();
+            if (!token || session !== token) return;
+            const items = favNormItems.filter(item => item.mediaType === 'video' || item.mediaType === 'picture');
+            if (!items.length) { notify('当前筛选下没有喜爱图片或视频', 'info'); return; }
+            picStripSource = 'favorites';
+            picStripMode = 'masonry';
+            picStripItems = items.map(item => ({ title: item.title, info: item.info, resolution: item.resolution,
+                ...(item.mediaType === 'video' ? { videoId: item.id, url: item.thumb || RHVideoHost.asset(`${API_BASE}/videos/${encodeURIComponent(item.id)}/thumbnail`) }
+                    : { pictureId: item.id, url: item.url }) }));
+            picStripOrderSigValue = gridOrderHash(picStripItems);
+            showPicStripViewer();
+        }
+        function showPicStripViewer() {
+            clearPicStripSelection();
+            closePicStripPlayer();
+            picStripVideoPositions.clear();
+            picStripDensity = 'standard';
             try {
+                const density = RHVideoHost.storage.getItem(picStripDensityKey());
+                if (Object.hasOwn(PIC_STRIP_MASONRY_WIDTHS, density)) picStripDensity = density;
                 const savedLayout = RHVideoHost.storage.getItem(picStripLayoutKey());
                 if (savedLayout === 'double' || savedLayout === 'single') picStripLayout = savedLayout;
                 const savedSpeed = parseFloat(RHVideoHost.storage.getItem(picStripSpeedKey()) || '');
@@ -4636,7 +5401,12 @@
             restorePicStripScroll();
         }
         function closePicStrip() {
+            cancelPicStripHover();
+            if (document.getElementById('media-viewer').classList.contains('over-pic-strip')) closeMediaViewer();
+            closePicStripPlayer();
+            picStripVideoPositions.clear();
             if (picStripAutoOn) togglePicStripAuto(false);
+            clearTimeout(picStripScrollTimer);
             savePicStripScroll();
             const viewer = document.getElementById('pic-strip-viewer');
             viewer.classList.add('hidden');
@@ -4655,9 +5425,10 @@
             picStripRowA().replaceChildren();
             picStripRowB().replaceChildren();
             vcontent.replaceChildren();
-            picStripVMode = false;
-            picStripActiveId = null;
-            updatePicStripDeleteButton();
+            picStripMode = 'horizontal';
+            picStripSource = 'pictures';
+            clearPicStripSelection();
+            restorePicStripActive();
                          startPreviewDeleteExecution();
              if (pictureListReloadPending) {
                 pictureListReloadPending = false;
@@ -4669,7 +5440,13 @@
             }
         }
         function shufflePicStrip() {
+            if (['videos', 'favorites'].includes(picStripSource)) return;
             if (picStripAutoOn) togglePicStripAuto(false);
+            if (picStripSource === 'grid') {
+                shuffleGrid();
+                syncPicStripGridOrder();
+                return;
+            }
             const arr = [...picStripItems];
             for (let i = arr.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
@@ -4684,7 +5461,7 @@
                 rhDebug('shuffle:fallback-render', { items: picStripItems.length });
                 renderPicStrip();
             }
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 picStripVContent().scrollTop = 0;
             } else {
                 for (const row of picStripRows()) row.scrollLeft = 0;
@@ -4694,20 +5471,26 @@
             rhDebug('shuffle:done', { items: picStripItems.length, ms: Math.round(performance.now() - startedAt) });
             notify('已随机打乱，顺序已保存', 'success');
         }
-        function restorePicStripOrder() {
+        async function restorePicStripOrder() {
+            if (['videos', 'favorites'].includes(picStripSource)) return;
             if (picStripAutoOn) togglePicStripAuto(false);
+            if (picStripSource === 'grid') {
+                await restoreGridOrder();
+                if (picStripSource === 'grid') syncPicStripGridOrder();
+                return;
+            }
             const startedAt = performance.now();
-            const nextItems = [...allPictures];
+            RHVideoHost.storage.removeItem(picStripShuffleKey());
+            const nextItems = buildPicStripOrder();
             const alreadyDefault = picStripItems.length === nextItems.length
                 && picStripItems.every((picture, index) => String(picture.id) === String(nextItems[index].id));
-            RHVideoHost.storage.removeItem(picStripShuffleKey());
             picStripItems = nextItems;
             picStripOrderSigValue = 'seq:' + allPictures.length;
             if (!alreadyDefault && !reorderPicStripDom(picStripItems, 'restore-order')) {
                 rhDebug('restore-order:fallback-render', { items: picStripItems.length });
                 renderPicStrip();
             }
-            if (picStripVMode) {
+            if (picStripIsVertical()) {
                 picStripVContent().scrollTop = 0;
             } else {
                 for (const row of picStripRows()) row.scrollLeft = 0;
@@ -4720,6 +5503,15 @@
                 ms: Math.round(performance.now() - startedAt)
             });
             notify('已恢复默认顺序', 'success');
+        }
+
+        function syncPicStripGridOrder() {
+            picStripItems = gridMedia;
+            picStripOrderSigValue = gridOrderHash(gridMedia);
+            renderPicStrip();
+            picStripVContent().scrollTop = 0;
+            psUpdateWindows();
+            savePicStripScroll();
         }
 
         // ============ Video Keyframe Timeline ============
@@ -4757,14 +5549,14 @@
                 document.getElementById('timeline-title').textContent = data.filename || '时间轴';
                 document.getElementById('timeline-favorite-action').innerHTML = starBtnHtml('video', videoId);
                 document.getElementById('timeline-strip').innerHTML = timelineFrames.map((f, i) =>
-                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h271" data-rh-a-h271="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
+                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h281" data-rh-a-h281="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
                         <img src="${f.url}" loading="lazy" alt="${formatTime(f.time_seconds)}">
                         <span class="t">${formatTime(f.time_seconds)}</span>
                     </div>`
                 ).join('');
                 const video = document.getElementById('timeline-video');
                  pageVolumeBind(video, 0.15);
-                 video.src = `${API_BASE}/videos/${videoId}/play`;
+                 RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${videoId}/play`);
                  video.play().catch(() => {});
                 video.onloadedmetadata = () => {
                     if (timelinePendingSeek !== null) {
@@ -4813,13 +5605,13 @@
             video.pause();
             video.onloadedmetadata = null;
             video.ontimeupdate = null;
-            video.removeAttribute('src');
-            video.load();
+            RHVideoHost.setVideoSource(video, '');
             document.getElementById('timeline-strip').innerHTML = '';
             document.getElementById('timeline-favorite-action').innerHTML = '';
             timelineFrames = [];
             timelineVideoId = null;
             timelinePendingSeek = null;
+            startPreviewDeleteExecution();
         }
 
         // ============ Portrait Short Video Stream ============
@@ -5221,6 +6013,7 @@
                 L.el.style.opacity = '0';
                 L.el.removeAttribute('src');
             }
+            startPreviewDeleteExecution();
         }
 
         // ============ Playlist ============
@@ -5230,8 +6023,14 @@
         let playlistCurrentIdx = -1;
         let playlistEntries = null;
         let playlistSeekTimer = null;
+        let playlistSeekRetryTimer = null;
+        let playlistCancelInitialSeek = null;
         let playlistDoPlayEntry = null;
         let playlistDesiredOffset = null; // seconds into the target entry for a scrubber seek
+        let playlistProgressDragging = false;
+        let playlistTouchIgnore = false;
+        const playlistProgressDragStart = () => { playlistProgressDragging = true; };
+        const playlistProgressDragEnd = () => { playlistProgressDragging = false; };
         let playlistSequential = false;   // sequential mode: current list order from the top, full-length, delete-mark friendly
         let playlistSuper = false;       // sequential mode plays the super-compressed stream (?super=true)
         function playlistStateKey() {
@@ -5289,8 +6088,13 @@
             playlistNav(e.deltaY > 0 ? 1 : -1);
         }
         let playlistTouchStartX = 0;
-        function playlistTouchStart(e) { playlistTouchStartX = e.touches[0].clientX; }
+        function playlistTouchStart(e) {
+            playlistTouchIgnore = !!(e.target && e.target.closest && e.target.closest('input, button, select, label, .seq-progress-row, .media-bottom'));
+            if (playlistTouchIgnore) return;
+            playlistTouchStartX = e.touches[0].clientX;
+        }
         function playlistTouchEnd(e) {
+            if (playlistTouchIgnore) { playlistTouchIgnore = false; return; }
             const dx = e.changedTouches[0].clientX - playlistTouchStartX;
             if (Math.abs(dx) > 50) playlistNav(dx < 0 ? 1 : -1);
         }
@@ -5302,11 +6106,14 @@
                 video.removeEventListener('timeupdate', playlistCheckEnd);
                 playlistCheckEnd = null;
             }
-            clearTimeout(playlistSeekTimer);
+            if (playlistCancelInitialSeek) playlistCancelInitialSeek();
+            clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+            clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
             video.onerror = null;
             video.onloadedmetadata = null;
             video.onseeked = null;
             video.onplaying = null;
+            video.onended = null;
             const len = playlistEntries.length;
             let newIdx = (playlistCurrentIdx + delta + len) % len;
             playlistDoPlayEntry(newIdx);
@@ -5353,7 +6160,7 @@
             const lbl = document.getElementById('playlist-seg-label');
             const sl = document.getElementById('playlist-seg-dur');
             const cur = parseInt(sl.value) || 3;
-            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h269" data-rh-a-h269="${RHVideoBindings.encode([null])}" data-rh-blur="h270" data-rh-a-h270="${RHVideoBindings.encode([null])}">`;
+            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h279" data-rh-a-h279="${RHVideoBindings.encode([null])}" data-rh-blur="h280" data-rh-a-h280="${RHVideoBindings.encode([null])}">`;
             setTimeout(() => document.getElementById('seg-dur-input')?.focus(), 50);
         }
         function commitSegDur() {
@@ -5571,15 +6378,22 @@
             savePlaylistState();
             const video = document.getElementById('playlist-video');
             video.pause();
-            video.src = '';
+            RHVideoHost.setVideoSource(video, '');
             video.onerror = null;
             video.onloadedmetadata = null;
             video.onseeked = null;
             video.onplaying = null;
+            video.onended = null;
             if (playlistCheckEnd) {
                 video.removeEventListener('timeupdate', playlistCheckEnd);
                 playlistCheckEnd = null;
             }
+            if (playlistCancelInitialSeek) playlistCancelInitialSeek();
+            clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+            clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
+            playlistCancelInitialSeek = null;
+            playlistProgressDragging = false;
+            playlistTouchIgnore = false;
             if (playlistAbortController) { playlistAbortController.abort(); playlistAbortController = null; }
             const preload = document.querySelector('#playlist-content video:not(#playlist-video)');
             if (preload) preload.remove();
@@ -5588,9 +6402,19 @@
             const viewer = document.getElementById('playlist-viewer');
             viewer.removeEventListener('touchstart', playlistTouchStart);
             viewer.removeEventListener('touchend', playlistTouchEnd);
+            const pbarEl = document.getElementById('playlist-progress-bar');
+            if (pbarEl) {
+                pbarEl.removeEventListener('pointerdown', playlistProgressDragStart);
+                pbarEl.removeEventListener('mousedown', playlistProgressDragStart);
+                pbarEl.removeEventListener('touchstart', playlistProgressDragStart);
+                pbarEl.removeEventListener('blur', playlistProgressDragEnd);
+            }
+            window.removeEventListener('pointerup', playlistProgressDragEnd);
+            window.removeEventListener('pointercancel', playlistProgressDragEnd);
+            window.removeEventListener('mouseup', playlistProgressDragEnd);
+            window.removeEventListener('touchend', playlistProgressDragEnd);
             playlistEntries = null;
             playlistDoPlayEntry = null;
-            playlistSeekTimer = null;
             togglePlaylistLoop(false);
             viewer.classList.add('hidden');
             flushFavoritesRefresh();
@@ -5618,7 +6442,7 @@
             const bar = document.getElementById('playlist-progress-bar');
             const lbl = document.getElementById('playlist-progress-label');
             if (!bar || !playlistEntries || !playlistEntries.length) return;
-            if (document.activeElement === bar) return;
+            if (playlistProgressDragging) return;
             const video = document.getElementById('playlist-video');
             const total = playlistTotalDur();
             if (!total) { bar.value = '0'; lbl.textContent = ''; return; }
@@ -5633,6 +6457,7 @@
             lbl.textContent = (playlistCurrentIdx + 1) + '/' + playlistEntries.length + ' · ' + fmtClock(pos) + ' / ' + fmtClock(total);
         }
         function playlistProgressInput(el) {
+            playlistProgressDragging = true;
             if (!playlistEntries || !playlistEntries.length) return;
             const frac = parseFloat(el.value) / 1000;
             const total = playlistTotalDur();
@@ -5647,6 +6472,8 @@
             document.getElementById('playlist-progress-label').textContent = (idx + 1) + '/' + playlistEntries.length + ' · ' + fmtClock(t) + ' / ' + fmtClock(total);
         }
         function playlistProgressCommit(el) {
+            playlistProgressDragging = false;
+            if (el && typeof el.blur === 'function') el.blur();
             if (!playlistEntries || !playlistEntries.length) return;
             const frac = Math.max(0, Math.min(1, parseFloat(el.value) / 1000));
             const total = playlistTotalDur();
@@ -5659,6 +6486,20 @@
                 acc += d;
             }
             const offset = Math.max(0, t - acc);
+            if (idx === playlistCurrentIdx) {
+                const video = document.getElementById('playlist-video');
+                const entry = playlistEntries[idx];
+                if (video && entry && video.src && video.readyState >= 1) {
+                    let target = (entry.start || 0) + offset;
+                    if (isFinite(video.duration) && video.duration > 0) {
+                        target = Math.min(target, Math.max(0, video.duration - 0.1));
+                    }
+                    if (playlistCancelInitialSeek) playlistCancelInitialSeek();
+                    video.currentTime = target;
+                    updatePlaylistProgress();
+                    return;
+                }
+            }
             playlistDesiredOffset = offset;
             if (playlistDoPlayEntry) playlistDoPlayEntry(idx);
         }
@@ -5741,6 +6582,27 @@
             document.addEventListener('wheel', playlistWheelHandler, { passive: false });
             viewer.addEventListener('touchstart', playlistTouchStart);
             viewer.addEventListener('touchend', playlistTouchEnd);
+            playlistProgressDragging = false;
+            playlistTouchIgnore = false;
+            const pbarEl = document.getElementById('playlist-progress-bar');
+            if (pbarEl) {
+                pbarEl.removeEventListener('pointerdown', playlistProgressDragStart);
+                pbarEl.removeEventListener('mousedown', playlistProgressDragStart);
+                pbarEl.removeEventListener('touchstart', playlistProgressDragStart);
+                pbarEl.removeEventListener('blur', playlistProgressDragEnd);
+                pbarEl.addEventListener('pointerdown', playlistProgressDragStart);
+                pbarEl.addEventListener('mousedown', playlistProgressDragStart);
+                pbarEl.addEventListener('touchstart', playlistProgressDragStart);
+                pbarEl.addEventListener('blur', playlistProgressDragEnd);
+            }
+            window.removeEventListener('pointerup', playlistProgressDragEnd);
+            window.removeEventListener('pointercancel', playlistProgressDragEnd);
+            window.removeEventListener('mouseup', playlistProgressDragEnd);
+            window.removeEventListener('touchend', playlistProgressDragEnd);
+            window.addEventListener('pointerup', playlistProgressDragEnd);
+            window.addEventListener('pointercancel', playlistProgressDragEnd);
+            window.addEventListener('mouseup', playlistProgressDragEnd);
+            window.addEventListener('touchend', playlistProgressDragEnd);
                 document.getElementById('playlist-loading-text').textContent = (playlistSequential ? ('正在按当前顺序连播' + (playlistSuper ? '（超压）' : '')) : '准备第一个视频') + `（共 ${videoIds.length} 个）...`;
             document.getElementById('playlist-loading').style.display = '';
             document.getElementById('playlist-video').style.display = 'none';
@@ -5757,11 +6619,12 @@
             document.getElementById('playlist-content').appendChild(preloadVideo);
 
                 let firstPlay = true;
-                let seekRetries = 0, seekRetryTimer = null;
+                let seekRetries = 0;
             function playEntry(idx) {
                 if (playlistAbortController?.signal.aborted) return;
-                clearTimeout(seekRetryTimer); seekRetries = 0;
-                clearTimeout(playlistSeekTimer);
+                clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+                seekRetries = 0;
+                clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
                 video.pause();
                 if (playlistCheckEnd) {
                     video.removeEventListener('timeupdate', playlistCheckEnd);
@@ -5771,6 +6634,7 @@
                 video.onloadedmetadata = null;
                 video.onseeked = null;
                 video.onplaying = null;
+                video.onended = null;
 
                 if (idx >= playlistEntries.length) {
                     closePlaylistViewer(null);
@@ -5778,8 +6642,14 @@
                 }
                 playlistCurrentIdx = idx;
                 const entry = playlistEntries[idx];
-                const targetTime = entry.start + (playlistDesiredOffset || 0);
+                let targetTime = entry.start + (playlistDesiredOffset || 0);
                 playlistDesiredOffset = null;
+                let initialSeekPending = targetTime > 0.05;
+                playlistCancelInitialSeek = () => {
+                    initialSeekPending = false;
+                    clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+                    clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
+                };
                 document.getElementById('playlist-counter').textContent = `${idx + 1} / ${playlistEntries.length}`;
                 document.getElementById('playlist-title').textContent = entry.title || '';
                 const playlistVideoId = entry.video_id || entry.videoId;
@@ -5804,44 +6674,74 @@
                 };
 
                 video.onerror = () => {
-                    clearTimeout(playlistSeekTimer);
+                    if (playlistCancelInitialSeek) playlistCancelInitialSeek();
                     notify('视频加载失败，跳过: ' + (entry.title || ''), 'error');
                     playEntry(idx + 1);
                 };
                 video.onloadedmetadata = () => {
-                    video.currentTime = targetTime;
+                    if (isFinite(video.duration) && video.duration > 0) {
+                        if (entry.start === 0 && (playlistSequential || document.getElementById('pl-fullseg').checked) && Math.abs((entry.duration || 0) - video.duration) > 0.5) {
+                            entry.duration = Math.round(video.duration * 10) / 10;
+                        }
+                        targetTime = Math.min(targetTime, Math.max(0, video.duration - 0.1));
+                        initialSeekPending = targetTime > 0.05;
+                    }
                     video.playbackRate = playlistSpeed;
-                    playlistSeekTimer = setTimeout(() => {
+                    if (initialSeekPending) {
+                        video.currentTime = targetTime;
+                        playlistSeekTimer = setTimeout(() => {
+                            initialSeekPending = false;
+                            clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+                            if (video.paused) video.play().catch(() => {});
+                        }, 3000);
+                    } else {
+                        video.addEventListener('timeupdate', playlistCheckEnd);
                         if (video.paused) video.play().catch(() => {});
-                    }, 3000);
+                        updatePlaylistProgress();
+                    }
                 };
                 video.onseeked = () => {
-                    if (Math.abs(video.currentTime - targetTime) > 1 && seekRetries < 10) {
-                        seekRetries++;
-                        seekRetryTimer = setTimeout(() => { video.currentTime = targetTime; }, 300);
+                    if (!initialSeekPending) {
+                        updatePlaylistProgress();
                         return;
                     }
-                    clearTimeout(seekRetryTimer);
-                    clearTimeout(playlistSeekTimer);
+                    if (Math.abs(video.currentTime - targetTime) > 1 && seekRetries < 10) {
+                        seekRetries++;
+                        playlistSeekRetryTimer = setTimeout(() => { if (initialSeekPending) video.currentTime = targetTime; }, 300);
+                        return;
+                    }
+                    initialSeekPending = false;
+                    clearTimeout(playlistSeekRetryTimer); playlistSeekRetryTimer = null;
+                    clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
                     video.addEventListener('timeupdate', playlistCheckEnd);
                     if (video.paused) video.play().catch(() => {});
                     updatePlaylistProgress();
                 };
                 video.onplaying = () => {
-                    clearTimeout(playlistSeekTimer);
                     if (firstPlay) {
                         firstPlay = false;
                         document.getElementById('playlist-loading').style.display = 'none';
                     }
                     document.getElementById('playlist-video').style.display = '';
-                    video.addEventListener('timeupdate', playlistCheckEnd);
+                    if (!initialSeekPending) {
+                        clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
+                        video.addEventListener('timeupdate', playlistCheckEnd);
+                    }
                     if (idx + 1 < playlistEntries.length) {
-                        preloadVideo.src = playlistEntries[idx + 1].url;
+                        RHVideoHost.setVideoSource(preloadVideo, playlistEntries[idx + 1].url, {preload: true});
                     }
                     updatePlaylistProgress();
                 };
+                video.onended = () => {
+                    if (playlistLoopOn) {
+                        video.currentTime = entry.start;
+                        video.play().catch(() => {});
+                    } else {
+                        playEntry(idx + 1);
+                    }
+                };
 
-                video.src = entry.url;
+                RHVideoHost.setVideoSource(video, entry.url);
             }
             playlistDoPlayEntry = playEntry;
              playlistEntries = buildPlaylistEntries(videoIds, segDur, playlistSequential);
@@ -6342,7 +7242,7 @@
                 var item = group[k];
                 var safeId = favEsc(item.id);
                 var safeTitle = favEsc(item.title || '');
-                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h246" data-rh-a-h246="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-touchend="h247" data-rh-a-h247="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h248" data-rh-a-h248="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-pointerdown="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-pointerup="h250" data-rh-a-h250="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-touchstart="h251" data-rh-a-h251="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-touchend="h252" data-rh-a-h252="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-wheel="h253" data-rh-a-h253="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-click="h254" data-rh-a-h254="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h255" data-rh-a-h255="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" src="${favEsc(group[k].url)}" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h256" data-rh-a-h256="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-pointerdown="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-pointerup="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-touchstart="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-touchend="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-wheel="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-click="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" data-rh-change="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></div></div></div></div>`;
+                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h256" data-rh-a-h256="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h269" data-rh-a-h269="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h270" data-rh-a-h270="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h271" data-rh-a-h271="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h272" data-rh-a-h272="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-change="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h276" data-rh-a-h276="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></div></div></div></div>`;
             }
             content.innerHTML = html;
              updatePreviewDeleteUi();
@@ -6352,7 +7252,10 @@
                                      document.getElementById('grid-counter').textContent = '第 ' + (gridPlayGroupIdx + 1) + '/' + gridPlayGroups.length + ' 组 (' + gridPlayAllVideos.length + '个)';
             document.getElementById('grid-nav-prev').style.display = gridPlayGroupIdx > 0 ? '' : 'none';
             document.getElementById('grid-nav-next').style.display = gridPlayGroupIdx < gridPlayGroups.length - 1 ? '' : 'none';
-            content.querySelectorAll('video').forEach(function(v) { gridBindVideoControls(v, renderToken); });
+            content.querySelectorAll('video').forEach(function(v, i) {
+                RHVideoHost.setVideoSource(v, group[i].url);
+                gridBindVideoControls(v, renderToken);
+            });
             gridUpdatePlayAllButton();
             updateGridProgress();
         }
@@ -6361,7 +7264,7 @@
             gridPlayRenderToken++;
             var content = document.getElementById('grid-content');
             var videos = content.querySelectorAll('video');
-            videos.forEach(function(v) { v.pause(); v.src = ''; });
+            videos.forEach(function(v) { v.pause(); RHVideoHost.setVideoSource(v, ''); });
             content.innerHTML = '';
             gridPlayGroupIdx += delta;
             if (gridPlayGroupIdx < 0) gridPlayGroupIdx = 0;
@@ -6515,7 +7418,7 @@
             gridPlayRenderToken++;
             var content = document.getElementById('grid-content');
             var videos = content.querySelectorAll('video');
-            videos.forEach(function(v) { v.pause(); v.src = ''; });
+            videos.forEach(function(v) { v.pause(); RHVideoHost.setVideoSource(v, ''); });
             content.innerHTML = '';
             gridPlayAllVideos = [];
             gridPlayGroups = [];
@@ -6651,19 +7554,19 @@
                 const pct = b.progress && b.progress.percent != null ? b.progress.percent : null;
                 const lastRead = b.progress && b.progress.updated_at ? novelRelativeTime(b.progress.updated_at) : null;
                 const metaBits = [novelWan(b.word_count), b.chapter_count ? b.chapter_count + '章' : null, lastRead ? lastRead + '读过' : null].filter(Boolean);
-                return `<div class="novel-card" data-rh-click="h244" data-rh-a-h244="${RHVideoBindings.encode([id,null,null,null,null,null,null,null,null,null,null,null])}">
+                return `<div class="novel-card" data-novel-id="${favEsc(id)}" data-rh-click="h254" data-rh-a-h254="${RHVideoBindings.encode([null,id,null,null,null,null,null,null,null,null,null,null,null])}">
                     <div class="novel-cover" style="background:linear-gradient(150deg, hsl(${hue},38%,65%), hsl(${hue+24},35%,46%))">
                         <span class="cover-spine"></span>
                         <div class="cover-char">${favEsc((b.title||'?').slice(0,4))}</div>
                         ${failed ? '' : (pct != null && pct > 0 ? `<span class="continue-badge">${pct >= 99.5 ? '已读完' : '继续 ' + pct + '%'}</span>` : '<span class="continue-badge" style="background:rgba(102,126,234,0.95)">开始阅读</span>')}
                     </div>
                     ${starBtnHtml('novel', id)}
-                    <button class="pic-stage-delete" data-rh-click="h245" data-rh-a-h245="${RHVideoBindings.encode([null,null,null,null,null,null,id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                    <button class="pic-stage-delete" data-rh-click="h255" data-rh-a-h255="${RHVideoBindings.encode([null,null,null,null,null,null,null,id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                     <div class="novel-info">
                         <div class="n-title" title="${favEsc(b.title)}">${favEsc(b.title)}</div>
                         ${failed ? `<div class="n-err" title="${favEsc(b.error_message||'')}">⚠ ${favEsc(b.error_message||'解析失败')}</div>` : `<div class="n-meta">${metaBits.join(' · ')}</div>`}
                         ${(!failed && pct != null) ? `<div class="novel-progress"><i style="width:${Math.min(100, pct)}%"></i></div>` : ''}
-                        ${!failed ? `<div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h243" data-rh-a-h243="${RHVideoBindings.encode([id])}" title="快速浏览章节摘录">速览</button></div>` : ''}
+                        ${!failed ? `<div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h253" data-rh-a-h253="${RHVideoBindings.encode([id])}" title="快速浏览章节摘录">速览</button></div>` : ''}
                     </div>
                 </div>`;
             }).join('');
@@ -6734,6 +7637,7 @@
             }
             novelPreviewRefreshBookNav();
             const overlay = document.getElementById('novel-preview');
+            overlay.dataset.novelId = id;
             overlay.classList.remove('hidden');
             nvPreviewBook = null;
             nvPreviewItems = [];
@@ -6818,7 +7722,7 @@
                 list.innerHTML = items.map(item => {
                     const status = novelPreviewStatus(item.index);
                     const meta = [item.word_count ? novelWan(item.word_count) : '', status].filter(Boolean).join(' · ');
-                    return `<div class="nvp-row ${item.index === (nvPreviewBook && nvPreviewBook.progress ? nvPreviewBook.progress.chapter_index : -1) ? 'current' : ''}" data-rh-click="h242" data-rh-a-h242="${RHVideoBindings.encode([null,item.index,null,null,null,null,null])}">
+                    return `<div class="nvp-row ${item.index === (nvPreviewBook && nvPreviewBook.progress ? nvPreviewBook.progress.chapter_index : -1) ? 'current' : ''}" data-rh-click="h252" data-rh-a-h252="${RHVideoBindings.encode([null,item.index,null,null,null,null,null])}">
                         <div class="nvp-row-index">${item.index + 1}</div>
                         <div style="min-width:0">
                             <div class="nvp-row-title">${favEsc(item.title || `第${item.index + 1}章`)}</div>
@@ -6829,7 +7733,7 @@
                 }).join('');
             }
             if (nvPreviewItems.length < nvPreviewTotal) {
-                footer.innerHTML = `<button data-rh-click="h241" data-rh-a-h241="${RHVideoBindings.encode([null,null])}">加载更多（已加载 ${nvPreviewItems.length} / ${nvPreviewTotal}）</button>`;
+                footer.innerHTML = `<button data-rh-click="h251" data-rh-a-h251="${RHVideoBindings.encode([null,null])}">加载更多（已加载 ${nvPreviewItems.length} / ${nvPreviewTotal}）</button>`;
             } else if (nvPreviewTotal) {
                 footer.textContent = q ? `当前显示 ${items.length} 章匹配结果` : `已加载全部 ${nvPreviewTotal} 章`;
             } else {
@@ -6895,7 +7799,9 @@
             nvPreviewItems = [];
             nvPreviewTotal = 0;
             nvPreviewLoading = false;
-            document.getElementById('novel-preview').classList.add('hidden');
+            const overlay = document.getElementById('novel-preview');
+            delete overlay.dataset.novelId;
+            overlay.classList.add('hidden');
         }
 
         // ---- 阅读器 ----
@@ -6935,6 +7841,7 @@
             const preview = document.getElementById('novel-preview');
             if (preview && !preview.classList.contains('hidden')) closeNovelPreview();
             const reader = document.getElementById('novel-reader');
+            reader.dataset.novelId = id;
             novelLoadSettings();
             reader.classList.remove('hidden');
             document.getElementById('nv-content').innerHTML = '<div class="nv-loading"><span class="spinner"></span> 正在加载...</div>';
@@ -7050,7 +7957,9 @@
         function closeNovelReader() {
             clearTimeout(nvSaveTimer);
             novelSaveProgress();
-            document.getElementById('novel-reader').classList.add('hidden');
+            const reader = document.getElementById('novel-reader');
+            delete reader.dataset.novelId;
+            reader.classList.add('hidden');
             document.getElementById('novel-toc').classList.remove('open');
             document.getElementById('novel-settings').classList.add('hidden');
             nvBook = null;
@@ -7073,7 +7982,7 @@
             const chapters = q ? await searchCatalog('novel-toc', indexedChapters, ['title'], q) : indexedChapters;
             if (ticket !== searchRenderTickets.get('novel-toc')) return;
             list.innerHTML = chapters.map(c =>
-                `<div class="toc-item ${c.i === nvChapterIdx ? 'current' : ''}" id="toc-item-${c.i}" data-rh-click="h240" data-rh-a-h240="${RHVideoBindings.encode([null,null,c.i,null,null])}">
+                `<div class="toc-item ${c.i === nvChapterIdx ? 'current' : ''}" id="toc-item-${c.i}" data-rh-click="h250" data-rh-a-h250="${RHVideoBindings.encode([null,null,c.i,null,null])}">
                     <span class="ti-idx">${c.i + 1}</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${favEsc(c.title)}</span>
                 </div>`).join('') || '<div class="nv-loading">无匹配章节</div>';
             const cur = document.getElementById('toc-item-' + nvChapterIdx);
@@ -7177,7 +8086,7 @@
         }
 
         function playbackViewerIsOpen() {
-            return ['media-viewer', 'grid-viewer', 'pic-strip-viewer', 'timeline-viewer', 'favshow-viewer', 'kenburns-viewer', 'playlist-viewer']
+            return !!document.querySelector('#image-preview[open], #dup-rules-dialog[open]') || ['media-viewer', 'grid-viewer', 'pic-strip-viewer', 'timeline-viewer', 'favshow-viewer', 'kenburns-viewer', 'playlist-viewer']
                 .some(id => {
                     const viewer = document.getElementById(id);
                     return viewer && !viewer.classList.contains('hidden');
@@ -7236,7 +8145,7 @@
             const key = String(id);
             const set = favSetFor(type);
             const on = set.has(key);
-            return `<button class="fav-star${on ? ' active' : ''}" data-fav-type="${type}" data-fav-id="${key}" data-rh-click="h239" data-rh-a-h239="${RHVideoBindings.encode([null,null,null,type,key,null])}" title="喜爱">${on ? '★' : '☆'}</button>`;
+            return `<button class="fav-star${on ? ' active' : ''}" data-fav-type="${type}" data-fav-id="${key}" data-rh-click="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,type,key,null])}" title="喜爱">${on ? '★' : '☆'}</button>`;
         }
 
         function pictureStarBtnHtml(picture) {
@@ -7290,7 +8199,7 @@
                 const thumb = raw.thumbnail || raw.thumbnail_url || raw.screenshot_url || raw.cover_url || raw.cover || '';
                 const url = raw.play_url || `${API_BASE}/videos/${id}/play`;
                 const info = [dur ? Math.round(dur) + 's' : '', res].filter(Boolean).join(' | ');
-                return { mediaType: 'video', id, url, thumb, title, info };
+                return { mediaType: 'video', id, url, thumb, title, info, resolution: res };
             }
             // picture: prefer explicit thumbnail_url / play_url from backend, fall back to url/webp_path
             const thumb = raw.thumbnail_url || raw.thumbnail || '';
@@ -7298,7 +8207,7 @@
             const res = raw.resolution || raw.original_resolution || '';
             const size = raw.filesize || raw.original_filesize || 0;
             const info = [res, size ? (size / 1024 / 1024).toFixed(1) + 'MB' : ''].filter(Boolean).join(' | ');
-            return { mediaType: 'picture', id, url, thumb: thumb || url, title, info };
+            return { mediaType: 'picture', id, url, thumb: thumb || url, title, info, resolution: res };
         }
 
         function setFavFilter(f) {
@@ -7375,7 +8284,7 @@
             grid.innerHTML = favNormItems.slice((favPage - 1) * 48, favPage * 48).map((n, i) => {
                 if (n.mediaType === 'novel') {
                     const hue = novelCoverHue(n.title);
-                    return `<div class="novel-card" style="width:150px" data-rh-click="h237" data-rh-a-h237="${RHVideoBindings.encode([favEsc(n.id),null,null,null,null,null,null,null,null])}">
+                    return `<div class="novel-card" data-novel-id="${favEsc(n.id)}" style="width:150px" data-rh-click="h247" data-rh-a-h247="${RHVideoBindings.encode([null,favEsc(n.id),null,null,null,null,null,null,null,null])}">
                         <div class="novel-cover" style="background:linear-gradient(150deg, hsl(${hue},38%,65%), hsl(${hue+24},35%,46%))">
                             <span class="cover-spine"></span>
                             <div class="cover-char">${favEsc(n.title.slice(0, 4))}</div>
@@ -7384,14 +8293,14 @@
                         <div class="novel-info">
                             <div class="n-title" title="${favEsc(n.title)}">${favEsc(n.title)}</div>
                             <div class="n-meta">小说${n.info ? ' · ' + favEsc(n.info) : ''}</div>
-                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h238" data-rh-a-h238="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
+                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h248" data-rh-a-h248="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
                         </div>
                     </div>`;
                 }
                 const browseIdx = favMedia.findIndex(m => (m.videoId || m.pictureId) === n.id);
                 return `
-                <div class="screenshot-item" data-rh-click="h236" data-rh-a-h236="${RHVideoBindings.encode([browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
-                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h235" data-rh-a-h235="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
+                <div class="screenshot-item" ${browseMediaAttrs(favMedia[browseIdx])} data-rh-click="h246" data-rh-a-h246="${RHVideoBindings.encode([null,browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
+                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h245" data-rh-a-h245="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
                     ${starBtnHtml(n.mediaType, n.id)}
                     ${n.mediaType === 'video' ? '<div class="play-icon"></div>' : ''}
                     <div class="overlay">
@@ -7533,8 +8442,9 @@
             const next = favshowLayers[1 - favshowCurLayer];
             favshowCurLayer = 1 - favshowCurLayer;
             next.innerHTML = item.mediaType === 'video'
-                ? `<video src="${item.url}" autoplay playsinline muted controls></video>`
-                : `<img src="${item.url}" alt="${favEsc(item.title)}">`;
+                ? `<video ${browseMediaAttrs({ videoId: item.id, title: item.title })} autoplay playsinline muted controls></video>`
+                : `<img src="${item.url}" ${browseMediaAttrs({ pictureId: item.id, title: item.title })} alt="${favEsc(item.title)}">`;
+            if (item.mediaType === "video") RHVideoHost.setVideoSource(next.querySelector("video"), item.url);
             // overlapping crossfade: incoming fades in while outgoing fades out
             next.style.transition = `opacity ${fade}ms ease`;
             cur.style.transition = `opacity ${fade}ms ease`;
@@ -7631,6 +8541,7 @@
             if (fbar) fbar.value = '0';
             const flbl = document.getElementById('favshow-progress-label');
             if (flbl) flbl.textContent = '';
+            startPreviewDeleteExecution();
         }
         RHVideo.init({getToken: () => token, state: () => ({
             signed_in: !!token,

@@ -27,7 +27,7 @@ test('task center keeps an inline selected workflow, stable live reading, IME se
       progress:status==='processing'?{stage:'compress',percent:progress,processed_seconds:20,duration_seconds:50,fps:24,speed:2,eta_seconds:15,output_bytes:1536,process_running:true,heartbeat_age_seconds:0,unchanged_seconds:0}:null});
   }});t.after(()=>{releaseList?.();return fixture.close();});
   const app=await launchApp({emulateFocus:true});t.after(()=>app.close());t.diagnostic('Inline task-center evidence: '+app.artifactDir);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(page=>new URL(page.url).pathname==='/rhvideo.html');},'owned task-center window');
   const view=await cdpSession(target,30000);t.after(()=>view.close());await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});
   const invoke=(name,args={})=>view.evaluate(`RHFilesAPI.invoke(${JSON.stringify('rhvideo.'+name)},${JSON.stringify(args)})`),state=()=>invoke('task.centerState'),filter=(key,value)=>invoke('server.filter',{key,value});

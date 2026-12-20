@@ -76,7 +76,7 @@ async function main(){
   try{
     fixture=await rhvideoFixture({videoCount:mode==='video-order'?52:3,...(intentControl?{beforeCatalog:intentControl.beforeCatalog}:{})});if(mode==='search-fields')configureSearchFixture(fixture);else if(mode==='video-order')configureVideoOrderFixture(fixture);
     process.env.ANDROID_SDK_ROOT=sdk;app=await androidSession(serial);
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const pid=run(['shell','pidof','com.railgunhamster.rhfiles']).trim();assert.match(pid,/^\d+$/);receipt.pid=Number(pid);
     port=run(['forward','tcp:0','localabstract:webview_devtools_remote_'+pid]).trim();assert.match(port,/^\d+$/);
     const target=await until(async()=>{const pages=(await(await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(2000)})).json()).filter(row=>row.type==='page'&&row.url==='https://appassets.androidplatform.net/rhvideo/rhvideo.html');assert(pages.length<=1);return pages[0];},'owned native library WebView');

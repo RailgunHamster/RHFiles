@@ -27,7 +27,7 @@ test('real task controls promote pending work, preserve context and expose failu
     return send(200,{...item,video_id:'video-0',steps:[],progress:null,live:item.status==='pending'});
   }});t.after(()=>{release?.();return fixture.close();});
   const app=await launchApp({emulateFocus:true});t.after(()=>app.close());t.diagnostic('Queue promotion UI evidence: '+app.artifactDir);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(page=>new URL(page.url).pathname==='/rhvideo.html');},'owned media window');
   const view=await cdpSession(target,30000);t.after(()=>view.close());await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});
   const invoke=(name,args={})=>view.evaluate(`RHFilesAPI.invoke(${JSON.stringify('rhvideo.'+name)},${JSON.stringify(args)})`),state=()=>invoke('task.priorityState');

@@ -47,7 +47,7 @@ async function captureRhVideoFailure(app,view,fixture,name,extra={}){
 test('stopping a live batch never replays a submitted write, clobbers another panel or controls a later batch',async()=>{
   let release,entered=false;const fixture=await rhvideoFixture({beforeTrash:async()=>{if(!entered){entered=true;await new Promise(r=>release=r);}}}),app=await launchApp({emulateFocus:true});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     await invoke(view,'category',{kind:'picture'});for(let i=0;i<3;i++)await invoke(view,'selection.toggle',{kind:'picture',id:'picture-'+i,enabled:true});
     const confirmation=await invoke(view,'selection.stage');await invoke(view,'confirm.advance',{ticket:confirmation.ticket});
     await view.evaluate('window.__pendingStage=RHFilesAPI.invoke("rhvideo.confirm.advance",'+JSON.stringify({ticket:confirmation.ticket})+');true');await until(()=>entered,'one stage request sent');
@@ -64,7 +64,7 @@ test('stopping a live batch never replays a submitted write, clobbers another pa
 test('reference control audit: arbitrary paging, excerpt search, task image enlargement and master volume have real public APIs',async()=>{
   const app=await launchApp({emulateFocus:true}),fixture=await rhvideoFixture({chapterCount:83,taskState:{detail:{id:'video:video-0',video_id:'video-0',filename:'真实缩略图',status:'failed',steps:[]}}});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     assert.equal((await invoke(view,'page.jump',{page:2})).offset,36);
     await assert.rejects(invoke(view,'page.jump',{page:3}),/页码/);
@@ -101,7 +101,7 @@ test('late login and stale generations cannot erase or mutate a newer account',a
   const app=await launchApp({emulateFocus:true});let view,release,entered=false;
   const old=await rhvideoFixture({beforeLogin:async()=>{entered=true;await new Promise(r=>release=r);}}),active=await rhvideoFixture();
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     await view.evaluate('window.__oldLogin=RHFilesAPI.invoke("rhvideo.connection.connect",'+JSON.stringify({server:old.url,username:'preview',password:'fixture-only'})+').catch(e=>String(e));true');
     await until(()=>entered,'old login held');
     await invoke(view,'connection.connect',{server:active.url,username:'preview',password:'fixture-only'});
@@ -116,7 +116,7 @@ test('late login and stale generations cannot erase or mutate a newer account',a
 test('expired native authorization clears the connected UI and both memory caches',async()=>{
   const app=await launchApp({emulateFocus:true}),authState={active:true},fixture=await rhvideoFixture({authState});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     for(let cycle=0;cycle<5;cycle++){
     assert((await invoke(view,'capabilities')).resolutions.items>0);authState.active=false;await invoke(view,'refresh');
     const state=await invoke(view,'state');assert.equal(state.connected,false);assert.equal(state.total,0);assert.match(state.error,/登录已失效/);
@@ -134,7 +134,7 @@ test('catalog writes invalidate immediately; delayed pre-write reads never resur
     if(fail)return {status:503,detail:'Read refresh is offline, write already succeeded'};
   }});
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     assert.equal((await invoke(view,'category',{kind:'picture'})).total,8);
     holdNext=true;await view.evaluate("window.__staleRead=RHFilesAPI.invoke('rhvideo.refresh').catch(e=>String(e));true");
@@ -157,7 +157,7 @@ test('running tasks refresh through the public API, stop when terminal, and neve
     detail:{id:'video:video-0',filename:'test.mp4',status:'processing',live:true,steps:[],progress:{percent:20}},
   },fixture=await rhvideoFixture({taskState});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     await invoke(view,'server.open',{page:'tasks'});assert.equal((await invoke(view,'server.refreshState')).enabled,true);
     await invoke(view,'task.detail',{kind:'default',id:'video:video-0'});
@@ -174,7 +174,7 @@ test('RHVideo packaged UI, real native HTTP bridge, reader, favorites, paging an
   const app=await launchApp({emulateFocus:true}),fixture=await rhvideoFixture({failTrashIds:['picture:picture-1']});let view;
   try{
     assert.equal(await app.evaluate("!!document.getElementById('rhvideo-open')"),true);
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     view=await target(app,'rhvideo.html');
     await until(()=>view.evaluate("document.getElementById('library-status').textContent.includes('把你的媒体库')"),'disconnected state');
     await invoke(view,'connection.open');
@@ -247,7 +247,7 @@ test('real libVLC decodes a streamed MP4 into a native Win32 surface without HTM
     const file=path.join(app.directory,'sample.mp4');
     execFileSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-loglevel','error','-filter_threads','1','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-t','14','-c:v','libx264','-threads','2','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest','-movflags','+faststart',file],{windowsHide:true,timeout:30000});
     fixture=await rhvideoFixture({videoFile:file,videoDuration:14,galleryVideoCount:52});
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     const connected=await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     assert.equal(connected.nativePlayback,true,'VLC 3.x must be installed for native acceptance');
     await invoke(view,'playlist.sequential');player=await nativePlayerView(app);
@@ -294,7 +294,7 @@ test('native 1080p H.264 and 4K HEVC streams decode actual input frames',{skip:p
     try{
       const sample=path.join(app.directory,entry.name+'.mp4');
       execFileSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-loglevel','error','-filter_threads','1','-f','lavfi','-i',`testsrc2=size=${entry.width}x${entry.height}:rate=12`,'-t','4','-c:v',entry.codec,'-threads','2','-preset','ultrafast',...(entry.codec==='libx265'?['-x265-params','pools=2:frame-threads=2:log-level=error']:[]),'-pix_fmt','yuv420p','-movflags','+faststart',sample],{windowsHide:true,timeout:120000,stdio:'pipe'});
-      fixture=await rhvideoFixture({videoFile:sample,videoDuration:4});await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+      fixture=await rhvideoFixture({videoFile:sample,videoDuration:4});await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
       await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});const start=performance.now();await invoke(view,'timeline.play',{id:'video-0',seconds:0});player=await nativePlayerView(app);
       const decoded=await until(async()=>{const s=await invoke(player,'player.state');return s.renderedFrames>0&&s.videoWidth===entry.width&&s.videoHeight===entry.height?s:null;},entry.name+' real native decoded frames',20000);
       records.push({codec:entry.name,firstFrameMs:performance.now()-start,nativeOpenToFrameMs:decoded.firstFrameMs,renderer:decoded.renderer,width:decoded.videoWidth,height:decoded.videoHeight,displayed:decoded.renderedFrames,decoded:decoded.decodedFrames,lost:decoded.lostFrames});
@@ -306,7 +306,7 @@ test('native 1080p H.264 and 4K HEVC streams decode actual input frames',{skip:p
 test('server/account switches revoke panels, selections, gallery caches and destructive tickets',async()=>{
   const app=await launchApp({emulateFocus:true}),first=await rhvideoFixture(),second=await rhvideoFixture();let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     const login=server=>invoke(view,'connection.connect',{server,username:'preview',password:'fixture-only'});
     await login(first.url);await invoke(view,'preferences.set',{key:'readerFont',value:25});await invoke(view,'preferences.flush');await invoke(view,'gallery.open');
     await invoke(view,'selection.toggle',{kind:'video',id:'video-0',enabled:true});const pending=await invoke(view,'selection.stage');
@@ -320,7 +320,7 @@ test('server/account switches revoke panels, selections, gallery caches and dest
 test('fifty-thousand packaged image entries remain reachable and bounded in the browser',async()=>{
   const app=await launchApp({emulateFocus:true}),fixture=await rhvideoFixture({pictureCount:50000});let view;
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});await invoke(view,'category',{kind:'picture'});
     const started=performance.now();await invoke(view,'viewer.open',{mode:'strip',source:'picture'});assert.equal((await invoke(view,'viewer.state')).running,false,'Continuous picture browsing starts paused, as in the reference');
     for(let i=0;i<30;i++)await invoke(view,'viewer.seek',{ratio:(i%2)?.99:.01});await invoke(view,'viewer.seek',{ratio:1});
@@ -342,7 +342,7 @@ test('actual RHVideo FastAPI/SQLite contracts, not a mocked API',{skip:!fs.exist
     child=spawn('uv',['run','--project',realSource,'--no-sync','python',script,realSource,directory,String(port)],{windowsHide:true,cwd:directory,stdio:['ignore','pipe','pipe']});
     child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
     await until(()=>{if(child.exitCode!==null)throw Error('Isolated RHVideo exited: '+output.slice(-1500));return output.includes('RHVIDEO_QA_READY');},'actual RHVideo server started',45000);
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     const result=await invoke(view,'connection.connect',{server:'http://127.0.0.1:'+port,username:'preview',password:'fixture-only'});
     assert.equal(result.total,1);assert.equal(result.items[0].title,'真实接口视频.mp4');
     if(process.env.RHFILES_NATIVE_PLAYER_QA==='1'){

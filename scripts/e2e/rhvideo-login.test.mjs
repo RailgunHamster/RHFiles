@@ -5,7 +5,7 @@ import{fileURLToPath}from'node:url';
 const windows={skip:process.platform!=='win32'};
 const realSource=process.env.RHVIDEO_SOURCE||path.resolve(fileURLToPath(new URL('../../..',import.meta.url)),'RHVideo');
 async function library(app){
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");const target=await until(async()=>{const rows=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return rows.find(row=>new URL(row.url).pathname==='/rhvideo.html');},'native login library');
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");const target=await until(async()=>{const rows=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return rows.find(row=>new URL(row.url).pathname==='/rhvideo.html');},'native login library');
   const view=await cdpSession(target,30000);await until(()=>view.evaluate('!!globalThis.RHFilesAPI?.list().some(v=>v.id==="rhvideo.connection.restore")'),'packaged restore API');
   const served=await view.evaluate('fetch("js/rhvideo-client.js").then(r=>r.text())');assert.equal(createHash('sha256').update(served).digest('hex'),createHash('sha256').update(fs.readFileSync(new URL('../../src/js/rhvideo-client.js',import.meta.url))).digest('hex'),'Run current embedded login code');
   return {view,invoke:(name,args={})=>view.evaluate('RHFilesAPI.invoke('+JSON.stringify('rhvideo.'+name)+','+JSON.stringify(args)+')')};

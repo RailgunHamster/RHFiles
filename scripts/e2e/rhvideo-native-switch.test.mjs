@@ -19,7 +19,7 @@ test('native source replacement displays new pixels and dimensions without carry
     };
     const red=make('landscape','640x360','red'),blue=make('portrait','180x320','blue');
     fixture=await rhvideoFixture({videoFile:red,videoFiles:{'video-1':blue},videoCount:2,pictureCount:0,videoDuration:12,videoResolutions:['640x360','180x320']});
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(p=>new URL(p.url).pathname.endsWith('/rhvideo.html'));},'library target');
     view=await cdpSession(target,30000);await until(()=>view.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.media.open")'),'library API');
     await invoke('category',{kind:'video'});await invoke('connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});await invoke('rotation.set',{enabled:false});

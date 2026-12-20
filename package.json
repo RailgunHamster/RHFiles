@@ -5,8 +5,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node scripts/automation-bindings.mjs && node --test scripts/tests/*.test.mjs android/web/tests/*.test.cjs android/web/tests/format.test.js",
+    "test": "node scripts/rhvideo-frontend.mjs --verify && node scripts/automation-bindings.mjs && node --test scripts/tests/*.test.mjs android/web/tests/*.test.cjs android/web/tests/format.test.js",
     "test:android-preview": "node android/web/tests/media-check.mjs && node android/web/tests/preview-continuous-check.mjs && node android/web/tests/gallery-delete-check.mjs",
+    "rhvideo:build": "node scripts/rhvideo-frontend.mjs --build",
+    "rhvideo:compare": "node scripts/rhvideo-frontend.mjs --compare",
+    "rhvideo:preview": "node scripts/testing/rhvideo-shared-preview.mjs",
     "api": "node scripts/rhfiles-api.mjs",
     "test:automation-ui": "node scripts/testing/automation-ui-check.mjs",
     "test:android-sort-tasks": "node android/web/tests/sort-task-check.mjs",

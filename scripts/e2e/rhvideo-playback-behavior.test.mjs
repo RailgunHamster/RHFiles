@@ -69,7 +69,7 @@ async function setup(options={}){
     if(portraitIndices.length)make(portrait,'360x640');
     const orientation=portraitIndices.length?{videoFiles:Object.fromEntries(portraitIndices.map(i=>['video-'+i,portrait])),videoResolutions:Array.from({length:options.videoCount??6},(_,i)=>portraitIndices.includes(i)?'360x640':'640x360')}:{};
     fixture=await rhvideoFixture({videoFile:picturesOnly?null:file,videoCount:6,...fixtureOptions,...orientation,videoDuration:videoMetadataDuration??duration});
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");view=await target(app,'rhvideo.html');
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");view=await target(app,'rhvideo.html');
     if(options.emulateFocus!==false)await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});
     if(!primaryGallery)await invoke(view,'category',{kind:'video'});await invoke(view,'connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});
     return {app,fixture,view,close:async()=>{view.close();app.close();await fixture.close();}};
@@ -1049,7 +1049,7 @@ test('clicking the screenshot itself plays its source from the start; the explic
   try{
     await invoke(s.view,'gallery.open');await invoke(s.view,'gallery.inspect',{index:3});
     const image=await invoke(s.view,'image.state');assert.equal(image.current.seconds,6);
-    await s.app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await s.app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     await until(()=>s.view.evaluate("document.getElementById('full-image').complete&&document.getElementById('full-image').naturalWidth>0"),'clicked screenshot actually decoded');
     await s.view.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     const point=await s.view.evaluate("(()=>{const r=document.getElementById('full-image').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");

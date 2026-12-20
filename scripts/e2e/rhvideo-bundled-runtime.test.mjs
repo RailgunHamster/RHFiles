@@ -11,7 +11,7 @@ test('the admitted bundle actually decodes video and AAC with its matching prebu
  const app=await launchApp({emulateFocus:true});let fixture,view;
  try{
   const file=path.join(app.directory,'bundle-aac.mp4');execFileSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-loglevel','error','-filter_threads','1','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=48000','-t','12','-c:v','libx264','-threads','2','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest','-movflags','+faststart',file],{windowsHide:true,timeout:30000});
-  fixture=await rhvideoFixture({videoFile:file,videoCount:1,pictureCount:0,videoDuration:12});await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  fixture=await rhvideoFixture({videoFile:file,videoCount:1,pictureCount:0,videoDuration:12});await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const page=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'actual library');view=await cdpSession(page,30000);await until(()=>view.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.media.open")'),'library actions');
   await view.evaluate('RHFilesAPI.invoke("rhvideo.connection.connect",'+JSON.stringify({server:fixture.url,username:'preview',password:'fixture-only'})+')');
   await view.evaluate('RHFilesAPI.invoke("rhvideo.media.open",{kind:"video",id:"video-0"})');

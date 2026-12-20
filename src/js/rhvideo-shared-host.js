@@ -2,6 +2,7 @@
 (() => {
     'use strict';
     const mobile = !!window.RHVideoBridge;
+    const platform = mobile ? 'android' : /Mac/i.test(navigator.platform) ? 'macos' : /Win/i.test(navigator.platform) ? 'windows' : 'linux';
     const browserFetch = window.fetch.bind(window);
     let serial = 0, generation, state = {}, accountEpoch = 0, token = '', preferences = {}, stored = {}, saveTimer;
     const pending = new Map();
@@ -65,7 +66,13 @@
             preferences = state.preferences || {}; stored = {...preferences.sharedUI};
             // A stable non-secret cache partition. Bearers stay in the native vault.
             token = 'native:' + encodeURIComponent(state.server) + ':' + encodeURIComponent(state.username);
+            const migrate = (name, value) => {
+                if (value != null && !Object.hasOwn(stored, name + token)) stored[name + token] = String(value);
+            };
+            if (Number.isFinite(preferences.volume)) migrate('rhvideo_page_volume_', Math.min(1, Math.max(0, preferences.volume / 100)));
+            if (typeof preferences.mixPictures === 'boolean') migrate('rhvideo_mixpics_', preferences.mixPictures);
         }
+        window.dispatchEvent(new Event('rhvideo-session'));
         return token;
     }
     function logical(value) {
@@ -94,7 +101,7 @@
         const url = new URL(request?.url || String(input), location.href);
         const method = String(options.method || request?.method || 'GET').toUpperCase();
         const path = url.pathname + url.search, epoch = accountEpoch;
-        if (method === 'GET' && /^\/api\/v1\/(?:duplicates\/preview\/|videos\/[^/]+\/(?:thumbnail|play)(?:\?|$))/.test(path)) {
+        if (method === 'GET' && /^\/api\/v1\/(?:duplicates\/preview\/|pictures\/[^/]+\/thumbnail(?:\?|$)|videos\/[^/]+\/(?:thumbnail|play)(?:\?|$))/.test(path)) {
             return browserFetch(asset(path), {signal: options.signal, cache: 'no-store'});
         }
         const raw = options.body ?? (request && !['GET', 'HEAD'].includes(method) ? await request.text() : undefined);
@@ -113,14 +120,19 @@
             const value = await native('connect', {...credentials, server: document.getElementById('rhvideo-server').value});
             return activate(value);
         },
-        async logout() { accountEpoch++; token = ''; clearTimeout(saveTimer); stored = {}; await native('logout'); generation = undefined; },
+        async logout() {
+            accountEpoch++; token = ''; clearTimeout(saveTimer);
+            window.dispatchEvent(new Event('rhvideo-session'));
+            stored = {}; state = {}; await native('logout'); generation = undefined;
+        },
     };
     let readyState = false;
     const ready = (async () => {
         let restored; try { restored = await native('restore'); } catch (error) { report(error); restored = await native('state'); }
         await activate(restored); return state;
     })();
-    const media = {request(action, args = {}) {
+    const media = {nativeAvailable:mobile || platform === 'windows' || platform === 'macos',
+        preferNative:platform === 'macos', request(action, args = {}) {
         if (action === 'open') args = {...args, path: logical(args.path)};
         return native('shared.media.' + action, args);
     }};
@@ -145,21 +157,26 @@
         ready.then(() => { input.value = state.server || ''; document.getElementById('username').value = state.username || ''; if (state.loginWarning) report(Error(state.loginWarning)); }).catch(report);
     });
     const api = window.RHFilesAPI, object = {type: 'object'};
-    api.provideState('application', () => ({platform: mobile ? 'android' : 'windows', window: 'window-rhvideo', ready: readyState, frontend: 'rhvideo-shared-v1'}));
+    api.provideState('application', () => ({platform, window: 'window-rhvideo', ready: readyState, frontend: 'rhvideo-shared-v1'}));
     api.provideState('rhvideo', () => ({...window.RHVideo?.ui.state(), server: state.server, username: state.username, connected: !!token}));
     api.register('rhvideo.close',()=>native(mobile?'close':'shared.close'),{params:object});
     api.register('rhvideo.connect', async args => { await ready; document.getElementById('rhvideo-server').value = args.server; document.getElementById('username').value = args.username; document.getElementById('password').value = args.password; await window.login(); return {connected: !!token}; }, {params: object});
     const json=value=>value===undefined?null:JSON.parse(JSON.stringify(value));
-    api.register('rhvideo.shared.operations', () => json({actions: window.RHVideo.ui.list(), controls: window.RHVideo.ui.controls()}), {params: object});
+    // JS identifiers may include '$' (e.g. $playlistSegOnInput). Keep the
+    // canonical name for ui.call and provide a valid CLI identifier for every entry.
+    const operations = () => window.RHVideo.ui.list().map(action => ({
+        ...action, id:'rhvideo.ui.' + (/^[a-zA-Z0-9_.-]{1,189}$/.test(action.name)
+            ? action.name : 'alias.' + action.name.replace(/[^a-zA-Z0-9.-]/gu, c=>'_'+c.codePointAt(0).toString(16)+'_').slice(0,180))
+    }));
+    api.register('rhvideo.shared.operations', () => json({actions:operations(), controls:window.RHVideo.ui.controls()}), {params: object});
     api.register('rhvideo.shared.call', async({name, args}) => json(await window.RHVideo.ui.call(name, args || [])), {params: object});
     api.register('rhvideo.shared.api', ({id, options}) => window.RHVideo.api.call(id, options || {}), {params: object});
     api.register('rhvideo.shared.control', ({target, action, value, options}) => window.RHVideo.ui.perform(target, {action, value, ...options}), {params: object});
-    api.register('rhvideo.shared.media', () => window.RHVideoNativeMedia?.snapshot() || [], {params: object});
+    api.register('rhvideo.shared.media', () => json(window.RHVideoNativeMedia?.snapshot() || []), {params: object});
     window.addEventListener('rhvideo-ready', () => {
-        readyState = true;
-        // Existing command-line callers can enumerate the canonical named UI operations.
-        for (const action of window.RHVideo.ui.list()) {
-            api.register('rhvideo.ui.' + action.name, async({args = []}) => json(await window.RHVideo.ui.call(action.name, args)), {description: action.description, params: object});
+        for (const action of operations()) {
+            api.register(action.id, async({args = []}) => json(await window.RHVideo.ui.call(action.name, args)), {description: action.description, params: object});
         }
+        readyState = true;
     });
 })();

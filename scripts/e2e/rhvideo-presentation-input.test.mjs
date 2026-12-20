@@ -25,7 +25,7 @@ test('real native slideshow input survives a late former-viewer reply, a same-vi
  };
  try{
   const movie=path.join(app.directory,'native-identity-markers.mp4');makePresentationMarkers(movie);fixture=await rhvideoFixture({videoFile:movie,videoCount:2,pictureCount:1,videoDuration:20});
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");const entry=await until(async()=>{const pages=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned packaged library');page=await cdpSession(entry,30000);
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");const entry=await until(async()=>{const pages=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned packaged library');page=await cdpSession(entry,30000);
   await page.send('Page.enable');await until(()=>page.evaluate('document.readyState==="complete"&&typeof RHVideoWorkbench==="object"&&!!RHFilesAPI.list().find(a=>a.id==="rhvideo.viewer.video")'),'initial packaged workbench');
   await page.send('Page.addScriptToEvaluateOnNewDocument',{source:holdPresentationReplyScript});await page.send('Page.reload');
   await until(()=>page.evaluate('typeof __qaPresentationNative==="function"&&!!RHFilesAPI.list().find(a=>a.id==="rhvideo.viewer.video")'),'original workbench and delivery-only shim');

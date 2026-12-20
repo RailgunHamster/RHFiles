@@ -44,7 +44,6 @@
         $('dup-scan').textContent=busy?'提交中…':state?.scan?'更新检测':'开始检测';
         $('dup-cancel-scan').classList.toggle('hidden',!state?.scan?.can_cancel);
         $('dup-cancel-scan').disabled=busy||state?.scan?.cancel_requested;
-        $('dup-prev').disabled=page<=1;$('dup-next').disabled=page>=pages;
         feedControls();selectionControls();error(actionError);
         document.querySelectorAll('[data-dup-kind]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.dupKind===kind)));
     }
@@ -59,11 +58,11 @@
     }
     function renderState() {
         const scan=state?.scan,p=scan?.progress||{},percent=p.total?Math.min(100,p.done/p.total*100):0;
-        const phases={preparing:'准备检测列表',indexing:'检测文件',validating:'核对文件变更',grouping:'比对画面特征',publishing:'保存分组结果'};
+        const phases={preparing:'准备检测列表',indexing:'检测文件',validating:'核对文件变更',grouping:'比对图片特征',video_check:'核对视频片中画面',publishing:'保存分组结果'};
         const staged=p.phase&&p.phase!=='indexing'&&active(scan),done=staged?p.phase_done:p.done,total=staged?p.phase_total:p.total;
         const count=total?` · ${Number(done||0)} / ${Number(total)} 项`:staged?` · ${p.phase==='preparing'?'已准备':p.phase==='validating'?'已核对':'已处理'} ${Number(done||0)} 项`:'';
         const progressValue=staged?(total?Math.min(100,(done||0)/total*100):null):percent;
-        $('dup-scan-state').innerHTML=!scan?'<span class="dup-idle-dot"></span><div><strong>建立画面指纹，找出极高相似项</strong><p>首次检测在后台运行，之后更新会复用未变动文件的指纹。</p></div>':`<div class="dup-scan-copy"><strong>${esc(scan.cancel_requested&&active(scan)?'正在取消':labels[scan.status]||scan.status)}${active(scan)&&phases[p.phase]?' · '+phases[p.phase]:''}${esc(count)}</strong><p>${esc(p.current||p.error||(p.phase==='completed'?`新建指纹 ${p.indexed||0} · 复用 ${p.reused||0} · 跳过 ${p.skipped||0}`:'关闭页面后仍由后台继续'))}</p>${active(scan)?`<progress max="100" ${progressValue!==null?`value="${progressValue}"`:''} aria-label="检测进度"></progress>`:''}${p.skipped?'<small>处理中、不可读或纯色黑屏首帧会跳过，可稍后更新检测。</small>':''}</div>`;
+        $('dup-scan-state').innerHTML=!scan?'<span class="dup-idle-dot"></span><div><strong>建立画面指纹，找出极高相似项</strong><p>首次检测在后台运行，之后更新会复用未变动文件的指纹。</p></div>':`<div class="dup-scan-copy"><strong>${esc(scan.cancel_requested&&active(scan)?'正在取消':labels[scan.status]||scan.status)}${active(scan)&&phases[p.phase]?' · '+phases[p.phase]:''}${esc(count)}</strong><p>${esc(p.current||p.error||(p.phase==='completed'?`新建指纹 ${p.indexed||0} · 复用 ${p.reused||0} · 跳过 ${p.skipped||0}`:'关闭页面后仍由后台继续'))}</p>${active(scan)?`<progress max="100" ${progressValue!==null?`value="${progressValue}"`:''} aria-label="检测进度"></progress>`:''}${p.skipped?'<small>处理中、不可读或缺少可比时长的文件会跳过。</small>':''}</div>`;
         const signature=JSON.stringify([state?.reviews||[],state?.batches||[]]);
         if(signature!==jobSignature){jobSignature=signature;$('dup-review-jobs').innerHTML=(state?.batches||[]).map(job=>`<button type="button" class="dup-review-job dup-batch-job" data-dup-batch-review="${esc(job.id)}"><span class="dup-job-dot ${active(job)?'is-active':''}"></span><span><strong>批量保留 · ${job.total} 组</strong><small>${esc(labels[job.status]||job.status)} · 已处理 ${job.done} / ${job.total} 组${job.failed?' · 未完成 '+job.failed+' 组':''}</small></span><span class="dup-job-open">查看批量结果 ↗</span></button>`).join('')+(state?.reviews||[]).map(job=>`<button type="button" class="dup-review-job" data-dup-review="${esc(job.id)}"><span class="dup-job-dot ${active(job)?'is-active':''}"></span><span><strong>保留 ${Number(job.keeper_count||1)} 项 · 暂存 ${Number(job.total)} 项</strong><small>${esc(labels[job.status]||job.status)} · 已暂存 ${Number(job.done)}${job.failed?' · 未完成 '+Number(job.failed):''}</small></span><span class="dup-job-open">查看结果 ↗</span></button>`).join('');}
         $('dup-review-history').classList.toggle('hidden',!state?.reviews?.length&&!state?.batches?.length);controls();
@@ -73,18 +72,26 @@
     function keeperLabel(value) {const keepers=value?.keepers||[{key:value?.keeper_key,filename:value?.filename||''}],names=keepers.slice(0,3).map(k=>k.filename).filter(Boolean);return (keepers.length>1?keepers.length+' 项：':'')+names.join('、')+(keepers.length>3?' 等':'');}
     function memberMarkup(group,item) {
         const keepers=groupKeys(group),chosen=keepers.includes(item.key),deleting=keepers.length&&!chosen;
-        return `<article class="dup-member${chosen?' is-keeper':deleting?' is-delete':''}"><button type="button" class="dup-preview" data-image-preview data-preview-title="${esc(item.filename)}" aria-label="放大预览 ${esc(item.filename)}"><img data-dup-preview="${esc(item.preview_url)}" alt="${esc(item.filename)}" loading="lazy" decoding="async"><span>${group.media_type==='video'?'首帧':'图片'}${chosen?' · 保留':deleting?' · 待暂存':''}</span></button>
+        return `<article class="dup-member${chosen?' is-keeper':deleting?' is-delete':''}" data-browse-type="${esc(item.media_type||group.media_type)}" data-browse-id="${esc(item.id)}" data-browse-name="${esc(item.filename)}"${(item.media_type||group.media_type)==='video'?' data-browse-linked':''}><button type="button" class="dup-preview" data-image-preview data-preview-title="${esc(item.filename)}" aria-label="放大预览 ${esc(item.filename)}"><img data-dup-preview="${esc(item.preview_url)}" alt="${esc(item.filename)}" loading="lazy" decoding="async"><span>${group.media_type==='video'?'视频画面':'图片'}${chosen?' · 保留':deleting?' · 待暂存':''}</span></button>
             <div class="dup-member-body"><div class="dup-member-title"><strong title="${esc(item.filename)}">${esc(item.filename)}</strong><button type="button" class="dup-favorite${item.favorite?' is-favorite':''}" data-dup-favorite="${esc(item.key)}" aria-pressed="${!!item.favorite}" aria-label="${item.favorite?'取消收藏':'收藏'} ${esc(item.filename)}" title="${item.favorite?'取消收藏':'收藏'}" ${favoriting.has(item.key)?'disabled':''}>${item.favorite?'★':'☆'}</button></div><p title="${esc(item.source_path||item.folder_label)}">${esc(item.folder_label||item.source_path||'未分类')}</p><div class="dup-facts"><span>${bytes(item.size)}</span>${item.modified_at?`<span title="文件时间：${esc(new Date(item.modified_at).toLocaleString())}">${esc(new Date(item.modified_at).toLocaleDateString())}</span>`:''}<span>${esc(item.resolution||'')}</span>${item.duration_seconds!=null?`<span>${Math.round(item.duration_seconds)} 秒</span>`:''}</div>
             ${item.busy?'<small class="dup-busy">正在处理 / 已排队替换</small>':''}<div class="dup-member-actions"><button type="button" class="btn btn-secondary" data-dup-keep="${esc(item.key)}" data-dup-group="${group.id}" aria-pressed="${chosen}" ${!backendReady()||group.stale||batchBusy||saving.has(group.id)||group.review_pending||submitting.has(group.id)||state?.reviews?.some(j=>j.group_id===group.id&&active(j))?'disabled':''}>${chosen?'✓ 已选保留':'保留此项'}</button>${item.media_type==='video'?`<button type="button" class="dup-play" data-dup-play="${esc(item.id)}">播放核对</button>`:''}</div></div></article>`;
     }
+    const timelineVerified=group=>group.metrics?.method==='video_timeline_v2';
+    function videoEvidence(group) {
+        if (group.media_type!=='video') return '';
+        if (!timelineVerified(group)) return '<p class="dup-stale">此组使用旧检测结果。请更新检测，核对片中画面后再处理。</p>';
+        const metrics=group.metrics;
+        return `<div class="dup-evidence"><span>已核对 <b>${Number(metrics.sample_count)} 处画面</b></span><span>时长差 <b>${Number(metrics.duration_delta).toFixed(2)} 秒</b></span><span>最不相似的一处 <b>${Number(metrics.worst_frame_similarity).toFixed(1)}%</b></span></div>`;
+    }
     function renderGroups() {
         $('dup-groups').innerHTML=groups.length?groups.map((group,index)=>{
+            const legacyVideo=group.media_type==='video'&&!timelineVerified(group);
             const selected=groupKeys(group),chosen=selected.length?choiceMeta.get(group.id):null,removeCount=Math.max(0,group.member_count-selected.length),locked=batchBusy||saving.has(group.id)||group.review_pending||submitting.has(group.id)||state?.reviews?.some(j=>j.group_id===group.id&&active(j));
-            return `<section class="dup-group" data-dup-id="${group.id}"><header><span class="dup-group-mark">${String(viewMode==='scroll'?index+1:(page-1)*6+index+1).padStart(2,'0')}</span><div><h3>${group.media_type==='video'?'视频画面与时长相似':'图片相似'} <span>${group.member_count} 项${group.total_size!=null?' · 共 '+bytes(group.total_size):''}</span></h3><p>${group.media_type==='video'?(group.metrics?.method==='frame_duration_v1'?'首帧画面 80% ＋ 时长 20%；同封面、同长度仍可能是不同内容':'早期结果仅比较首帧，请更新检测以计入时长'):'支持尺寸、压缩格式不同的近似画面'}</p></div><span class="dup-similarity">${Number(group.similarity).toFixed(1)}<small>% 匹配</small></span></header>
-                ${group.media_type==='video'&&group.metrics?.method==='frame_duration_v1'?`<div class="dup-evidence"><span>首帧相似 <b>${Number(group.metrics.visual_similarity).toFixed(1)}%</b></span><span>时长相似 <b>${group.metrics.duration_similarity==null?'未完整读取':Number(group.metrics.duration_similarity).toFixed(1)+'%'}</b></span>${group.metrics.duration_max!=null?`<span>${group.metrics.duration_complete?'':'已知时长 '}${Number(group.metrics.duration_min).toFixed(1)}–${Number(group.metrics.duration_max).toFixed(1)} 秒</span>`:''}${!group.metrics.duration_complete?'<span>部分时长缺失，评分已限制为 98.5%</span>':''}</div>`:''}${group.stale?'<p class="dup-stale">文件或分组内容已变化，请更新检测后再复核。</p>':''}<div class="dup-members">${group.members.items.map(item=>memberMarkup(group,item)).join('')}</div>
+            return `<section class="dup-group" data-dup-id="${group.id}"><header><span class="dup-group-mark">${String(viewMode==='scroll'?index+1:(page-1)*6+index+1).padStart(2,'0')}</span><div><h3>${group.media_type==='video'?(legacyVideo?'视频相似 · 旧结果':'疑似同片'):'图片相似'} <span>${group.member_count} 项${group.total_size!=null?' · 共 '+bytes(group.total_size):''}</span></h3><p>${group.media_type==='video'?(legacyVideo?'':'时长与多处片中画面一致，可能是不同清晰度的版本'):'支持尺寸、压缩格式不同的近似画面'}</p></div><span class="dup-similarity">${Number(group.similarity).toFixed(1)}<small>% 匹配</small></span></header>
+                ${videoEvidence(group)}${group.stale?'<p class="dup-stale">文件或分组内容已变化，请更新检测后再复核。</p>':''}<div class="dup-members">${group.members.items.map(item=>memberMarkup(group,item)).join('')}</div>
                 <div class="dup-group-tools">${group.members.items.length<group.member_count?`<button type="button" class="dup-more" data-dup-more="${group.id}">查看更多（还有 ${group.member_count-group.members.items.length} 项）</button>`:''}<button type="button" class="dup-ignore" data-dup-ignore="${group.id}" ${locked?'disabled':''}>确认不是重复，以后忽略</button></div>
-                ${chosen?`<footer class="dup-confirm"><div><strong>保留 ${esc(keeperLabel(chosen))}</strong><span>${removeCount?`其余 ${removeCount} 项移入暂存区，30 天内可恢复。`:'全部保留，不移动任何文件。'}</span></div><button type="button" class="dup-cancel-choice" data-dup-unchoose="${group.id}" ${locked?'disabled':''}>取消选择</button><button type="button" class="btn" data-dup-confirm="${group.id}" ${!backendReady()||locked||group.stale?'disabled':''}>${!backendReady()?'等待服务更新':locked?'后台处理中…':removeCount?'确认暂存其余 '+removeCount+' 项':'确认全部保留'}</button></footer>`:''}</section>`;
-        }).join(''):`<div class="dup-empty"><span>◇</span><strong>${state?.scan?.status==='completed'?'当前没有待复核的高相似组':'开始检测后，在这里复核疑似重复项'}</strong><p>按图片或视频首帧比对；选择保留项后，再确认暂存其余项。</p></div>`;
+                ${chosen?`<footer class="dup-confirm"><div><strong>保留 ${esc(keeperLabel(chosen))}</strong><span>${removeCount?`其余 ${removeCount} 项移入暂存区，30 天内可恢复。`:'全部保留，不移动任何文件。'}</span></div><button type="button" class="dup-cancel-choice" data-dup-unchoose="${group.id}" ${locked?'disabled':''}>取消选择</button><button type="button" class="btn" data-dup-confirm="${group.id}" ${!backendReady()||locked||group.stale||legacyVideo?'disabled':''}>${!backendReady()?'等待服务更新':locked?'后台处理中…':removeCount?'确认暂存其余 '+removeCount+' 项':'确认全部保留'}</button></footer>`:''}</section>`;
+        }).join(''):`<div class="dup-empty"><span>◇</span><strong>${state?.scan?.status==='completed'?'当前没有待复核的高相似组':'开始检测后，在这里复核疑似重复项'}</strong><p>视频核对时长和片中画面。选择保留项后，再确认暂存其余项。</p></div>`;
         loadPreviews();controls();
     }
     const observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);previewQueue.push(entry.target);}pumpPreviews();},{rootMargin:'150px'});
@@ -104,11 +111,16 @@
     function modeKey() {
         try {const payload=config.getToken().split('.')[1];const sub=JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/'))).sub;return typeof sub==='string'&&sub?'rhvideo.duplicate-mode.'+sub:null;}catch(_){return null;}
     }
-    function resetFeed() {listTicket++;listController?.abort();listError='';feedReady=false;feedLoading=false;nextCursor=null;page=1;listSignature='';groups=[];}
+    function resetFeed() {
+        listTicket++;listController?.abort();listError='';feedReady=false;feedLoading=false;nextCursor=null;page=1;listSignature='';groups=[];
+        $('dup-groups').replaceChildren();
+    }
     function feedControls() {
         $('dup-groups').dataset.viewMode=viewMode;
         $('dup-pagination').classList.toggle('hidden',viewMode!=='pages');$('dup-scroll-loader').classList.toggle('hidden',viewMode!=='scroll');
         document.querySelectorAll('[data-dup-mode]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.dupMode===viewMode)));
+        $('dup-prev').disabled=feedLoading||!feedReady||page<=1;
+        $('dup-next').disabled=feedLoading||!feedReady||page>=pages;
         $('dup-load-more').disabled=feedLoading||!nextCursor;
         $('dup-load-more').classList.toggle('hidden',feedReady&&!nextCursor);
         $('dup-scroll-status').textContent=feedLoading?'正在加载…':feedReady?`已加载 ${groups.length} / ${feedTotal} 组`+(nextCursor?' · 向下滚动继续':' · 已全部载入'):'';

@@ -23,7 +23,7 @@ test('actual packaged duplicate UI covers selection, native previews, durable jo
     return send(404,{detail:'Missing fixture route'});
   }});t.after(()=>fixture.close());
   const app=await launchApp({emulateFocus:true});t.after(()=>app.close());
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(page=>new URL(page.url).pathname==='/rhvideo.html');},'owned media library');
   const view=await cdpSession(target,30000);t.after(()=>view.close());await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});
   const click=async selector=>{

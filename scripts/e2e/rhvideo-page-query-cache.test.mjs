@@ -14,7 +14,7 @@ test('actual list-page cache avoids repeated worker trips and real stage/restore
   t.after(async()=>{view?.close();if(app){app.close();await app.closed;}await fixture.close();});
   app=await launchApp({emulateFocus:true});
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(v=>new URL(v.url).pathname==='/rhvideo.html'),'actual library');
     view=await cdpSession(target,30000);await until(()=>view.evaluate("!!globalThis.RHFilesAPI?.list().some(a=>a.id==='rhvideo.search')"),'actual search API');
     const sha=bytes=>createHash('sha256').update(bytes).digest('hex');

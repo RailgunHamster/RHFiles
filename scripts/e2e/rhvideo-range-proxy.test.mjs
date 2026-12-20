@@ -8,7 +8,7 @@ async function setup(beforeMedia){
   const app=await launchApp({emulateFocus:true});let fixture,view;
   try{
     fixture=await rhvideoFixture({videoCount:1,pictureCount:0,beforeMedia});
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'range fixture library');
     view=await cdpSession(target,30000);
     await until(()=>view.evaluate('!!window.RHFilesAPI?.list().some(a=>a.id==="rhvideo.connection.connect")'),'library actions');

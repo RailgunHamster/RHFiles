@@ -177,7 +177,10 @@
         for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(window))) {
             const value = descriptor.value;
             if (typeof value === 'function' && baseline.get(key) !== value && key !== 'fetch') result.set('app.'+key, {name:'app.'+key, description:'应用操作 '+key, run:value, parameters:value.length});
-            if (/^RH[A-Z]/.test(key) && key !== 'RHVideo' && value && typeof value === 'object') {
+            // The host bridge and its registration machinery are not UI commands.
+            // Never re-export them through ui.call or the host automation registry.
+            if (/^RHFiles/.test(key) || /^RHVideo(?:Platform|Bridge|Host|Bindings|NativeMedia)?$/.test(key)) continue;
+            if (/^RH[A-Z]/.test(key) && value && typeof value === 'object') {
                 for (const [method, fn] of Object.entries(value)) if (typeof fn === 'function') result.set(key+'.'+method, {name:key+'.'+method, description:key+' / '+method, run:fn.bind(value), parameters:fn.length});
             }
         }

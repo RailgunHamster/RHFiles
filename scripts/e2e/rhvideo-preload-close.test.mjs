@@ -12,7 +12,7 @@ for(const operation of ['close','back'])test('native '+operation+' releases a he
  try{
   const media=path.join(app.directory,'preload-markers.mp4');makePresentationMarkers(media);
   fixture=await rhvideoFixture({videoFile:media,videoCount:3,pictureCount:0,videoDuration:20,videoResolutions:['640x360','640x360','640x360'],beforeMedia:async({path,requestIndex})=>{if(path==='/api/v1/videos/video-1/play'){receipt.heldRequests.push(requestIndex);await gate;}}});
-  await app.evaluate('RHFilesAPI.invoke("rhvideo.open")');const target=await until(async()=>(await targets()).find(p=>new URL(p.url).pathname==='/rhvideo.html'),'owned preload library');view=await cdpSession(target,30000);
+  await app.evaluate('RHFilesAPI.invoke("rhvideo.open",{shared:false})');const target=await until(async()=>(await targets()).find(p=>new URL(p.url).pathname==='/rhvideo.html'),'owned preload library');view=await cdpSession(target,30000);
   await until(()=>view.evaluate('!!globalThis.RHFilesAPI?.list().find(a=>a.id==="rhvideo.playlist.sequential")'),'actual playlist actions');
   await api('connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});await api('category',{kind:'video'});await api('rotation.set',{enabled:false});
   await api('playlist.sequential');receipt.playing=await until(async()=>{const value=await api('player.state');return value.renderedFrames>0?value:null;},'actual main frame before preloading',25000);

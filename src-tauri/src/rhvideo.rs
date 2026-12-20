@@ -2,6 +2,9 @@
 //! Passwords are used once; bearer tokens never enter the renderer or backups.
 #[path="rhvideo_shared.rs"]
 mod shared_frontend;
+#[cfg(target_os="macos")]
+#[path="rhvideo_avplayer.rs"]
+mod avplayer;
 use axum::{
     body::Body,
     extract::Path,
@@ -82,6 +85,7 @@ fn store_active_login(session:&Session){
 }
 fn expire_login(session:&Session){
     if let Ok(mut slot)=SESSION.lock(){if GENERATION.load(Ordering::SeqCst)==session.generation&&(slot.as_ref().is_some_and(|s|s.generation==session.generation)||slot.is_none()&&LOGIN_STATE.lock().is_ok_and(|v|v.restoring)){
+        #[cfg(target_os="macos")] avplayer::stop(session.generation);
         slot.take();GENERATION.fetch_add(1,Ordering::SeqCst);
         let result=credentials::Vault::profile().and_then(|v|v.clear());
         if let Ok(mut state)=LOGIN_STATE.lock(){state.attempted=true;state.restoring=false;state.warning=result.err().unwrap_or_else(||"保存的登录已失效，请重新登录".into());}
@@ -725,6 +729,9 @@ fn safe_image_path(path: &str) -> Result<String, String> {
                 return Err("重复项预览版本无效".into());
             }
             return Ok(api.into());
+        }
+        if let Some(id)=api.strip_prefix("api/v1/pictures/").and_then(|p|p.strip_suffix("/thumbnail")) {
+            return Ok(format!("api/v1/pictures/{}/thumbnail",identifier(id)?));
         }
         let id=api.strip_prefix("api/v1/videos/").and_then(|p|p.strip_suffix("/thumbnail")).ok_or("不支持的缩略图接口")?;
         return Ok(format!("api/v1/videos/{}/thumbnail",identifier(id)?));
@@ -1541,7 +1548,7 @@ async fn native_play(
 }
 #[tauri::command]
 pub async fn rhvideo_open(app: AppHandle, shared:Option<bool>) -> Result<Value, String> {
-    let use_shared=shared.unwrap_or_else(||std::env::var("RHFILES_RHVIDEO_SHARED_FRONTEND").as_deref()==Ok("1"));
+    let use_shared=shared.unwrap_or_else(||std::env::var("RHFILES_RHVIDEO_SHARED_FRONTEND").as_deref()!=Ok("0"));
     if let Some(window) = app.get_webview_window("window-rhvideo") {
         if let Some(requested)=shared {
             let current=window.url().map_err(|error|error.to_string())?.path().ends_with("/rhvideo-shared.html");
@@ -2010,6 +2017,7 @@ async fn rhvideo_dispatch(app:AppHandle,action:String,mut args:Value)->Result<Va
             configuration::clear();
             exports::clear();
             GENERATION.fetch_add(1, Ordering::SeqCst);
+            #[cfg(target_os="macos")] if let Some(s)=slot.as_ref(){avplayer::stop(s.generation);}
             slot.take();
             drop(slot);
             PLAYBACK.lock().map_err(|_| "播放队列状态不可用")?.take();
@@ -2047,6 +2055,7 @@ async fn rhvideo_dispatch(app:AppHandle,action:String,mut args:Value)->Result<Va
                 credentials::Vault::profile()?.clear()?;
                 {let mut status=LOGIN_STATE.lock().map_err(|_|"登录恢复状态不可用")?;status.attempted=true;status.restoring=false;status.warning.clear();}
                 let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                #[cfg(target_os="macos")] if let Some(s)=slot.as_ref(){avplayer::stop(s.generation);}
                 slot.take();
                 exports::clear();
                 generation

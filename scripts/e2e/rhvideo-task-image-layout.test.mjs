@@ -20,7 +20,7 @@ for(const width of [1100,412])test(`a task thumbnail reserves one frame through 
   const app=await launchApp({emulateFocus:true});let view;
   t.after(async()=>{releaseHeaders();releaseTail();view?.close();await app.close();await fixture.close();});
   t.diagnostic('Delayed thumbnail layout evidence: '+app.artifactDir);
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${app.port}/json/list`)).json();return pages.find(page=>new URL(page.url).pathname==='/rhvideo.html');},'owned task layout window');
   view=await cdpSession(target,30000);
   await view.send('Emulation.setFocusEmulationEnabled',{enabled:true});

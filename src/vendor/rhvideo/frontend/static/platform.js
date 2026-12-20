@@ -23,6 +23,11 @@
         ready: platform?.ready || Promise.resolve(),
         apiBase: () => location.origin + '/api/v1',
         asset: value => platform ? platform.asset(value) : value,
+        setVideoSource(node, path, options = {}) {
+            if (platform && window.RHVideoNativeMedia) return window.RHVideoNativeMedia.open(node, path, options);
+            if (path) node.src = platform ? platform.asset(path) : path;
+            else { node.removeAttribute('src'); node.load(); }
+        },
         staticURL: value => new URL(value, assets).href,
         get storage() { return platform?.storage || localStorage; },
         auth: platform?.auth || browserAuth,

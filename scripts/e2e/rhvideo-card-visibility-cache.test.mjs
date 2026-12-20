@@ -14,7 +14,7 @@ test('visible decoded covers survive an actual alternate search within the uncha
   t.after(async()=>{view?.close();if(app){app.close();await app.closed;}await fixture.close();});
   app=await launchApp({emulateFocus:true});
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(v=>new URL(v.url).pathname==='/rhvideo.html'),'actual media view');
     view=await cdpSession(target,30000);await until(()=>view.evaluate("!!globalThis.RHFilesAPI?.list().some(a=>a.id==='rhvideo.search')"),'actual library API');
     const sha=x=>createHash('sha256').update(x).digest('hex');

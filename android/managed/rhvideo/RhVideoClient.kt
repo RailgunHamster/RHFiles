@@ -46,7 +46,7 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
     internal fun imagePath(value:String):String {
       val path=value.trimStart('/')
       if(path.startsWith("api/")){
-        require(path.matches(Regex("api/v1/videos/[A-Za-z0-9_-]{1,128}/thumbnail"))||path.matches(Regex("api/v1/duplicates/preview/(video|picture)/[A-Za-z0-9_-]{1,128}(\\?v=[a-fA-F0-9]{64})?"))){"不支持的缩略图接口"}
+        require(path.matches(Regex("api/v1/(videos|pictures)/[A-Za-z0-9_-]{1,128}/thumbnail"))||path.matches(Regex("api/v1/duplicates/preview/(video|picture)/[A-Za-z0-9_-]{1,128}(\\?v=[a-fA-F0-9]{64})?"))){"不支持的缩略图接口"}
         return path
       }
       return storagePath(value)
@@ -470,7 +470,7 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
     val s=current()
     check(expected==null||expected==s.generation){"媒体账户已改变，操作未执行，请刷新后重新操作"}
     return when(action){
-      "shared.state"->state().put("hostProtocol",1).put("mediaBase","https://appassets.androidplatform.net/rhvideo-shared-media/").put("preferences",request("preferences",JSONObject().put("_sessionGeneration",s.generation)))
+      "shared.state"->state().put("hostProtocol",1).put("mediaBase","https://appassets.androidplatform.net/rhvideo-shared-media/${s.generation}/").put("preferences",request("preferences",JSONObject().put("_sessionGeneration",s.generation)))
       "shared.request"->{
         val method=args.getString("method");val path=sharedContract.path(method,args.getString("path"))
         val body=args.opt("body").takeUnless{it==null||it===JSONObject.NULL}
@@ -619,8 +619,19 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
     val seconds=args.optDouble("seconds",0.0);require(seconds.isFinite()&&seconds in 0.0..604800.0)
     val uri=asset(s,path,false);return Playlist(listOf(PlaybackQueue.Item(uri,"RHVideo")),uri,(seconds*1000).toLong())
   }
-  fun sharedImage(raw:String):Media{val s=current();val(path,image)=RhVideoSharedContract.media(raw);require(image);return media(asset(s,path,true).substringAfterLast('/'),image=true)}
-  class Media(val stream:InputStream,val length:Long,val type:String,private val response:Response):java.io.Closeable {override fun close(){response.close()}}
+  fun sharedResource(raw:String,range:String?):Media {
+    val s=current()
+    require(raw.substringBefore('/').toLongOrNull()==s.generation){"媒体连接已失效"}
+    val(path,image)=RhVideoSharedContract.media(raw.substringAfter('/'))
+    val bytes=range?.takeUnless{image}?.also{require(it.matches(Regex("bytes=[0-9]{1,19}-[0-9]{0,19}")))}
+    val offset=bytes?.removePrefix("bytes=")?.substringBefore('-')?.toLong()?:0L
+    return media(asset(s,path,image).substringAfterLast('/'),offset,image,bytes)
+  }
+  class Media(val stream:InputStream,val length:Long,val type:String,private val response:Response):java.io.Closeable {
+    val status get()=response.code
+    val contentRange get()=response.header("Content-Range")
+    override fun close(){response.close()}
+  }
   private fun executeNativeMedia(call:okhttp3.Call):Response {
     // Media3 cancels loaders by interrupting their thread. A synchronous
     // socket execute can ignore that interrupt until its read timeout. Keep
@@ -670,12 +681,12 @@ internal class RhVideoClient(context:Context,operationManifest:JSONObject?=null,
       }
     }catch(error:Exception){response.close();throw error}
   }
-  fun media(key:String,position:Long=0,image:Boolean):Media {
+  fun media(key:String,position:Long=0,image:Boolean,range:String?=null):Media {
     require(position>=0)
     val value=synchronized(lock){assets[key]}?:error("媒体连接已失效，请重新打开")
     require(value.image==image&&live(value.session)){"媒体连接已失效"}
     val request=Request.Builder().url(value.session.base.resolve(value.path)!!).header("Authorization","Bearer ${token(value.session)}")
-    if(position>0)request.header("Range","bytes=$position-")
+    if(range!=null)request.header("Range",range) else if(position>0)request.header("Range","bytes=$position-")
     val call=mediaHttp.newCall(request.build())
     val response=if(image)call.execute()else executeNativeMedia(call)
     try{

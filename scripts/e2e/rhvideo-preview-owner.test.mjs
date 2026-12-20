@@ -7,7 +7,7 @@ test('the actual top preview owns current-file marking, not an underlying slides
  const app=await launchApp({emulateFocus:true}),receipt={passed:false};let page,fixture;
  const api=(name,args={})=>page.evaluate('RHFilesAPI.invoke('+JSON.stringify('rhvideo.'+name)+','+JSON.stringify(args)+')');
  try{
-  fixture=await rhvideoFixture({videoCount:0,galleryVideoCount:0,pictureCount:8});await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  fixture=await rhvideoFixture({videoCount:0,galleryVideoCount:0,pictureCount:8});await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned preview library');page=await cdpSession(target,30000);await page.send('Page.enable');await until(()=>page.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.viewer.state")'),'preview APIs');
   await api('connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});await api('category',{kind:'picture'});await api('sort',{value:'nameAsc'});await api('viewer.open',{mode:'slideshow',source:'picture'});
   let viewer=await until(async()=>{const s=await api('viewer.state');return s.current&&!s.loading?s:null;},'actual decoded slideshow target');if(viewer.running)await api('viewer.toggle');
@@ -29,7 +29,7 @@ test('a top image outside the loaded card page can be favorited with a slideshow
  const app=await launchApp({emulateFocus:true}),receipt={passed:false};let page,fixture;
  const api=(name,args={})=>page.evaluate('RHFilesAPI.invoke('+JSON.stringify('rhvideo.'+name)+','+JSON.stringify(args)+')');
  try{
-  fixture=await rhvideoFixture({videoCount:0,galleryVideoCount:0,pictureCount:80,failFavoriteIds:['picture:picture-0']});await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  fixture=await rhvideoFixture({videoCount:0,galleryVideoCount:0,pictureCount:80,failFavoriteIds:['picture:picture-0']});await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const pages=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return pages.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned favorite library');page=await cdpSession(target,30000);await until(()=>page.evaluate('!!globalThis.RHFilesAPI?.list().some(a=>a.id==="rhvideo.viewer.state")'),'preview APIs');
   await api('connection.connect',{server:fixture.url,username:'preview',password:'fixture-only'});const list=await api('category',{kind:'picture'});await api('sort',{value:'nameAsc'});await api('viewer.open',{mode:'slideshow',source:'picture'});let viewer=await until(async()=>{const s=await api('viewer.state');return s.current&&!s.loading?s:null;},'decoded underlying slideshow');if(viewer.running)await api('viewer.toggle');
   await api('media.open',{kind:'picture',id:list.items[0].id});await api('image.seek',{ratio:1});receipt.image=await api('image.state');const id=receipt.image.current.id;receipt.viewer=await api('viewer.state');assert.notEqual(id,receipt.viewer.current.id);assert.equal(await page.evaluate('!!document.querySelector('+JSON.stringify('.media-card[data-id="'+id+'"]')+')'),false,'The image is genuinely outside the card page');

@@ -14,7 +14,7 @@ test('a late actual native video reply cannot cover settings or resume playback 
  const preserve=(label,frame)=>fs.copyFileSync(frame.path,path.join(app.artifactDir,label+'.bmp'));
  try{
   const movie=path.join(app.directory,'modal-markers.mp4');makePresentationMarkers(movie);fixture=await rhvideoFixture({videoFile:movie,videoCount:1,pictureCount:1,videoDuration:20});
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");const target=await until(async()=>{const values=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return values.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned library');page=await cdpSession(target,30000);
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");const target=await until(async()=>{const values=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return values.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned library');page=await cdpSession(target,30000);
   await page.send('Page.enable');await until(()=>page.evaluate('document.readyState==="complete"&&!!globalThis.RHFilesAPI?.list().find(a=>a.id==="rhvideo.viewer.video")'),'initial workbench');
   await page.send('Page.addScriptToEvaluateOnNewDocument',{source:holdPresentationReplyScript});await page.send('Page.reload');await until(()=>page.evaluate('typeof __qaPresentationNative==="function"&&!!RHFilesAPI.list().find(a=>a.id==="rhvideo.viewer.video")'),'actual workbench transport');
   const sha=s=>createHash('sha256').update(s).digest('hex');assert.equal(sha(await page.evaluate('fetch("js/rhvideo-workbench.js").then(r=>r.text())')),sha(fs.readFileSync(new URL('../../src/js/rhvideo-workbench.js',import.meta.url))),'Use the exact admitted production workbench');

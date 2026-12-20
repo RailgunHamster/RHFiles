@@ -24,7 +24,7 @@ export function rhvideoReferenceContext(values={}){
   const scope=vm.createContext(values);
   // The web adapter is deliberately an identity media mapper. Native adapters
   // are covered by separate real-host tests, not substituted in differentials.
-  scope.RHVideoHost={native:false,asset:value=>value,get storage(){return scope.localStorage;}};
+  scope.RHVideoHost={native:false,asset:value=>value,setVideoSource(node,value){node.src=value;},get storage(){return scope.localStorage;}};
   return scope;
 }
 export function rhvideoReferenceSkip(files=['app/main.py']){

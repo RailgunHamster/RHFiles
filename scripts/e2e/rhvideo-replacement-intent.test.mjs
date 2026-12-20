@@ -10,7 +10,7 @@ test('real delayed metadata cannot reopen replacement confirmation over a newer 
   const control=replacementIntentControl(),fixture=await rhvideoFixture({videoCount:3,beforeCatalog:control.beforeCatalog});let app,view;
   t.after(async()=>{control.release();view?.close();await app?.close();await fixture.close();});
   app=await launchApp({emulateFocus:true});
-  await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(row=>new URL(row.url).pathname==='/rhvideo.html'),'packaged replacement-intent library');
   view=await cdpSession(target,30000);await until(()=>view.evaluate('!!window.RHFilesAPI?.snapshot().state.application?.ready'),'library controls ready');
   let result;

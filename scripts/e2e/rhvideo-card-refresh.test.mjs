@@ -12,7 +12,7 @@ test('cached catalog repaint leaves the active picture alone while real favorite
   const fixture=await rhvideoFixture({videoCount:3}),app=await launchApp({emulateFocus:true});let view;
   t.after(async()=>{view?.close();app.close();await app.closed;await fixture.close();});
   try{
-    await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+    await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
     const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(v=>new URL(v.url).pathname==='/rhvideo.html'),'actual media library');
     view=await cdpSession(target,30000);await until(()=>view.evaluate("!!globalThis.RHFilesAPI?.list().some(a=>a.id==='rhvideo.image.state')"),'picture actions');
     const hash=value=>createHash('sha256').update(value).digest('hex');

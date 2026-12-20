@@ -11,7 +11,7 @@ import {observeMediaRevealScript,exerciseMediaReveal} from '../testing/rhvideo-m
 test('locating a real off-page picture paints only its final catalog page',{timeout:120000},async()=>{
  const app=await launchApp({emulateFocus:true}),receipt={passed:false};let fixture,page;
  try{
-  fixture=await rhvideoFixture({pictureCount:100});await app.evaluate("RHFilesAPI.invoke('rhvideo.open')");
+  fixture=await rhvideoFixture({pictureCount:100});await app.evaluate("RHFilesAPI.invoke('rhvideo.open',{shared:false})");
   const target=await until(async()=>{const values=await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json();return values.find(p=>new URL(p.url).pathname==='/rhvideo.html');},'owned library');page=await cdpSession(target,30000);await page.send('Page.enable');await until(()=>page.evaluate('!!globalThis.RHFilesAPI?.list().find(a=>a.id==="rhvideo.image.reveal")'),'initial shipped workbench');
   await page.send('Page.addScriptToEvaluateOnNewDocument',{source:observeMediaRevealScript});await page.send('Page.reload');await until(()=>page.evaluate('Array.isArray(globalThis.__qaCatalogReads)&&!!globalThis.RHFilesAPI?.list().find(a=>a.id==="rhvideo.image.reveal")'),'real catalog observation');
   const sha=s=>createHash('sha256').update(s).digest('hex');for(const file of ['rhvideo-workbench.js','rhvideo-client.js'])assert.equal(sha(await page.evaluate('fetch('+JSON.stringify('js/'+file)+').then(r=>r.text())')),sha(fs.readFileSync(new URL('../../src/js/'+file,import.meta.url))));

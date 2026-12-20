@@ -226,7 +226,7 @@ internal class RhVideoActivityDelegate : ActivityDelegate {
             domStorageEnabled = false
             useWideViewPort = true
             setSupportMultipleWindows(false)
-            mediaPlaybackRequiresUserGesture = true
+            mediaPlaybackRequiresUserGesture = !rhHost.intent.getBooleanExtra("rhvideoSharedFrontend", true)
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         web.webViewClient = object : WebViewClient() {
@@ -238,14 +238,23 @@ internal class RhVideoActivityDelegate : ActivityDelegate {
                 if (uri.query != null && !(path in sharedAssets && uri.query!!.matches(Regex("v=[A-Za-z0-9._-]{1,80}")))) return denied()
                 return try {
                     if (path.startsWith("/rhvideo-shared-media/") && !request.isForMainFrame) {
-                        val media = client.sharedImage(path.removePrefix("/rhvideo-shared-media/"))
-                        WebResourceResponse(media.type.substringBefore(';'), null, 200, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"), media.stream)
+                        val range = request.requestHeaders.entries.firstOrNull { it.key.equals("Range", true) }?.value
+                        val media = client.sharedResource(path.removePrefix("/rhvideo-shared-media/"), range)
+                        val headers = mutableMapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff")
+                        if (media.length >= 0) headers["Content-Length"] = media.length.toString()
+                        if (!media.type.startsWith("image/")) headers["Accept-Ranges"] = "bytes"
+                        media.contentRange?.let { headers["Content-Range"] = it }
+                        val reason = when (media.status) { 206 -> "Partial Content"; 416 -> "Range Not Satisfiable"; else -> "OK" }
+                        WebResourceResponse(media.type.substringBefore(';'), null, media.status, reason, headers, media.stream)
                     } else if (path in sharedAssets || path in setOf("/rhvideo/rhvideo-shared.html", "/rhvideo/js/rhvideo-shared-host.js")) {
                         val content = componentAssets.open(path.removePrefix("/rhvideo/"))
                         val mime = when {
                             path.endsWith(".html") -> "text/html"
                             path.endsWith(".css") -> "text/css"
                             path.endsWith(".json") -> "application/json"
+                            path.endsWith(".png") -> "image/png"
+                            path.endsWith(".svg") -> "image/svg+xml"
+                            path.endsWith(".ico") -> "image/x-icon"
                             else -> "application/javascript"
                         }
                         val bytes = if (path.endsWith("rhvideo-shared.html")) {
@@ -687,7 +696,7 @@ internal class RhVideoActivityDelegate : ActivityDelegate {
                 if (result != "true") rhHost.finish()
             }
         }
-        val entry = if (rhHost.intent.getBooleanExtra("rhvideoSharedFrontend", false)) "rhvideo-shared.html" else "rhvideo.html"
+        val entry = if (rhHost.intent.getBooleanExtra("rhvideoSharedFrontend", true)) "rhvideo-shared.html" else "rhvideo.html"
         web.loadUrl("https://appassets.androidplatform.net/rhvideo/$entry")
     }
 

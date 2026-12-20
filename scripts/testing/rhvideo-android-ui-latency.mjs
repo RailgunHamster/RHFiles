@@ -52,7 +52,7 @@ async function main(){
  try{
   const movie=path.join(artifact,'generated-markers.mp4');makePresentationMarkers(movie);fixture=await rhvideoFixture({videoFile:movie,videoCount:2,pictureCount:3,videoDuration:20});
   process.env.ANDROID_SDK_ROOT=sdk;const start=performance.now();app=await androidSession(serial);receipt.mainReadyHostMs=performance.now()-start;receipt.sessionArtifact=app.artifactDir;save();
-  await app.evaluate('(RHFilesAPI.forPane?RHFilesAPI.forPane("active"):RHFilesAPI).invoke("rhvideo.open")');
+  await app.evaluate('(RHFilesAPI.forPane?RHFilesAPI.forPane("active"):RHFilesAPI).invoke("rhvideo.open",{shared:false})');
   const pid=run(['shell','pidof','com.railgunhamster.rhfiles']).trim();assert.match(pid,/^\d+$/);receipt.pid=Number(pid);port=run(['forward','tcp:0','localabstract:webview_devtools_remote_'+pid]).trim();assert.match(port,/^\d+$/);
   const libraryStart=performance.now();const entry=await until(async()=>{const rows=await(await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(2000)})).json();return rows.find(p=>p.type==='page'&&p.url==='https://appassets.androidplatform.net/rhvideo/rhvideo.html');},'owned packaged library');
   page=await cdpSession(entry,30000,{signal:controller.signal});await page.send('Runtime.enable');await until(()=>page.evaluate('document.readyState==="complete"&&!!globalThis.RHFilesAPI?.list().find(a=>a.id==="rhvideo.viewer.video")'),'actual library readiness');receipt.libraryReadyHostMs=performance.now()-libraryStart;save();
