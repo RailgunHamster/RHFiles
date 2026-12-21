@@ -4,9 +4,9 @@ import {context,load,plain,deferred} from '../testing/source.mjs';
 
 function fixture({answers=[true,true],outcome,selection,confirm=true}={}) {
   const selected=selection||[{name:'a.txt',path:'C:\\a.txt'},{name:'目录',path:'C:\\目录'}];
-  const prompts=[],calls=[],undo=[],states=[];let refreshes=0;
-  const ctx=context({G:{settings:{confirmRecycleDelete:confirm}},t:x=>x,resolveRightPane:x=>!!x,
-    getSelectedPaths:()=>selected,showNotice:()=>{},showConfirmDialog:async p=>{prompts.push(p);return answers.shift();},
+  const prompts=[],calls=[],undo=[],states=[],notices=[];let refreshes=0;
+  const ctx=context({G:{settings:{confirmRecycleDelete:confirm}},_lang:'zh-CN',t:x=>x,resolveRightPane:x=>!!x,
+    getSelectedPaths:()=>selected,showNotice:m=>notices.push(m),showConfirmDialog:async p=>{prompts.push(p);return answers.shift();},
     showProgress:()=> 'delete-test',trackDelete:p=>undo.push(plain(p)),refresh:async()=>{refreshes++;},
     cancelOperationTask:()=>states.push('cancel'),completeOperationTask:()=>states.push('complete'),
     failOperationTask:()=>states.push('failed'),alert:()=>{},
@@ -15,7 +15,7 @@ function fixture({answers=[true,true],outcome,selection,confirm=true}={}) {
   ctx.isDevicePath=path=>String(path).startsWith('rhfiles-device://');
   load(ctx,'remote.js',['isFtpPath']);
   load(ctx,'ops.js',['_deleteRequestActive','archiveSelectionIsReadOnly','deleteSelected','deleteSelectedPermanently']);
-  return {ctx,prompts,calls,undo,states,refreshes:()=>refreshes};
+  return {ctx,prompts,calls,undo,states,notices,refreshes:()=>refreshes};
 }
 test('Delete sends the complete multi-selection in one batch and tracks only successful deletions',async()=>{
   const h=fixture({outcome:{deleted:['C:\\a.txt'],errors:['directory is locked']}});await h.ctx.deleteSelected(false);
@@ -57,4 +57,15 @@ test('RHFiles device deletion describes the target computer Recycle Bin without 
   const h=fixture({selection:[{name:'remote.txt',path}]});await h.ctx.deleteSelected();
   assert.equal(h.prompts[0].detail,'confirm.deviceRecycleBinHint');
   assert.equal(h.calls[0][0],'delete_files');assert.equal(h.undo.length,0);
+});
+
+test('Shift+Delete on RHFiles device paths forwards to normal Delete with a bottom notice',async()=>{
+  const path='rhfiles-device://'+'a'.repeat(64)+'/'+'b'.repeat(64)+'/Files/remote.txt';
+  const h=fixture({selection:[{name:'remote.txt',path}],confirm:false});
+  await h.ctx.deleteSelectedPermanently();
+  assert.equal(h.notices.length,1);
+  assert.match(h.notices[0],/转发|回收站/);
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0][0],'delete_files');
+  assert.deepEqual(h.calls[0][1].paths,[path]);
 });

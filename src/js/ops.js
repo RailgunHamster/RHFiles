@@ -166,9 +166,9 @@ async function deleteSelectedPermanently(isRight) {
   if (!sel.length || _deleteRequestActive) return;
   if (sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path))) {
     showNotice(String(_lang || '').startsWith('zh')
-      ? 'RHFiles 设备不支持直接彻底删除；请先使用「删除」移入对方回收站，再在对方回收站中永久删除。'
-      : 'RHFiles devices do not support direct permanent deletion. Use Delete to move items to the device’s Recycle Bin, then delete them there.');
-    return;
+      ? 'RHFiles 设备不支持直接彻底删除，已转发为「删除」移入对方回收站。'
+      : 'RHFiles devices do not support direct permanent deletion; forwarded to Delete (moved to the device’s Recycle Bin).');
+    return deleteSelected(isRight);
   }
   _deleteRequestActive = true;
   const message = sel.length === 1
