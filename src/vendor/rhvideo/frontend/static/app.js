@@ -5,14 +5,73 @@
          }
          let token = RHVideoHost.auth.token();
          const PAGE_VOLUME_DEFAULT = 0.2;
+         const AUDIO_GAIN_MIN = 0.25;
+         const AUDIO_GAIN_MAX = 2.0;
          let pageVolume = PAGE_VOLUME_DEFAULT;
+         let audioNormalizeEnabled = true;
+         const videoLoudnessMap = new Map();
          let pageAudioContext = null;
          let pageAudioGain = null;
-         const pageAudioSources = new WeakMap();
+         const pageAudioNodes = new WeakMap();
          function clampPageVolume(value, fallback) {
              value = parseFloat(value);
              if (!isFinite(value)) value = fallback;
              return Math.min(1, Math.max(0, value));
+         }
+         function clampAudioGain(value) {
+             value = parseFloat(value);
+             if (!isFinite(value) || value <= 0) return 1;
+             return Math.min(AUDIO_GAIN_MAX, Math.max(AUDIO_GAIN_MIN, value));
+         }
+         function audioNormalizeKey() {
+             return 'rhvideo_audio_norm_' + (token || 'guest');
+         }
+         function updateAudioNormalizeControl() {
+             const el = document.getElementById('audio-normalize-toggle');
+             if (el) el.checked = !!audioNormalizeEnabled;
+         }
+         function loadAudioNormalizePreference() {
+             let saved = null;
+             try { saved = RHVideoHost.storage.getItem(audioNormalizeKey()); } catch (e) {}
+             audioNormalizeEnabled = saved === null ? true : saved !== 'false';
+             updateAudioNormalizeControl();
+             applyPageVolumeToVideos();
+         }
+         function setAudioNormalizeEnabled(enabled) {
+             audioNormalizeEnabled = !!enabled;
+             updateAudioNormalizeControl();
+             try { RHVideoHost.storage.setItem(audioNormalizeKey(), String(audioNormalizeEnabled)); } catch (e) {}
+             applyPageVolumeToVideos();
+         }
+         function updateVideoLoudnessMap(videos) {
+             if (!Array.isArray(videos)) return;
+             for (const v of videos) {
+                 const id = v && (v.id || v.video_id);
+                 if (!id) continue;
+                 if (typeof v.audio_gain === 'number' && isFinite(v.audio_gain) && v.audio_gain > 0) {
+                     videoLoudnessMap.set(String(id), {
+                         lufs: typeof v.audio_lufs === 'number' ? v.audio_lufs : null,
+                         peak: typeof v.audio_true_peak === 'number' ? v.audio_true_peak : null,
+                         gain: clampAudioGain(v.audio_gain),
+                     });
+                 }
+             }
+             applyPageVolumeToVideos();
+         }
+         function extractVideoIdFromUrl(url) {
+             if (!url) return '';
+             const m = String(url).match(/\/videos\/([A-Za-z0-9_-]{1,128})\/play(?:\?|$)/);
+             return m ? m[1] : '';
+         }
+         function videoLoudnessGain(videoId) {
+             if (!audioNormalizeEnabled || !videoId) return 1;
+             const entry = videoLoudnessMap.get(String(videoId));
+             return entry ? entry.gain : 1;
+         }
+         function resolveVideoLoudnessGain(video, explicitId) {
+             const id = explicitId || video?.dataset?.rhvideoVideoId || extractVideoIdFromUrl(video?.currentSrc || video?.src);
+             if (video && id && video.dataset) video.dataset.rhvideoVideoId = String(id);
+             return videoLoudnessGain(id);
          }
          function ensurePageAudioGraph() {
              const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -37,17 +96,25 @@
              }
          }
          function pageVolumeUsesDirectScale(video) {
-             return !!video && (video.dataset?.rhvideoNativeMedia === 'true' || pageAudioSources.has(video));
+             return !!video && (video.dataset?.rhvideoNativeMedia === 'true' || pageAudioNodes.has(video));
          }
-         function attachPageAudio(video) {
+         function attachPageAudio(video, gainValue) {
              if (!video || video.dataset?.rhvideoNativeMedia === 'true') return false;
-             if (pageAudioSources.has(video)) return true;
-             const gain = ensurePageAudioGraph();
-             if (!gain || typeof pageAudioContext.createMediaElementSource !== 'function') return false;
+             const norm = clampAudioGain(gainValue);
+             const existing = pageAudioNodes.get(video);
+             if (existing) {
+                 existing.gainNode.gain.value = norm;
+                 return true;
+             }
+             const master = ensurePageAudioGraph();
+             if (!master || typeof pageAudioContext.createMediaElementSource !== 'function') return false;
              try {
                  const source = pageAudioContext.createMediaElementSource(video);
-                 source.connect(gain);
-                 pageAudioSources.set(video, source);
+                 const gainNode = pageAudioContext.createGain();
+                 gainNode.gain.value = norm;
+                 source.connect(gainNode);
+                 gainNode.connect(master);
+                 pageAudioNodes.set(video, { source, gainNode });
                  return true;
              } catch (e) {
                  return false;
@@ -69,19 +136,22 @@
              try { saved = RHVideoHost.storage.getItem(pageVolumeKey()); } catch (e) {}
              pageVolume = clampPageVolume(saved, PAGE_VOLUME_DEFAULT);
              updatePageVolumeControl();
-             applyPageVolumeToVideos();
+             loadAudioNormalizePreference();
          }
          function savePageVolumePreference() {
              try { RHVideoHost.storage.setItem(pageVolumeKey(), String(pageVolume)); } catch (e) {}
          }
-         function pageVolumeApply(video, baseVolume) {
+         function pageVolumeApply(video, baseVolume, videoId) {
              if (!video) return;
              const hasExplicit = isFinite(parseFloat(baseVolume));
              let base = hasExplicit ? parseFloat(baseVolume) : parseFloat(video.dataset.rhvideoBaseVolume);
              if (!isFinite(base)) base = Number.isFinite(video.volume) ? video.volume : 1;
              base = clampPageVolume(base, 1);
              video.dataset.rhvideoBaseVolume = String(base);
-             attachPageAudio(video);
+             const normGain = resolveVideoLoudnessGain(video, videoId);
+             video.dataset.rhvideoLoudnessGain = String(normGain);
+             if (window.RHVideoNativeMedia?.setVideoGain) window.RHVideoNativeMedia.setVideoGain(video, normGain);
+             attachPageAudio(video, normGain);
              if (pageAudioGain) pageAudioGain.gain.value = pageVolume;
              if (pageVolumeUsesDirectScale(video)) {
                  video.dataset.rhvideoApplyingPageVolume = 'true';
@@ -91,10 +161,11 @@
                  return;
              }
              video.dataset.rhvideoApplyingPageVolume = 'true';
-             try { video.volume = base * pageVolume; } finally { delete video.dataset.rhvideoApplyingPageVolume; }
+             try { video.volume = Math.min(1, Math.max(0, base * pageVolume * normGain)); } finally { delete video.dataset.rhvideoApplyingPageVolume; }
          }
-         function pageVolumeBind(video, baseVolume) {
+         function pageVolumeBind(video, baseVolume, videoId) {
              if (!video) return;
+             if (videoId && video.dataset) video.dataset.rhvideoVideoId = String(videoId);
              if (isFinite(parseFloat(baseVolume))) video.dataset.rhvideoBaseVolume = String(clampPageVolume(baseVolume, 1));
              if (video.dataset.rhvideoPageVolumeBound !== 'true') {
                  if (!video.dataset.rhvideoBaseVolume) {
@@ -102,7 +173,7 @@
                  }
                  video.dataset.rhvideoPageVolumeBound = 'true';
                  video.addEventListener('play', function() {
-                     attachPageAudio(video);
+                     attachPageAudio(video, resolveVideoLoudnessGain(video));
                      resumePageAudio();
                  });
                  video.addEventListener('volumechange', function() {
@@ -110,11 +181,12 @@
                      if (pageVolumeUsesDirectScale(video)) {
                          video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume, 1));
                      } else if (pageVolume > 0) {
-                         video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume / pageVolume, 1));
+                         const normGain = resolveVideoLoudnessGain(video);
+                         video.dataset.rhvideoBaseVolume = String(clampPageVolume(video.volume / (pageVolume * normGain), 1));
                      }
                  });
              }
-             pageVolumeApply(video, baseVolume);
+             pageVolumeApply(video, baseVolume, videoId);
          }
          function applyPageVolumeToVideos() {
              if (pageAudioGain) pageAudioGain.gain.value = pageVolume;
@@ -130,6 +202,31 @@
              updatePageVolumeControl();
              savePageVolumePreference();
              applyPageVolumeToVideos();
+         }
+         function isPointOutsideMediaElement(el, clientX, clientY) {
+             if (!el || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return false;
+             const rect = el.getBoundingClientRect();
+             if (!rect.width || !rect.height) return false;
+             if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return true;
+             const naturalW = el.videoWidth || el.naturalWidth || 0;
+             const naturalH = el.videoHeight || el.naturalHeight || 0;
+             if (!(naturalW > 0 && naturalH > 0)) return false;
+             const rotated = el.classList.contains('rotated');
+             const aspect = rotated ? (naturalH / naturalW) : (naturalW / naturalH);
+             const boxRatio = rect.width / rect.height;
+             let drawW = rect.width, drawH = rect.height;
+             if (boxRatio > aspect) drawW = drawH * aspect;
+             else drawH = drawW / aspect;
+             const padX = (rect.width - drawW) / 2;
+             const padY = (rect.height - drawH) / 2;
+             const left = rect.left + padX;
+             const right = left + drawW;
+             const top = rect.top + padY;
+             const bottom = top + drawH;
+             if (el.tagName === 'VIDEO' && el.controls && clientY >= Math.max(top, rect.bottom - 52) && clientX >= rect.left && clientX <= rect.right) {
+                 return false;
+             }
+             return clientX < left || clientX > right || clientY < top || clientY > bottom;
          }
         let allVideos = [];
         let videosLoadPromise = null;
@@ -842,7 +939,7 @@
                     <button type="button" data-rule-action="select" data-rule-path="${key}" aria-pressed="${key === mediaTagGroupPath.join('.')}" aria-label="向${name}添加标签">${name}</button>
                     <select data-rule-action="mode" data-rule-path="${key}" aria-label="${name}组合方式"><option value="and" ${group.mode === 'and' ? 'selected' : ''}>全部满足 AND</option><option value="or" ${group.mode === 'or' ? 'selected' : ''}>任一满足 OR</option></select>
                     <button type="button" data-rule-action="add" data-rule-path="${key}" aria-label="在${name}添加子分组">＋ 子组</button><button type="button" data-rule-action="remove" data-rule-path="${key}" aria-label="移除${name}">×</button></div>
-                    <div class="media-tag-chips" data-rh-click="h316" data-rh-a-h316="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">${mediaTagChips(group, indexes, false)}</div>${!RHTagFilter.active(group) ? '<p class="media-rule-empty">在下方选择标签加入本组，空分组不影响结果。</p>' : ''}${renderMediaRuleTree(group, indexes)}</section>`;
+                    <div class="media-tag-chips" data-rh-click="h317" data-rh-a-h317="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">${mediaTagChips(group, indexes, false)}</div>${!RHTagFilter.active(group) ? '<p class="media-rule-empty">在下方选择标签加入本组，空分组不影响结果。</p>' : ''}${renderMediaRuleTree(group, indexes)}</section>`;
             }).join('');
         }
 
@@ -1011,7 +1108,7 @@
             if (ticket !== searchRenderTickets.get('grid-tags')) return;
             if (count) count.textContent = rows.length ? rows.length + ' 个标签' : '暂无标签';
             const allActive = !RHTagFilter.active(mediaTagFilter);
-            let html = `<button class="grid-tag-item ${allActive ? 'active' : ''}" data-rh-click="h315" data-rh-a-h315="${RHVideoBindings.encode([null,null])}">
+            let html = `<button class="grid-tag-item ${allActive ? 'active' : ''}" data-rh-click="h316" data-rh-a-h316="${RHVideoBindings.encode([null,null])}">
                 <span class="grid-tag-item-name">不限标签</span><span class="grid-tag-item-count">${gridTagAllCountText()}</span>
             </button>`;
             if (!filtered.length) {
@@ -1019,10 +1116,10 @@
             } else {
                 const collapsed = !!gridTagCollapsed.all;
                 html += `<div class="grid-tag-group">
-                    <button class="grid-tag-group-head" data-rh-click="h314" data-rh-a-h314="${RHVideoBindings.encode([null,null])}"><span class="grid-tag-group-chevron">${collapsed ? '▸' : '▾'}</span><span>目录标签</span><span style="margin-left:auto;color:#94a3b8;font-weight:400">${filtered.length}</span></button>`;
-                if (!collapsed) html += filtered.map(row => `<div class="media-tag-row"><button type="button" role="checkbox" aria-checked="${editing.include.includes(row.name)}" aria-label="包含标签：${favEsc(row.name)}" data-tag-choice="include" data-tag-label="${favEsc(row.name)}" class="grid-tag-item ${editing.include.includes(row.name) ? 'active' : ''}" data-rh-click="h312" data-rh-a-h312="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}" title="${favEsc(row.name)}">
+                    <button class="grid-tag-group-head" data-rh-click="h315" data-rh-a-h315="${RHVideoBindings.encode([null,null])}"><span class="grid-tag-group-chevron">${collapsed ? '▸' : '▾'}</span><span>目录标签</span><span style="margin-left:auto;color:#94a3b8;font-weight:400">${filtered.length}</span></button>`;
+                if (!collapsed) html += filtered.map(row => `<div class="media-tag-row"><button type="button" role="checkbox" aria-checked="${editing.include.includes(row.name)}" aria-label="包含标签：${favEsc(row.name)}" data-tag-choice="include" data-tag-label="${favEsc(row.name)}" class="grid-tag-item ${editing.include.includes(row.name) ? 'active' : ''}" data-rh-click="h313" data-rh-a-h313="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}" title="${favEsc(row.name)}">
                     <span class="media-tag-check" aria-hidden="true"></span><span class="grid-tag-item-name">${favEsc(row.name)}</span><span class="grid-tag-item-count">${gridTagCountText(row)}</span>
-                </button><button type="button" class="media-tag-exclude" aria-pressed="${editing.exclude.includes(row.name)}" aria-label="排除标签：${favEsc(row.name)}" data-tag-choice="exclude" data-tag-label="${favEsc(row.name)}" data-rh-click="h313" data-rh-a-h313="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">排除</button></div>`).join('');
+                </button><button type="button" class="media-tag-exclude" aria-pressed="${editing.exclude.includes(row.name)}" aria-label="排除标签：${favEsc(row.name)}" data-tag-choice="exclude" data-tag-label="${favEsc(row.name)}" data-rh-click="h314" data-rh-a-h314="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">排除</button></div>`).join('');
                 html += '</div>';
             }
             const focus = list.contains(document.activeElement) ? { label: document.activeElement.dataset.tagLabel, choice: document.activeElement.dataset.tagChoice } : null;
@@ -1057,8 +1154,8 @@
             const title = favEsc(media.title || '');
             const info = favEsc(media.info || '');
             const star = media.videoId ? starBtnHtml('video', media.videoId) : starBtnHtml('picture', media.pictureId);
-            return `<div class="screenshot-item" ${browseMediaAttrs(media, !!media.videoId)} data-rh-click="h310" data-rh-a-h310="${RHVideoBindings.encode([null,index,null,null,null,null,null,null,null])}">
-                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h311" data-rh-a-h311="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null])}">
+            return `<div class="screenshot-item" ${browseMediaAttrs(media, !!media.videoId)} data-rh-click="h311" data-rh-a-h311="${RHVideoBindings.encode([null,index,null,null,null,null,null,null,null])}">
+                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h312" data-rh-a-h312="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null])}">
                 ${media.canFavorite === false ? '' : star}
                 ${media.videoId ? '<div class="play-icon"></div>' : ''}
                 <div class="overlay"><div class="fname" title="${title}">${title}</div><div class="time">${info}</div></div>
@@ -1734,7 +1831,15 @@
             renderMediaItem();
         }
         function closeMediaViewer(e) {
-            if (e && e.target !== e.currentTarget && !e.target.classList.contains('media-close')) return;
+            if (e) {
+                const target = e.target;
+                const hitBackdrop = target === e.currentTarget
+                    || target.id === 'media-content'
+                    || target.classList.contains('media-close')
+                    || ((target.tagName === 'VIDEO' || target.tagName === 'IMG') && isPointOutsideMediaElement(target, e.clientX, e.clientY));
+                if (!hitBackdrop) return;
+                if (target.tagName === 'VIDEO') { e.preventDefault(); e.stopPropagation(); }
+            }
             // Save browse position if in grid mode
             if (!mediaStack.length && mediaItems.length) {
                 saveBrowsePosition();
@@ -2203,11 +2308,15 @@
             const controls = document.getElementById('media-controls');
              updateMediaProgressVisibility();
             if (item.type === 'video') {
-                container.innerHTML = `<video controls playsinline style="width:100%;height:100%;object-fit:contain"></video>`;
+                container.innerHTML = `<video controls playsinline></video>`;
                 const viewerVideo = container.querySelector("video");
+                if (viewerVideo?.dataset) {
+                    if (item.videoId) viewerVideo.dataset.rhvideoVideoId = String(item.videoId);
+                    if (typeof resolveVideoLoudnessGain === 'function') viewerVideo.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(viewerVideo, item.videoId));
+                }
                 RHVideoHost.setVideoSource(viewerVideo, item.url);
-                pageVolumeBind(viewerVideo, 1);
-                actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h309" data-rh-a-h309="[]">← 返回截图</button>` : '');
+                pageVolumeBind(viewerVideo, 1, item.videoId);
+                actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h310" data-rh-a-h310="[]">← 返回截图</button>` : '');
                 controls.style.display = 'flex';
                 document.getElementById('mv-rot-btn').style.display = 'none';
                 setTimeout(() => {
@@ -2240,12 +2349,12 @@
                  if (currentVideo && currentVideo.paused) currentVideo.play().catch(() => {});
              }, 60);
              } else if (item.videoId) {
-                container.innerHTML = `<span data-rh-click="h308" data-rh-a-h308="${RHVideoBindings.encode([item.videoId,null])}" style="cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;height:100%">
+                container.innerHTML = `<span data-rh-click="h309" data-rh-a-h309="${RHVideoBindings.encode([item.videoId,null])}" style="cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;height:100%">
                     <img src="${item.url}" alt="">
                 </span>`;
-                actions.innerHTML = `${mediaStarBtn(item)}${mediaDeleteBtn(item)}<button class="btn-sm" data-rh-click="h305" data-rh-a-h305="${RHVideoBindings.encode([null,null,item.videoId,null,null])}">▶ 播放</button>
-                    <button class="btn-sm" data-rh-click="h306" data-rh-a-h306="${RHVideoBindings.encode([null,null,null,item.videoId,null])}">🕒 时间轴</button>
-                    <button class="btn-sm" data-rh-click="h307" data-rh-a-h307="${RHVideoBindings.encode([null,null,null,null,item.videoId])}">📄 列表定位</button>`;
+                actions.innerHTML = `${mediaStarBtn(item)}${mediaDeleteBtn(item)}<button class="btn-sm" data-rh-click="h306" data-rh-a-h306="${RHVideoBindings.encode([null,null,item.videoId,null,null])}">▶ 播放</button>
+                    <button class="btn-sm" data-rh-click="h307" data-rh-a-h307="${RHVideoBindings.encode([null,null,null,item.videoId,null])}">🕒 时间轴</button>
+                    <button class="btn-sm" data-rh-click="h308" data-rh-a-h308="${RHVideoBindings.encode([null,null,null,null,item.videoId])}">📄 列表定位</button>`;
                 controls.style.display = 'none';
             } else {
                 container.innerHTML = `<img src="${item.url}" alt="${item.title||''}">`;
@@ -2366,13 +2475,13 @@
                 const summary = [r.new ? `新增${r.new}` : null, r.updated ? `更新${r.updated}` : null, r.moved ? `移动${r.moved}` : null, r.failed ? `失败${r.failed}` : null, r.waiting_stable ? `待稳定${r.waiting_stable}` : null, r.busy ? `被占用${r.busy}` : null].filter(Boolean).join(' / ') || '暂无';
                 const last = f.last_scan_at ? new Date(f.last_scan_at).toLocaleString() : '尚未扫描';
                 return `<div class="watch-item">
-                    <label class="switch"><input type="checkbox" ${f.enabled?'checked':''} data-rh-change="h302" data-rh-a-h302="${RHVideoBindings.encode([null,f.id,null,null,null,null,null,null,null])}"><span class="slider"></span></label>
+                    <label class="switch"><input type="checkbox" ${f.enabled?'checked':''} data-rh-change="h303" data-rh-a-h303="${RHVideoBindings.encode([null,f.id,null,null,null,null,null,null,null])}"><span class="slider"></span></label>
                     <div style="min-width:0;flex:1">
                         <div class="path" title="${f.path}">${typeBadge}${f.path}</div>
                         <div class="meta">上次扫描: ${last} &bull; ${summary}</div>
                     </div>
-                    <button class="btn btn-secondary" data-rh-click="h303" data-rh-a-h303="${RHVideoBindings.encode([null,null,null,null,null,null,null,f.id,null])}">立即扫描</button>
-                    <button class="btn btn-danger" data-rh-click="h304" data-rh-a-h304="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,f.id])}">移除</button>
+                    <button class="btn btn-secondary" data-rh-click="h304" data-rh-a-h304="${RHVideoBindings.encode([null,null,null,null,null,null,null,f.id,null])}">立即扫描</button>
+                    <button class="btn btn-danger" data-rh-click="h305" data-rh-a-h305="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,f.id])}">移除</button>
                 </div>`;
             }).join('');
         }
@@ -2802,6 +2911,7 @@
                 if (data && data.value && Array.isArray(data.value)) allVideos = data.value;
                 else if (Array.isArray(data)) allVideos = data;
                 else allVideos = [];
+                updateVideoLoudnessMap(allVideos);
                 // 重新应用用户当前选择的排序与搜索，避免队列轮询刷新后顺序/过滤被重置
                 allVideos = applyVideoSort(allVideos, document.getElementById('sort-select').value);
                 filterVideos(false);
@@ -2873,7 +2983,7 @@
                 return `<div class="video-card" data-video-id="${v.id}">
                     <div class="video-thumbnail" data-image-preview aria-label="视频缩略图">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
-                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h293" data-rh-a-h293="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h294" data-rh-a-h294="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h294" data-rh-a-h294="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
                     </div>
                     <div class="video-info">
                         <h3 title="${v.original_filename}">${v.original_filename}</h3>
@@ -2889,14 +2999,14 @@
                     <div class="video-actions">
                         ${videoMultiSelect ? `<input class="video-select-checkbox" type="checkbox" tabindex="-1" aria-hidden="true" ${videoBatchIds.has(v.id) ? 'checked' : ''} style="width:16px;height:16px;flex:0 0 auto">` : ''}
                         ${starBtnHtml('video', v.id)}
-                        <button class="btn btn-success" data-rh-click="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">播放</button>
-                        <button class="btn btn-secondary" data-rh-click="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">超压播放</button>
-                        <button class="btn" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
-                        <button class="btn" data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">本地打开</button>
-                        <button class="btn" data-rh-click="h299" data-rh-a-h299="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null])}" style="padding:4px 12px;font-size:0.8em">打开文件夹</button>
-                                                 <button class="btn btn-secondary" data-rh-click="h300" data-rh-a-h300="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null])}" style="padding:4px 10px;font-size:0.8em" title="把原文件替换成更小的压缩版本（旧原片备份30天）">⇄ 替换原片</button>
-                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h292" data-rh-a-h292="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
-                                                 <button class="btn btn-danger" data-rh-click="h301" data-rh-a-h301="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id])}" style="padding:2px 8px;font-size:1.1em;line-height:1" title="删除源文件并暂存30天">&times;</button>
+                        <button class="btn btn-success" data-rh-click="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">播放</button>
+                        <button class="btn btn-secondary" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">超压播放</button>
+                        <button class="btn" data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
+                        <button class="btn" data-rh-click="h299" data-rh-a-h299="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">本地打开</button>
+                        <button class="btn" data-rh-click="h300" data-rh-a-h300="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null])}" style="padding:4px 12px;font-size:0.8em">打开文件夹</button>
+                                                 <button class="btn btn-secondary" data-rh-click="h301" data-rh-a-h301="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null])}" style="padding:4px 10px;font-size:0.8em" title="把原文件替换成更小的压缩版本（旧原片备份30天）">⇄ 替换原片</button>
+                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h293" data-rh-a-h293="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
+                                                 <button class="btn btn-danger" data-rh-click="h302" data-rh-a-h302="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id])}" style="padding:2px 8px;font-size:1.1em;line-height:1" title="删除源文件并暂存30天">&times;</button>
                     </div>
                 </div>`;
             }).join('');
@@ -2934,7 +3044,7 @@
                 <p>已选 <b>${replaceBatchIds.length}</b> 个视频，合计约 <b>${totalMB.toFixed(1)} MB</b>。确认后整批提交后端，按列表顺序排队，刷新或关闭页面不影响执行：</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -2943,7 +3053,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null])}">
+                            data-rh-input="h292" data-rh-a-h292="${RHVideoBindings.encode([null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -2972,7 +3082,7 @@
                 <p>当前原片：<b>${sizeMB} MB</b> · ${favEsc(String(v.original_resolution || 'N/A'))} · ${favEsc(String(v.codec || '?'))}</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h288" data-rh-a-h288="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -2981,7 +3091,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null])}">
+                            data-rh-input="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null,null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -3293,7 +3403,7 @@
             const marked = isPreviewDeleteMarked(target.type, target.id);
             const label = compact ? (marked ? '↶' : '×') : (marked ? '取消标记' : '标记删除');
             const title = (marked ? '取消标记删除：' : '标记删除：') + target.name + '（Delete）';
-            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
+            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h288" data-rh-a-h288="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
         }
 
         function previewDeleteShortcutButton(event) {
@@ -3758,7 +3868,7 @@
                     const expires = item.expires_at ? new Date(item.expires_at).toLocaleString() : '未知';
                     const type = item.media_type === 'video' ? '视频' : item.media_type === 'novel' ? '小说' : '图片';
                     const preview = item.preview_url
-                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
+                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
                              <img src="${favEsc(item.preview_url)}" loading="lazy" alt="${favEsc(item.filename)}">
                              <span class="trash-preview-type">${type}</span>
                            </button>`
@@ -3767,7 +3877,7 @@
                         ${preview}
                         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${favEsc(item.filename)}">${type}：${favEsc(item.filename)}</span>
                         <span class="text-sm" style="white-space:nowrap;color:#888">到期：${expires}</span>
-                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
+                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
                     </div>`;
                 }).join('');
             } catch (e) { list.innerHTML = `<p class="empty">加载失败: ${favEsc(e.message)}</p>`; }
@@ -4043,10 +4153,10 @@
                     const mediaIndex = start + i;
                     const escapedName = (p.original_filename||'').replace(/'/g,"\\'").replace(/"/g,'&quot;');
                     const folderHtml = p.folder_label ? `<span class="folder-badge">${favEsc(p.folder_label)}</span>` : '';
-                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h282" data-rh-a-h282="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null])}">
-                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h283" data-rh-a-h283="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null])}">
+                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h283" data-rh-a-h283="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null])}">
                         ${pictureStarBtnHtml(p)}
-                                                 <button class="pic-stage-delete" data-rh-click="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                                                 <button class="pic-stage-delete" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                         <div class="overlay">
                             <div class="fname" title="${escapedName}">${folderHtml}${p.original_filename}</div>
                             <div class="time">${p.original_resolution||'?'} &bull; ${(p.original_filesize/1024/1024).toFixed(1)}MB</div>
@@ -4778,8 +4888,10 @@
                 video.addEventListener('playing', () => { if (picStripVideoSession === current) picStripPlaybackStatus(''); });
                 video.addEventListener('error', () => { if (picStripVideoSession === current) picStripPlaybackStatus('视频暂时无法播放'); });
                 picStripPlayerMedia.append(video);
-                pageVolumeBind(video);
+                video.dataset.rhvideoVideoId = id;
+                video.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(video, id));
                 RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${encodeURIComponent(id)}/play?quality=lowest`);
+                pageVolumeBind(video, 1, id);
             }
             const title = document.getElementById('pic-strip-player-title');
             title.textContent = entry.title;
@@ -4866,7 +4978,15 @@
                 event.stopPropagation();
                 return;
             }
-            if (event.target === picStripPlayerMedia && picStripVideoSession && !picStripVideoSession.floating) closePicStripPlayer();
+            if (picStripVideoSession && !picStripVideoSession.floating) {
+                const hitOutside = event.target === picStripPlayerMedia
+                    || (event.target.tagName === 'VIDEO' && isPointOutsideMediaElement(event.target, event.clientX, event.clientY));
+                if (hitOutside) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closePicStripPlayer();
+                }
+            }
         }, true);
         picStripContent.addEventListener('pointerover', event => {
             if (event.pointerType !== 'mouse' || event.buttons || picStripSelectMode || document.querySelector('dialog[open]')) return;
@@ -5614,14 +5734,16 @@
                 document.getElementById('timeline-title').textContent = data.filename || '时间轴';
                 document.getElementById('timeline-favorite-action').innerHTML = starBtnHtml('video', videoId);
                 document.getElementById('timeline-strip').innerHTML = timelineFrames.map((f, i) =>
-                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h281" data-rh-a-h281="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
+                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h282" data-rh-a-h282="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
                         <img src="${f.url}" loading="lazy" alt="${formatTime(f.time_seconds)}">
                         <span class="t">${formatTime(f.time_seconds)}</span>
                     </div>`
                 ).join('');
                 const video = document.getElementById('timeline-video');
+                 video.dataset.rhvideoVideoId = String(videoId);
+                 video.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(video, videoId));
                  RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${videoId}/play`);
-                 pageVolumeBind(video, 1);
+                 pageVolumeBind(video, 1, videoId);
                  video.play().catch(() => {});
                 video.onloadedmetadata = () => {
                     if (timelinePendingSeek !== null) {
@@ -6225,7 +6347,7 @@
             const lbl = document.getElementById('playlist-seg-label');
             const sl = document.getElementById('playlist-seg-dur');
             const cur = parseInt(sl.value) || 3;
-            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h279" data-rh-a-h279="${RHVideoBindings.encode([null])}" data-rh-blur="h280" data-rh-a-h280="${RHVideoBindings.encode([null])}">`;
+            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h280" data-rh-a-h280="${RHVideoBindings.encode([null])}" data-rh-blur="h281" data-rh-a-h281="${RHVideoBindings.encode([null])}">`;
             setTimeout(() => document.getElementById('seg-dur-input')?.focus(), 50);
         }
         function commitSegDur() {
@@ -6439,7 +6561,14 @@
             } catch(e) {}
         }
         function closePlaylistViewer(event) {
-            if (event && event.target !== document.getElementById('playlist-viewer')) return;
+            if (event) {
+                const target = event.target;
+                const hitBackdrop = target === document.getElementById('playlist-viewer')
+                    || target.id === 'playlist-content'
+                    || (target.id === 'playlist-video' && isPointOutsideMediaElement(target, event.clientX, event.clientY));
+                if (!hitBackdrop) return;
+                if (target.id === 'playlist-video') { event.preventDefault(); event.stopPropagation(); }
+            }
             savePlaylistState();
             const video = document.getElementById('playlist-video');
             video.pause();
@@ -6806,7 +6935,10 @@
                     }
                 };
 
+                video.dataset.rhvideoVideoId = String(entry.id || extractVideoIdFromUrl(entry.url) || '');
+                video.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(video, entry.id));
                 RHVideoHost.setVideoSource(video, entry.url);
+                pageVolumeApply(video, undefined, entry.id);
             }
             playlistDoPlayEntry = playEntry;
              playlistEntries = buildPlaylistEntries(videoIds, segDur, playlistSequential);
@@ -7311,7 +7443,7 @@
                 var item = group[k];
                 var safeId = favEsc(item.id);
                 var safeTitle = favEsc(item.title || '');
-                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h256" data-rh-a-h256="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h269" data-rh-a-h269="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h270" data-rh-a-h270="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h271" data-rh-a-h271="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h272" data-rh-a-h272="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-change="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h276" data-rh-a-h276="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></div></div></div></div>`;
+                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h269" data-rh-a-h269="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h270" data-rh-a-h270="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h271" data-rh-a-h271="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h272" data-rh-a-h272="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-change="h276" data-rh-a-h276="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h279" data-rh-a-h279="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></div></div></div></div>`;
             }
             content.innerHTML = html;
              updatePreviewDeleteUi();
@@ -7322,6 +7454,8 @@
             document.getElementById('grid-nav-prev').style.display = gridPlayGroupIdx > 0 ? '' : 'none';
             document.getElementById('grid-nav-next').style.display = gridPlayGroupIdx < gridPlayGroups.length - 1 ? '' : 'none';
             content.querySelectorAll('video').forEach(function(v, i) {
+                v.dataset.rhvideoVideoId = String(group[i].id || '');
+                v.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(v, group[i].id));
                 RHVideoHost.setVideoSource(v, group[i].url);
                 gridBindVideoControls(v, renderToken);
             });
@@ -7623,19 +7757,19 @@
                 const pct = b.progress && b.progress.percent != null ? b.progress.percent : null;
                 const lastRead = b.progress && b.progress.updated_at ? novelRelativeTime(b.progress.updated_at) : null;
                 const metaBits = [novelWan(b.word_count), b.chapter_count ? b.chapter_count + '章' : null, lastRead ? lastRead + '读过' : null].filter(Boolean);
-                return `<div class="novel-card" data-novel-id="${favEsc(id)}" data-rh-click="h254" data-rh-a-h254="${RHVideoBindings.encode([null,id,null,null,null,null,null,null,null,null,null,null,null])}">
+                return `<div class="novel-card" data-novel-id="${favEsc(id)}" data-rh-click="h255" data-rh-a-h255="${RHVideoBindings.encode([null,id,null,null,null,null,null,null,null,null,null,null,null])}">
                     <div class="novel-cover" style="background:linear-gradient(150deg, hsl(${hue},38%,65%), hsl(${hue+24},35%,46%))">
                         <span class="cover-spine"></span>
                         <div class="cover-char">${favEsc((b.title||'?').slice(0,4))}</div>
                         ${failed ? '' : (pct != null && pct > 0 ? `<span class="continue-badge">${pct >= 99.5 ? '已读完' : '继续 ' + pct + '%'}</span>` : '<span class="continue-badge" style="background:rgba(102,126,234,0.95)">开始阅读</span>')}
                     </div>
                     ${starBtnHtml('novel', id)}
-                    <button class="pic-stage-delete" data-rh-click="h255" data-rh-a-h255="${RHVideoBindings.encode([null,null,null,null,null,null,null,id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                    <button class="pic-stage-delete" data-rh-click="h256" data-rh-a-h256="${RHVideoBindings.encode([null,null,null,null,null,null,null,id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                     <div class="novel-info">
                         <div class="n-title" title="${favEsc(b.title)}">${favEsc(b.title)}</div>
                         ${failed ? `<div class="n-err" title="${favEsc(b.error_message||'')}">⚠ ${favEsc(b.error_message||'解析失败')}</div>` : `<div class="n-meta">${metaBits.join(' · ')}</div>`}
                         ${(!failed && pct != null) ? `<div class="novel-progress"><i style="width:${Math.min(100, pct)}%"></i></div>` : ''}
-                        ${!failed ? `<div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h253" data-rh-a-h253="${RHVideoBindings.encode([id])}" title="快速浏览章节摘录">速览</button></div>` : ''}
+                        ${!failed ? `<div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h254" data-rh-a-h254="${RHVideoBindings.encode([id])}" title="快速浏览章节摘录">速览</button></div>` : ''}
                     </div>
                 </div>`;
             }).join('');
@@ -7791,7 +7925,7 @@
                 list.innerHTML = items.map(item => {
                     const status = novelPreviewStatus(item.index);
                     const meta = [item.word_count ? novelWan(item.word_count) : '', status].filter(Boolean).join(' · ');
-                    return `<div class="nvp-row ${item.index === (nvPreviewBook && nvPreviewBook.progress ? nvPreviewBook.progress.chapter_index : -1) ? 'current' : ''}" data-rh-click="h252" data-rh-a-h252="${RHVideoBindings.encode([null,item.index,null,null,null,null,null])}">
+                    return `<div class="nvp-row ${item.index === (nvPreviewBook && nvPreviewBook.progress ? nvPreviewBook.progress.chapter_index : -1) ? 'current' : ''}" data-rh-click="h253" data-rh-a-h253="${RHVideoBindings.encode([null,item.index,null,null,null,null,null])}">
                         <div class="nvp-row-index">${item.index + 1}</div>
                         <div style="min-width:0">
                             <div class="nvp-row-title">${favEsc(item.title || `第${item.index + 1}章`)}</div>
@@ -7802,7 +7936,7 @@
                 }).join('');
             }
             if (nvPreviewItems.length < nvPreviewTotal) {
-                footer.innerHTML = `<button data-rh-click="h251" data-rh-a-h251="${RHVideoBindings.encode([null,null])}">加载更多（已加载 ${nvPreviewItems.length} / ${nvPreviewTotal}）</button>`;
+                footer.innerHTML = `<button data-rh-click="h252" data-rh-a-h252="${RHVideoBindings.encode([null,null])}">加载更多（已加载 ${nvPreviewItems.length} / ${nvPreviewTotal}）</button>`;
             } else if (nvPreviewTotal) {
                 footer.textContent = q ? `当前显示 ${items.length} 章匹配结果` : `已加载全部 ${nvPreviewTotal} 章`;
             } else {
@@ -8051,7 +8185,7 @@
             const chapters = q ? await searchCatalog('novel-toc', indexedChapters, ['title'], q) : indexedChapters;
             if (ticket !== searchRenderTickets.get('novel-toc')) return;
             list.innerHTML = chapters.map(c =>
-                `<div class="toc-item ${c.i === nvChapterIdx ? 'current' : ''}" id="toc-item-${c.i}" data-rh-click="h250" data-rh-a-h250="${RHVideoBindings.encode([null,null,c.i,null,null])}">
+                `<div class="toc-item ${c.i === nvChapterIdx ? 'current' : ''}" id="toc-item-${c.i}" data-rh-click="h251" data-rh-a-h251="${RHVideoBindings.encode([null,null,c.i,null,null])}">
                     <span class="ti-idx">${c.i + 1}</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${favEsc(c.title)}</span>
                 </div>`).join('') || '<div class="nv-loading">无匹配章节</div>';
             const cur = document.getElementById('toc-item-' + nvChapterIdx);
@@ -8214,7 +8348,7 @@
             const key = String(id);
             const set = favSetFor(type);
             const on = set.has(key);
-            return `<button class="fav-star${on ? ' active' : ''}" data-fav-type="${type}" data-fav-id="${key}" data-rh-click="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,type,key,null])}" title="喜爱">${on ? '★' : '☆'}</button>`;
+            return `<button class="fav-star${on ? ' active' : ''}" data-fav-type="${type}" data-fav-id="${key}" data-rh-click="h250" data-rh-a-h250="${RHVideoBindings.encode([null,null,null,type,key,null])}" title="喜爱">${on ? '★' : '☆'}</button>`;
         }
 
         function pictureStarBtnHtml(picture) {
@@ -8353,7 +8487,7 @@
             grid.innerHTML = favNormItems.slice((favPage - 1) * 48, favPage * 48).map((n, i) => {
                 if (n.mediaType === 'novel') {
                     const hue = novelCoverHue(n.title);
-                    return `<div class="novel-card" data-novel-id="${favEsc(n.id)}" style="width:150px" data-rh-click="h247" data-rh-a-h247="${RHVideoBindings.encode([null,favEsc(n.id),null,null,null,null,null,null,null,null])}">
+                    return `<div class="novel-card" data-novel-id="${favEsc(n.id)}" style="width:150px" data-rh-click="h248" data-rh-a-h248="${RHVideoBindings.encode([null,favEsc(n.id),null,null,null,null,null,null,null,null])}">
                         <div class="novel-cover" style="background:linear-gradient(150deg, hsl(${hue},38%,65%), hsl(${hue+24},35%,46%))">
                             <span class="cover-spine"></span>
                             <div class="cover-char">${favEsc(n.title.slice(0, 4))}</div>
@@ -8362,14 +8496,14 @@
                         <div class="novel-info">
                             <div class="n-title" title="${favEsc(n.title)}">${favEsc(n.title)}</div>
                             <div class="n-meta">小说${n.info ? ' · ' + favEsc(n.info) : ''}</div>
-                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h248" data-rh-a-h248="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
+                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
                         </div>
                     </div>`;
                 }
                 const browseIdx = favMedia.findIndex(m => (m.videoId || m.pictureId) === n.id);
                 return `
-                <div class="screenshot-item" ${browseMediaAttrs(favMedia[browseIdx])} data-rh-click="h246" data-rh-a-h246="${RHVideoBindings.encode([null,browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
-                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h245" data-rh-a-h245="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
+                <div class="screenshot-item" ${browseMediaAttrs(favMedia[browseIdx])} data-rh-click="h247" data-rh-a-h247="${RHVideoBindings.encode([null,browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
+                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h246" data-rh-a-h246="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
                     ${starBtnHtml(n.mediaType, n.id)}
                     ${n.mediaType === 'video' ? '<div class="play-icon"></div>' : ''}
                     <div class="overlay">
@@ -8628,6 +8762,7 @@
         RHVideo.ui.register({name:'selection.page', description:'选择当前页全部视频，保留跨页选择', run: selectAllPageVideos});
         RHVideo.ui.register({name:'selection.clear', description:'清空已选择视频', run: clearVideoSelection});
         RHVideo.ui.register({name:'audio.volume', description:'设置页面音量（0 至 1）', parameters:['volume'], run: setPageVolume});
+        RHVideo.ui.register({name:'audio.normalize', description:'开关单视频响度自动均衡', parameters:['enabled'], run: setAudioNormalizeEnabled});
         function backupPreferenceKeys() {
             const suffix = token || '';
             return {page_volume:pageVolumeKey(),rotate:'rhvideo_rotate_'+suffix,mix_pictures:'rhvideo_mixpics_'+suffix,
@@ -8643,7 +8778,7 @@
         RHDuplicates.init({base:API_BASE,getToken:()=>token,play:item=>playDuplicateVideo(item),
             favorite:async(item,active)=>{const set=favSetFor(item.media_type),id=String(item.id);if(favPending.get(item.key)!==token){if(item.favorite)set.add(id);else set.delete(id);}await toggleFavorite(item.media_type,id,active);return set.has(id);}});
         RHDuplicateRules.init({base:API_BASE,getToken:()=>token});
-        RHSettings.init({base: API_BASE, getToken: () => token});
+        RHSettings.init({base: API_BASE, getToken: () => token, onLoudnessUpdated: () => { void loadVideos(); }});
         RHFavoriteExports.init({base: API_BASE, getToken: () => token, getSelection: async () => {
             // Rebuild the complete filtered catalog, never just the visible 48 cards.
             if (!await loadFavorites()) throw new Error('喜爱列表加载未完成，请稍后重试');

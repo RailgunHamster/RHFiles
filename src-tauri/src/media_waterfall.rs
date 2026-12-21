@@ -80,6 +80,7 @@ pub fn get_media_waterfall_thumb(
     modified_ts: i64,
     max_size: Option<u32>,
     configured_ffmpeg_path: Option<String>,
+    need_dimensions: Option<bool>,
 ) -> Result<WaterfallThumbResult, String> {
     if is_non_local_uri(&path) {
         return Err("媒体瀑布流缩略图仅支持本地路径".to_string());
@@ -96,7 +97,11 @@ pub fn get_media_waterfall_thumb(
         && meta.is_file()
         && meta.len() > 0
     {
-        let (width, height) = probe_image_dimensions(&cache_path).unwrap_or((0, 0));
+        let (width, height) = if need_dimensions.unwrap_or(true) {
+            probe_image_dimensions(&cache_path).unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
         return Ok(WaterfallThumbResult {
             thumb_path: cache_path.to_string_lossy().into_owned(),
             width,

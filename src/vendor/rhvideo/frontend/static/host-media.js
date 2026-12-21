@@ -35,8 +35,9 @@
     RHVideo.ui.register({name:'media.setDecoder', parameters:['mode'], description:'选择播放引擎，下一次打开视频生效', run:setMode});
     let polling = false, closed = false, timer, frame, pageScale = 0.2;
     const nativeVolume = s => {
+        const gain = Number.isFinite(s.gain) && s.gain > 0 ? s.gain : 1;
         if (s.muted || s.volume <= 0 || pageScale <= 0) return 0;
-        return Math.max(1, Math.min(100, Math.round(s.volume * pageScale * 100)));
+        return Math.max(1, Math.min(100, Math.round(s.volume * pageScale * gain * 100)));
     };
     const live = s => !s.retired && elements.get(s.node) === s;
     const nativeSlots = () => [...slots.values()].filter(s => s.native && !s.retired && !s.error);
@@ -68,9 +69,11 @@
         const native = options.native ?? (nativeAvailable && !options.preload &&
             (preferred === 'native' || (preferred === 'auto' && ((driver.preferNative && interactive) ||
                 !node.canPlayType('video/mp4; codecs="avc1.42E01E"')))));
+        const initialGain = Number(node.dataset?.rhvideoLoudnessGain);
         const slot = {node, key:crypto.randomUUID(), revision:1, input:null, src:String(value),
             native, interactive, fallback:options.fallback || '', start:options.start ?? performance.now(), seconds:options.seconds || 0,
             state:{}, serial:Promise.resolve(), paused:!(options.resume ?? node.autoplay), volume, muted, rate,
+            gain: Number.isFinite(initialGain) && initialGain > 0 ? Math.min(2, Math.max(0.25, initialGain)) : 1,
             seeking:null, metadata:false, data:false, ended:false, error:null, retired:false, seekBarDragging:false,
             abort:new AbortController(), properties:[], controls:node.controls};
         slots.set(slot.key, slot); elements.set(node, slot);
@@ -362,5 +365,15 @@
             void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error));
         }
     }
-    window.RHVideoNativeMedia = Object.freeze({open, snapshot, setPageVolume});
+    function setVideoGain(node, value) {
+        const next = Number(value);
+        const gain = Number.isFinite(next) && next > 0 ? Math.min(2, Math.max(0.25, next)) : 1;
+        if (node?.dataset) node.dataset.rhvideoLoudnessGain = String(gain);
+        const s = node && elements.get(node);
+        if (s && s.native && !s.retired) {
+            s.gain = gain;
+            void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error));
+        }
+    }
+    window.RHVideoNativeMedia = Object.freeze({open, snapshot, setPageVolume, setVideoGain});
 })();

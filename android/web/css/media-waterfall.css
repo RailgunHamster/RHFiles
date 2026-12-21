@@ -417,6 +417,7 @@
 .mw-tile.is-selected .mw-tile-check {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--bg);
 }
 
 .mw-tile.is-selected .mw-tile-check::after {

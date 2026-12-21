@@ -372,7 +372,11 @@ pub fn generate_cached_image_thumbnail(
     } else {
         img
     };
-    let rgb = composite_on_dark(resized);
+    let rgb = if resized.color().has_alpha() {
+        composite_on_dark(resized)
+    } else {
+        resized.to_rgb8()
+    };
     let (out_w, out_h) = rgb.dimensions();
 
     write_atomic_bytes(cache_file, |temp| {

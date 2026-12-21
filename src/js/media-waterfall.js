@@ -4,9 +4,12 @@
 
   const L = window.RHFilesMediaWaterfallLayout;
   const PREFS_KEY = 'rhfiles-media-waterfall-prefs';
-  const MAX_CONCURRENT_THUMBS = 5;
+  const MAX_CONCURRENT_THUMBS = 6;
   const MAX_THUMB_CACHE = 4000;
-  const SMALL_IMAGE_THRESHOLD = 512 * 1024;
+  const SMALL_IMAGE_THRESHOLD = 256 * 1024;
+  const SMALL_IMAGE_MAX_DIM = 640;
+  const OVERSCAN_PX = 480;
+  const SCROLL_THUMB_SETTLE_MS = 55;
   const DIRECT_IMAGE_EXTS = new Set(['svg', 'gif']);
 
   const state = {
@@ -46,12 +49,40 @@
   };
 
   let overlayEl = null;
+  let viewportEl = null;
+  let trackEl = null;
+  let floatingPanelEl = null;
+  let cachedViewportHeight = 0;
+  let renderRaf = 0;
+  let scrollSettleTimer = 0;
+  let isScrollingFast = false;
   let searchTimer = 0;
   let resizeTimer = 0;
   let activeThumbJobs = 0;
   const thumbQueue = [];
   const thumbInFlight = new Map();
   const thumbUrlCache = new Map();
+  let videoFallbackTpl = null;
+  let imageFallbackTpl = null;
+
+  function cloneFallbackIcon(isVideo) {
+    if (isVideo) {
+      if (!videoFallbackTpl) {
+        const wrap = document.createElement('div');
+        wrap.className = 'mw-tile-fallback';
+        wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></svg>';
+        videoFallbackTpl = wrap;
+      }
+      return videoFallbackTpl.cloneNode(true);
+    }
+    if (!imageFallbackTpl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'mw-tile-fallback';
+      wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="m3 17 5-5 4 4 4-6 5 7" stroke="currentColor" stroke-width="1.4"/></svg>';
+      imageFallbackTpl = wrap;
+    }
+    return imageFallbackTpl.cloneNode(true);
+  }
 
   function loadPrefs() {
     try {
@@ -206,6 +237,9 @@
 
     document.body.appendChild(el);
     overlayEl = el;
+    viewportEl = el.querySelector('#mw-viewport');
+    trackEl = el.querySelector('#mw-track');
+    floatingPanelEl = el.querySelector('#mw-floating-player');
     bindEvents();
     return el;
   }
@@ -308,24 +342,64 @@
       void deleteWaterfallPaths([...state.selectedPaths]);
     }, undefined, 'selectDeleteClick');
 
-    const viewport = getOverlayEl('mw-viewport');
+    const viewport = viewportEl || getOverlayEl('mw-viewport');
+    const track = trackEl || getOverlayEl('mw-track');
     listen(viewport, 'scroll', () => {
       cancelHoverPreview();
-      if (state.autoScroll.running && !state.autoScroll.programmatic) {
+      if (state.autoScroll.programmatic) return;
+      if (state.autoScroll.running) {
         toggleAutoScroll(false);
       }
-      renderVisibleWindow();
+      isScrollingFast = true;
+      clearTimeout(scrollSettleTimer);
+      scrollSettleTimer = setTimeout(() => {
+        scrollSettleTimer = 0;
+        isScrollingFast = false;
+        pumpThumbQueue();
+      }, SCROLL_THUMB_SETTLE_MS);
+      scheduleRenderVisibleWindow();
     }, { passive: true }, 'viewportScroll');
 
     listen(viewport, 'wheel', () => {
       if (state.autoScroll.running) toggleAutoScroll(false);
     }, { passive: true }, 'viewportWheel');
 
+    listen(track, 'click', e => {
+      const tile = e.target.closest('.mw-tile');
+      if (!tile || !track.contains(tile)) return;
+      const idx = Number(tile.dataset.mwIndex);
+      if (!Number.isInteger(idx) || idx < 0) return;
+      e.stopPropagation();
+      handleTileClick(e, idx);
+    }, undefined, 'tileClick');
+
+    listen(track, 'keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tile = e.target.closest('.mw-tile');
+      if (!tile || !track.contains(tile)) return;
+      const idx = Number(tile.dataset.mwIndex);
+      if (!Number.isInteger(idx) || idx < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.selectMode) toggleTileSelection(idx, e);
+      else openLightbox(idx);
+    }, undefined, 'tileKeydown');
+
+    listen(track, 'contextmenu', e => {
+      const tile = e.target.closest('.mw-tile');
+      if (!tile || !track.contains(tile)) return;
+      const idx = Number(tile.dataset.mwIndex);
+      if (!Number.isInteger(idx) || idx < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      showTileContextMenu(e.clientX, e.clientY, idx);
+    }, undefined, 'tileContextMenu');
+
     listen(viewport, 'pointerover', e => {
       if (e.pointerType !== 'mouse' || e.buttons || state.selectMode || state.lightboxIndex >= 0) return;
-      if (document.querySelector('.context-menu, .app-confirm-overlay')) return;
       const tile = e.target.closest('.mw-tile.is-video');
       if (!tile || tile === state.hoverTile) return;
+      if (document.querySelector('.context-menu, .app-confirm-overlay')) return;
       cancelHoverPreview();
       state.hoverTile = tile;
       state.hoverPoint = { x: e.clientX, y: e.clientY };
@@ -410,7 +484,51 @@
       }
     }, undefined, 'lbStageDblClick');
 
+    let lbDragged = false;
+    function isClickOutsideLightboxMedia(el, clientX, clientY) {
+      if (!el || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return false;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return true;
+      const naturalW = el.videoWidth || el.naturalWidth || 0;
+      const naturalH = el.videoHeight || el.naturalHeight || 0;
+      if (!(naturalW > 0 && naturalH > 0)) return false;
+      const aspect = naturalW / naturalH;
+      const boxRatio = rect.width / rect.height;
+      let drawW = rect.width, drawH = rect.height;
+      if (boxRatio > aspect) drawW = drawH * aspect;
+      else drawH = drawW / aspect;
+      const padX = (rect.width - drawW) / 2;
+      const padY = (rect.height - drawH) / 2;
+      const left = rect.left + padX;
+      const right = left + drawW;
+      const top = rect.top + padY;
+      const bottom = top + drawH;
+      if (el.tagName === 'VIDEO' && el.controls && clientY >= Math.max(top, rect.bottom - 52) && clientX >= rect.left && clientX <= rect.right) {
+        return false;
+      }
+      return clientX < left || clientX > right || clientY < top || clientY > bottom;
+    }
+
+    listen(stage, 'click', e => {
+      if (state.lightboxIndex < 0) return;
+      if (lbDragged) {
+        lbDragged = false;
+        return;
+      }
+      const target = e.target;
+      if (target.closest('button, #mw-lb-video-error')) return;
+      const hitBackdrop = target === stage
+        || target.id === 'mw-lb-media-host'
+        || ((target.tagName === 'VIDEO' || target.tagName === 'IMG') && isClickOutsideLightboxMedia(target, e.clientX, e.clientY));
+      if (!hitBackdrop) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeLightbox();
+    }, true, 'lbStageBackdropClick');
+
     listen(stage, 'pointerdown', e => {
+      lbDragged = false;
       if (e.button !== 0 || e.target.closest('button, video')) return;
       const item = state.filteredItems[state.lightboxIndex];
       if (item?.kind !== 'image' || state.zoom <= 1.01) return;
@@ -421,6 +539,9 @@
 
     listen(stage, 'pointermove', e => {
       if (!state.lbPointer || state.lbPointer.id !== e.pointerId) return;
+      if (Math.hypot(e.clientX - state.lbPointer.startX, e.clientY - state.lbPointer.startY) > 4) {
+        lbDragged = true;
+      }
       state.panX = state.lbPointer.panX + (e.clientX - state.lbPointer.startX);
       state.panY = state.lbPointer.panY + (e.clientY - state.lbPointer.startY);
       applyLightboxTransform();
@@ -625,10 +746,18 @@
   }
 
   function clearRenderedTiles() {
-    for (const node of state.rendered.values()) {
-      node.querySelector('img')?.removeAttribute('src');
-      node.remove();
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
     }
+    clearTimeout(scrollSettleTimer);
+    scrollSettleTimer = 0;
+    isScrollingFast = false;
+    for (const node of state.rendered.values()) {
+      node._img?.removeAttribute('src');
+    }
+    const track = trackEl || getOverlayEl('mw-track');
+    track?.replaceChildren();
     state.rendered.clear();
     state.from = 0;
     state.to = 0;
@@ -636,8 +765,8 @@
   }
 
   function rebuildLayout(preserveScroll = false) {
-    const viewport = getOverlayEl('mw-viewport');
-    const track = getOverlayEl('mw-track');
+    const viewport = viewportEl || getOverlayEl('mw-viewport');
+    const track = trackEl || getOverlayEl('mw-track');
     if (!viewport || !track) return;
 
     const anchor = preserveScroll && state.layout
@@ -646,6 +775,7 @@
 
     clearRenderedTiles();
     const width = viewport.clientWidth || window.innerWidth;
+    cachedViewportHeight = viewport.clientHeight || window.innerHeight;
     state.layout = L.computeMasonryLayout(state.filteredItems, width, {
       density: state.density,
       gap: 6,
@@ -700,6 +830,16 @@
     }
   }
 
+  function canLoadImageDirectly(item) {
+    if (item.kind !== 'image') return false;
+    if (DIRECT_IMAGE_EXTS.has(item.extension)) return true;
+    return item.size < SMALL_IMAGE_THRESHOLD
+      && item.width > 0
+      && item.height > 0
+      && item.width <= SMALL_IMAGE_MAX_DIM
+      && item.height <= SMALL_IMAGE_MAX_DIM;
+  }
+
   function requestTileThumbnail(item, img, fallbackEl) {
     const key = thumbCacheKey(item);
     if (thumbUrlCache.has(key)) {
@@ -707,8 +847,8 @@
       return;
     }
 
-    // Small images and vector/animated formats load instantaneously via asset protocol.
-    if (item.kind === 'image' && (item.size < SMALL_IMAGE_THRESHOLD || DIRECT_IMAGE_EXTS.has(item.extension))) {
+    // Small-dimension images and vector/animated formats load instantaneously via asset protocol.
+    if (canLoadImageDirectly(item)) {
       const directUrl = convertFileSrc(item.path);
       rememberThumbUrl(key, directUrl);
       applyTileImageSrc(img, directUrl, fallbackEl, item);
@@ -727,14 +867,15 @@
 
   function applyTileImageSrc(img, url, fallbackEl, item) {
     if (!img.isConnected) return;
-    RHFilesUI.listen(img, 'load', () => {
+    const onLoaded = () => {
       img.classList.add('loaded');
       if (fallbackEl) fallbackEl.hidden = true;
       if (item.width === 0 && img.naturalWidth > 0 && img.naturalHeight > 0) {
         item.width = img.naturalWidth;
         item.height = img.naturalHeight;
       }
-    }, { once: true }, 'tileImageLoad');
+    };
+    RHFilesUI.listen(img, 'load', onLoaded, { once: true }, 'tileImageLoad');
 
     RHFilesUI.listen(img, 'error', () => {
       if (item.kind === 'image') {
@@ -749,11 +890,32 @@
     }, { once: true }, 'tileImageError');
 
     img.src = url;
+    if (img.complete && img.naturalWidth > 0) {
+      img.classList.add('instant');
+      onLoaded();
+    }
+  }
+
+  function pruneThumbQueue() {
+    if (!thumbQueue.length) return;
+    let write = 0;
+    for (let i = 0; i < thumbQueue.length; i++) {
+      const job = thumbQueue[i];
+      job.targets = job.targets.filter(t => t.img.isConnected);
+      if (job.targets.length > 0) {
+        thumbQueue[write++] = job;
+      } else {
+        thumbInFlight.delete(job.key);
+      }
+    }
+    thumbQueue.length = write;
   }
 
   function pumpThumbQueue() {
+    if (isScrollingFast) return;
     while (activeThumbJobs < MAX_CONCURRENT_THUMBS && thumbQueue.length > 0) {
-      const job = thumbQueue.shift();
+      // LIFO: prioritize the most recently mounted (currently visible) tiles.
+      const job = thumbQueue.pop();
       job.targets = job.targets.filter(t => t.img.isConnected);
       if (!job.targets.length) {
         thumbInFlight.delete(job.key);
@@ -768,6 +930,7 @@
         modifiedTs: item.modifiedTs,
         maxSize: 360,
         configuredFfmpegPath: String(G.settings?.ffmpegPath || '').trim() || null,
+        needDimensions: item.width === 0,
       }).then(res => {
         if (!res?.thumbPath) throw Error('Empty thumbnail path');
         const url = convertFileSrc(res.thumbPath);
@@ -821,19 +984,14 @@
     tile.setAttribute('role', 'button');
     tile.setAttribute('aria-label', (item.relDir ? `[${item.relDir}] ` : '') + item.name);
     tile.title = (item.relDir ? `${item.relDir}/` : '') + item.name;
-    tile.style.left = cell.x + 'px';
-    tile.style.top = cell.y + 'px';
+    tile.style.transform = `translate3d(${cell.x}px, ${cell.y}px, 0)`;
     tile.style.width = cell.w + 'px';
     tile.style.height = cell.h + 'px';
 
     const mediaBox = document.createElement('div');
     mediaBox.className = 'mw-tile-media';
 
-    const fallback = document.createElement('div');
-    fallback.className = 'mw-tile-fallback';
-    fallback.innerHTML = isVideo
-      ? '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="m10 9 5 3-5 3z" fill="currentColor"/></svg>'
-      : '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="m3 17 5-5 4 4 4-6 5 7" stroke="currentColor" stroke-width="1.4"/></svg>';
+    const fallback = cloneFallbackIcon(isVideo);
 
     const img = document.createElement('img');
     img.alt = item.name;
@@ -849,73 +1007,76 @@
       mediaBox.append(badge);
     }
 
-    const caption = document.createElement('div');
-    caption.className = 'mw-tile-caption';
-    if (item.relDir) {
-      const dirSpan = document.createElement('span');
-      dirSpan.className = 'mw-tile-dir';
-      dirSpan.textContent = item.relDir;
-      caption.append(dirSpan);
-    }
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'mw-tile-name';
-    nameSpan.textContent = item.name;
-    caption.append(nameSpan);
-
-    tile.append(mediaBox, caption);
-
-    RHFilesUI.listen(tile, 'click', e => {
-      e.stopPropagation();
-      handleTileClick(e, index);
-    }, undefined, 'tileClick');
-
-    RHFilesUI.listen(tile, 'keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (state.selectMode) toggleTileSelection(index, e);
-        else openLightbox(index);
+    if (state.showCaptions) {
+      const caption = document.createElement('div');
+      caption.className = 'mw-tile-caption';
+      if (item.relDir) {
+        const dirSpan = document.createElement('span');
+        dirSpan.className = 'mw-tile-dir';
+        dirSpan.textContent = item.relDir;
+        caption.append(dirSpan);
       }
-    }, undefined, 'tileKeydown');
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'mw-tile-name';
+      nameSpan.textContent = item.name;
+      caption.append(nameSpan);
+      tile.append(mediaBox, caption);
+    } else {
+      tile.append(mediaBox);
+    }
 
-    RHFilesUI.listen(tile, 'contextmenu', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      showTileContextMenu(e.clientX, e.clientY, index);
-    }, undefined, 'tileContextMenu');
-
-    // Request thumbnail only after tile is attached (microtask) or right after append.
+    tile._img = img;
     tile._loadThumb = () => requestTileThumbnail(item, img, fallback);
     return tile;
   }
 
+  function scheduleRenderVisibleWindow() {
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      renderVisibleWindow();
+    });
+  }
+
   function renderVisibleWindow(force = false) {
-    const viewport = getOverlayEl('mw-viewport');
-    const track = getOverlayEl('mw-track');
+    const viewport = viewportEl || getOverlayEl('mw-viewport');
+    const track = trackEl || getOverlayEl('mw-track');
     if (!viewport || !track || !state.layout) return;
 
+    const viewHeight = cachedViewportHeight || viewport.clientHeight || window.innerHeight;
     const [from, to] = L.visibleWindowRange(
       state.layout,
       viewport.scrollTop,
-      viewport.clientHeight || window.innerHeight,
-      300,
+      viewHeight,
+      OVERSCAN_PX,
     );
     if (!force && from === state.from && to === state.to) return;
 
+    let removedAny = false;
     for (const [idx, node] of state.rendered) {
       if (idx < from || idx >= to) {
-        node.querySelector('img')?.removeAttribute('src');
+        node._img?.removeAttribute('src');
         node.remove();
         state.rendered.delete(idx);
+        removedAny = true;
       }
     }
+    if (removedAny) pruneThumbQueue();
 
+    const frag = document.createDocumentFragment();
+    const added = [];
     for (let i = from; i < to; i++) {
       if (state.rendered.has(i)) continue;
       const tile = createTileElement(i);
-      track.appendChild(tile);
+      frag.appendChild(tile);
       state.rendered.set(i, tile);
-      tile._loadThumb?.();
+      added.push(tile);
+    }
+    if (added.length) {
+      track.appendChild(frag);
+      for (let i = 0; i < added.length; i++) {
+        added[i]._loadThumb?.();
+      }
     }
 
     state.from = from;
@@ -1049,11 +1210,12 @@
   }
 
   function cancelHoverPreview() {
+    if (!state.hoverTimer && !state.hoverTile && !state.floatingVideo) return;
     clearTimeout(state.hoverTimer);
     state.hoverTimer = 0;
     state.hoverTile = null;
     releaseFloatingVideo();
-    const panel = getOverlayEl('mw-floating-player');
+    const panel = floatingPanelEl || getOverlayEl('mw-floating-player');
     if (panel) panel.hidden = true;
   }
 
@@ -1344,14 +1506,14 @@
 
   function autoScrollTick(ts) {
     if (!state.autoScroll.running || !state.open) return;
-    const viewport = getOverlayEl('mw-viewport');
+    const viewport = viewportEl || getOverlayEl('mw-viewport');
     if (!viewport) {
       toggleAutoScroll(false);
       return;
     }
     const dt = state.autoScroll.lastTs ? Math.min(0.1, (ts - state.autoScroll.lastTs) / 1000) : 0;
     state.autoScroll.lastTs = ts;
-    const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    const maxScroll = Math.max(0, viewport.scrollHeight - (cachedViewportHeight || viewport.clientHeight));
     if (maxScroll <= 0 || viewport.scrollTop >= maxScroll - 1) {
       toggleAutoScroll(false);
       return;

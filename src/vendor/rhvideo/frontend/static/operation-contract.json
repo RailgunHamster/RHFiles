@@ -2482,6 +2482,39 @@
       "security": []
     },
     {
+      "id": "POST /api/v1/videos/loudness/scan",
+      "operation_id": "trigger_loudness_scan_api_v1_videos_loudness_scan_post",
+      "parameters": [
+        {
+          "name": "rescan",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "Rescan"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/videos/loudness/status",
+      "operation_id": "get_loudness_status_api_v1_videos_loudness_status_get",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
       "id": "POST /api/v1/videos/reprocess-failed",
       "operation_id": "reprocess_failed_videos_api_v1_videos_reprocess_failed_post",
       "parameters": [],
@@ -2880,6 +2913,7 @@
     "applyVideoRotate",
     "applyVideoSort",
     "attachPageAudio",
+    "audioNormalizeKey",
     "backupPreferenceKeys",
     "beginStageDelete",
     "bindPicStripImage",
@@ -2897,6 +2931,7 @@
     "changeGridPage",
     "changeNovelPage",
     "changePage",
+    "clampAudioGain",
     "clampPageVolume",
     "cleanupConfirmStep",
     "cleanupEsc",
@@ -2951,6 +2986,7 @@
     "ensureSavedGridOrdersLoaded",
     "executePreviewDeleteQueue",
     "exportVideos",
+    "extractVideoIdFromUrl",
     "favClampNum",
     "favEsc",
     "favSearchInput",
@@ -3033,6 +3069,7 @@
     "highlightTimelineFrame",
     "isPicStripTouchEvent",
     "isPicStripTouchMenu",
+    "isPointOutsideMediaElement",
     "isPortraitResolution",
     "isPreviewDeleteMarked",
     "jumpGridPage",
@@ -3061,6 +3098,7 @@
     "kenburnsSeekTo",
     "kenburnsTick",
     "kenburnsUpdateProgress",
+    "loadAudioNormalizePreference",
     "loadFavoriteIds",
     "loadFavorites",
     "loadFolders",
@@ -3288,6 +3326,7 @@
     "requestStageDeletePicture",
     "requestStageDeleteVideo",
     "resetPreviewDeleteQueue",
+    "resolveVideoLoudnessGain",
     "resolveVideoUrl",
     "restackKenburns",
     "restoreGridOrder",
@@ -3328,6 +3367,7 @@
     "selectNovelTag",
     "selectPicStripImage",
     "selectedSavedGridOrder",
+    "setAudioNormalizeEnabled",
     "setFavFilter",
     "setFavoriteButtons",
     "setGlobalQueueExpanded",
@@ -3397,6 +3437,7 @@
     "toggleVideoMultiSelect",
     "toggleVideoSelect",
     "toggleWatchFolder",
+    "updateAudioNormalizeControl",
     "updateFailedRetryButton",
     "updateGridOrderControls",
     "updateGridOrderControlsV2",
@@ -3419,6 +3460,8 @@
     "updateStageDeleteModal",
     "updateTimelineLabel",
     "updateVideoBatchBar",
+    "updateVideoLoudnessMap",
+    "videoLoudnessGain",
     "watchUsageDate",
     "watchUsagePercent",
     "watchUsageTone",
@@ -3443,21 +3486,21 @@
   "sources": {
     "static/app-entry.js": "9fb0a0bc1a834b67b60887b31cad773a4c25d64cd3520165d8933204a0b3c916",
     "static/app.css": "24683023d967d310666deed8f295eeb1fd013026c90c3e7074331b71cffa0e6d",
-    "static/app.js": "80c2a83d54667d4f19d2e30296118d87a9e66abf101abb801c3558616d74839e",
+    "static/app.js": "4123d7855efd5265bb8970f71743b38e9854d1dc3e1e80d86a5cc83ace96fb15",
     "static/automation-api.js": "103a92d0fa3aace2138975f7f11bc06551c8172f698e1026711424984751915a",
     "static/config-backups.js": "b735cc033d19dc4b6d1c9892936bb52924e941c2093fd4aa3708476d4d5f1d1e",
     "static/duplicate-rules.js": "b87e670bdbb7703e68427f1ef7fe6504e752570d9039445ec23f4af67ee18150",
     "static/duplicates.js": "e7fd606cc4e574f9d6b422d02b515896f74c3310235caa06c00f3455a77108dc",
     "static/favorite-exports.js": "fce7343b2cb9aae309b15306e17cd69e899836d639ca8ded080c23e8dcf9e4e1",
     "static/host-media.css": "c857c102d48f0c944aa34518bf5c44efdaded75f948aadb7d9174cd8d1167b18",
-    "static/host-media.js": "79aa87b4a4a0d42f5a8dbe8584459b44fa2727adcff392da0c343e05cf8aa04a",
+    "static/host-media.js": "5df16f2a45f8aa82099919c48773a9b260687ac67be40262e5c8c68d16fa7959",
     "static/image-preview.js": "14d7dbd38db961f95fb053c1607fa09224fc3941ff73a2a15bbcd2aa210a5f89",
-    "static/index.html": "0ea73b23778bdc30a4f599e1f316301c9c2515bf9b6210e09f5b13daa3bebc67",
+    "static/index.html": "ca28346993fa50657ce39fe676ba5923922e8e829a6e412a8151e59f32db2807",
     "static/platform.js": "6a5f270576429bc94a0470af26b1e9cdff757d4814e3b3beed010a832bb2a5de",
     "static/search-client.js": "ff3fdd0cc04857aa4d891d893e847d2e0d542456ab06fdda2fdca3291230b024",
     "static/search-core.js": "74fc781c94054e5d6a2a3287a0e8dfb07a6e8f3c6861f70b39ca285f98a5f7e0",
     "static/search-worker.js": "2b30be628808f91f0ecbb4b73a3840083e519ffe67e2c563e2ba869d3ec32491",
-    "static/settings.js": "25ee521818488fba5362685fa9c54ff035aa655d2b9f77b9f2b917caad69babb",
+    "static/settings.js": "ec569d46558a841601e169555781612a6ef4ec3c309527e383f2db2d3b374ba7",
     "static/storage-savings.js": "a29109ca345dbc83e337ae715795467fa18032600f9876e30874b033c819b3a9",
     "static/tag-filter.js": "9394151bc4c2743d960f055286e90ca078d453a0220af42c920befc71047f685",
     "static/task-center.js": "afd25697961efcc9f984af64cff0fcc4bba666418eefec156f04cc57d3405f64"

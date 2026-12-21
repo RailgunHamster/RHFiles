@@ -165,3 +165,23 @@ test('zh.json and en.json define all media waterfall i18n keys', () => {
   }
   assert.ok(Object.keys(DENSITY_PRESETS).includes('standard'));
 });
+
+test('media-waterfall.css follows light/dark theme tokens and media-waterfall.js closes lightbox on outside clicks', () => {
+  const css = fs.readFileSync('src/css/media-waterfall.css', 'utf8');
+  assert.match(css, /\.media-waterfall-overlay\s*\{[\s\S]*background:\s*var\(--bg\)/);
+  assert.match(css, /\.media-waterfall-overlay\s*\{[\s\S]*color:\s*var\(--text\)/);
+  assert.match(css, /\.media-waterfall-overlay\s*\{[\s\S]*color-scheme:\s*light/);
+  assert.match(css, /\[data-theme="dark"\]\s+\.media-waterfall-overlay\s*\{[\s\S]*color-scheme:\s*dark/);
+  assert.match(css, /\.mw-topbar\s*\{[\s\S]*background:\s*var\(--bg-card\)/);
+  assert.match(css, /\.mw-viewport\s*\{[\s\S]*background:\s*var\(--bg\)/);
+  assert.match(css, /\.mw-tile\s*\{[\s\S]*background:\s*var\(--bg-card\)/);
+  assert.match(css, /\.mw-select\s*\{[\s\S]*color-scheme:\s*inherit/);
+
+  const js = fs.readFileSync('src/js/media-waterfall.js', 'utf8');
+  assert.match(js, /function isClickOutsideLightboxMedia\(/);
+  assert.match(js, /lbStageBackdropClick/);
+  assert.match(js, /function scheduleRenderVisibleWindow\(/);
+  assert.match(js, /translate3d\(/);
+  assert.match(js, /thumbQueue\.pop\(\)/);
+  assert.match(css, /contain:\s*layout style paint/);
+});

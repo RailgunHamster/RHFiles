@@ -1,7 +1,7 @@
 /* Settings commands submit durable backend requests; the browser only observes. */
 (() => {
     'use strict';
-    let config, opened=false, timer, controller, generation=0, lastFocus, pending, busy=false, state, signature='';
+    let config, opened=false, timer, controller, generation=0, lastFocus, pending, busy=false, state, signature='', loudnessWasRunning=false;
     const $=id=>document.getElementById(id);
     const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const active=new Set(['created','preparing','waiting','restarting','verifying']);
@@ -40,12 +40,45 @@
         if(!response.ok){const detail=await response.json().catch(()=>({}));throw Error(response.status===404?'设置接口将在本次服务更新后启用':detail.detail||'服务暂时无法连接');}
         return await response.json();
     }
-    function schedule() {clearTimeout(timer);if(opened&&!document.hidden)timer=setTimeout(refresh,active.has(state?.restart?.phase)?1500:5000);}
+    function renderLoudness(data) {
+        const status=$('loudness-scan-status'), button=$('loudness-scan-btn');
+        if(!status)return;
+        const total=Number(data?.total||0), analyzed=Number(data?.analyzed||0), pendingCount=Number(data?.pending||0), running=!!data?.running;
+        if(loudnessWasRunning&&!running&&typeof config?.onLoudnessUpdated==='function')config.onLoudnessUpdated();
+        loudnessWasRunning=running;
+        if(total===0)status.textContent='当前没有可分析的视频';
+        else if(running)status.textContent=`后台分析中：已完成 ${analyzed} / ${total}（剩余 ${pendingCount}）`;
+        else if(pendingCount>0)status.textContent=`已分析 ${analyzed} / ${total}，还有 ${pendingCount} 个视频待分析`;
+        else status.textContent=`全部 ${total} 个视频已完成响度分析`;
+        if(button)button.disabled=running||pendingCount===0;
+    }
+    async function refreshLoudness() {
+        if(!opened||!config)return;
+        try {
+            const res=await fetch(config.base+'/videos/loudness/status',{headers:{Authorization:'Bearer '+config.getToken()},cache:'no-store'});
+            if(res.ok)renderLoudness(await res.json());
+        } catch(_) {}
+    }
+    async function scanLoudness() {
+        if(!config)return;
+        const button=$('loudness-scan-btn'), status=$('loudness-scan-status');
+        if(button)button.disabled=true;
+        try {
+            const res=await fetch(config.base+'/videos/loudness/scan',{method:'POST',headers:{Authorization:'Bearer '+config.getToken()},cache:'no-store'});
+            if(!res.ok)throw Error('触发分析失败');
+            renderLoudness(await res.json());
+            schedule();
+        } catch(error) {
+            if(status)status.textContent=error.message;
+            if(button)button.disabled=false;
+        }
+    }
+    function schedule() {clearTimeout(timer);if(opened&&!document.hidden)timer=setTimeout(refresh,active.has(state?.restart?.phase)||loudnessWasRunning?1500:5000);}
     async function refresh() {
         if(!opened||busy||document.hidden)return;
         try {render(await request());}
         catch(error){if(error.name!=='AbortError'){$('settings-connection').textContent='正在重连';$('settings-connection').classList.add('is-error');$('settings-error').textContent=error.message;}}
-        finally{schedule();}
+        finally{await refreshLoudness();schedule();}
     }
     async function submit(mode) {
         if(busy)return;
@@ -79,6 +112,7 @@
             if(event.target===$('settings-modal')||button?.hasAttribute('data-settings-close'))return close();
             if(button?.dataset.restartMode)return submit(button.dataset.restartMode);
             if(button?.hasAttribute('data-restart-cancel'))return cancel();
+            if(button?.id==='loudness-scan-btn')return scanLoudness();
         });
         document.addEventListener('keydown',event=>{
             if(!opened)return;

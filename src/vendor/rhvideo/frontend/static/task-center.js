@@ -63,7 +63,7 @@
     function thumbnail(item, index, large = false) {
         const tag = large ? 'button' : 'span';
         return `<${tag} class="tc-thumbnail${large ? ' tc-detail-preview' : ''}" data-image-preview data-preview-title="${esc(item.filename)}" ${large ? `type="button" disabled aria-label="${esc('放大预览：' + item.filename)}"` : 'aria-hidden="true"'}><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
-            ${item.video_id ? `<img src="${esc(config.base + '/videos/' + encodeURIComponent(item.video_id) + '/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h317" data-rh-a-h317="${RHVideoBindings.encode([null])}" data-rh-error="h318" data-rh-a-h318="${RHVideoBindings.encode([null])}">` : ''}
+            ${item.video_id ? `<img src="${esc(config.base + '/videos/' + encodeURIComponent(item.video_id) + '/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h318" data-rh-a-h318="${RHVideoBindings.encode([null])}" data-rh-error="h319" data-rh-a-h319="${RHVideoBindings.encode([null])}">` : ''}
             ${large ? '<span class="tc-preview-hint">点击放大 ↗</span>' : `<span class="tc-item-number">${String((page-1)*25+index+1).padStart(2,'0')}</span>`}</${tag}>`;
     }
     function empty(message) { return `<div class="tc-empty"><span aria-hidden="true">◇</span><strong>${esc(message)}</strong><small>处理由后端持续执行，关闭面板不影响队列</small></div>`; }
