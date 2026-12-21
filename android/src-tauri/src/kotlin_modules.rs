@@ -188,6 +188,7 @@ pub fn plugins() -> Vec<rhfiles_modules::cordis::PluginInfo> {
                 id: id.into(),
                 state,
                 detail,
+                toggleable: false,
             });
         }
     }
@@ -209,6 +210,7 @@ pub fn plugins() -> Vec<rhfiles_modules::cordis::PluginInfo> {
                     State::Active
                 },
                 detail,
+                toggleable: false,
             });
         }
     }

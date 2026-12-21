@@ -1144,6 +1144,7 @@ function fallbackCall(cmd, args) {
     case "git_log": return [];
     case "vcs_workspace_info": return { kind:null, repo_root:null, branch:null, ahead:0, behind:0, verso_available:false };
     case "open_in_verso": return null;
+    case "set_plugin_enabled": return { scope:"app", id:args?.id||"", state:args?.enabled?"active":"disabled", detail:[], toggleable:true };
     case "create_archive": return null;
     case "create_shortcut": return null;
     case "open_new_window": window.open(location.href, '_blank'); return null;

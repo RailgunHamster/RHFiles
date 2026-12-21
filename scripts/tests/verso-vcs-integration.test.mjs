@@ -25,6 +25,104 @@ test('buildProgramOpenMenu includes Verso, Verso Diff and Verso History on Windo
     label: 'Verso',
   });
 });
+
+test('buildVersoContextMenuItem collapses Verso actions into a single parent submenu', () => {
+  const opened = [];
+  const ctx = context({
+    IS_MAC: false,
+    _lang: 'zh-CN',
+    G: { vcsWorkspaceInfo: { kind: 'git' } },
+    openInVerso: (targetPath, page) => opened.push({ targetPath, page }),
+  });
+  load(ctx, 'ops.js', ['buildVersoContextMenuItem']);
+  const item = ctx.buildVersoContextMenuItem('D:\\git\\RHFiles\\src\\js\\ops.js');
+  assert.equal(item.label, 'Verso');
+  assert.equal(item.hidden, false);
+  assert.deepEqual(
+    plain(item.submenu.map(s => s.label)),
+    ['在 Verso 中定位', '在 Verso 中审阅差异', '在 Verso 中查看历史'],
+  );
+  item.submenu[1].action();
+  assert.deepEqual(plain(opened[0]), { targetPath: 'D:\\git\\RHFiles\\src\\js\\ops.js', page: 'changes' });
+
+  const blankItem = ctx.buildVersoContextMenuItem('D:\\git\\RHFiles', { blank: true });
+  assert.equal(blankItem.label, 'Verso');
+  assert.deepEqual(
+    plain(blankItem.submenu.map(s => s.label)),
+    ['在 Verso 中打开此仓库', '在 Verso 中审阅修改', '在 Verso 中查看历史'],
+  );
+
+  ctx.G.vcsWorkspaceInfo = null;
+  assert.equal(ctx.buildVersoContextMenuItem('D:\\git\\RHFiles').hidden, true);
+});
+
+test('versoPlugin live enable/pause toggles toolbar, status bar, context submenu, Open With, and openInVerso', async () => {
+  const topBtn = { hidden: true };
+  const topLabel = { textContent: '' };
+  const statusBtn = { hidden: true };
+  const ipcCalls = [];
+  let pluginActive = true;
+  const ctx = context({
+    IS_MAC: false,
+    _lang: 'zh-CN',
+    G: { vcsWorkspaceInfo: { kind: 'git', branch: 'main' }, lastActivePane: 'left' },
+    getTab: () => ({ path: 'D:\\git\\RHFiles' }),
+    document: {
+      readyState: 'complete',
+      getElementById: id => ({
+        'btn-open-verso': topBtn,
+        'btn-open-verso-label': topLabel,
+        'status-verso-btn': statusBtn,
+      }[id] || null),
+    },
+    window: { dispatchEvent: () => {} },
+    t: k => k,
+    openWithProgramFromMenu: () => {},
+    call: async (cmd, args) => {
+      ipcCalls.push({ cmd, args });
+      if (cmd === 'plugin_catalog') {
+        return [{ scope: 'app', id: 'verso', state: pluginActive ? 'active' : 'disabled', toggleable: true, detail: [] }];
+      }
+      if (cmd === 'set_plugin_enabled') {
+        pluginActive = !!args.enabled;
+        return { scope: 'app', id: 'verso', state: pluginActive ? 'active' : 'disabled', toggleable: true, detail: [] };
+      }
+      return null;
+    },
+  });
+  load(ctx, 'git.js', ['updateVersoToolbarAndStatusUI', 'openInVerso']);
+  load(ctx, 'verso-plugin.js', ['versoPlugin']);
+  load(ctx, 'ops.js', ['buildVersoContextMenuItem', 'buildProgramOpenMenu']);
+
+  // Initially active: toolbar, status button, context submenu, and Open With entries are visible
+  await ctx.versoPlugin.syncFromCatalog();
+  ctx.updateVersoToolbarAndStatusUI(ctx.G.vcsWorkspaceInfo);
+  assert.equal(ctx.versoPlugin.isEnabled(), true);
+  assert.equal(topBtn.hidden, false);
+  assert.equal(statusBtn.hidden, false);
+  assert.equal(ctx.buildVersoContextMenuItem('D:\\git\\RHFiles\\a.js').hidden, false);
+  assert.ok(ctx.buildProgramOpenMenu('D:\\git\\RHFiles\\a.js', {}).some(i => i.label === 'Verso'));
+
+  // Pause plugin live: all Verso UI disappears and openInVerso does not invoke backend
+  await ctx.versoPlugin.setEnabled(false);
+  assert.equal(ctx.versoPlugin.isEnabled(), false);
+  assert.equal(topBtn.hidden, true);
+  assert.equal(statusBtn.hidden, true);
+  assert.equal(ctx.buildVersoContextMenuItem('D:\\git\\RHFiles\\a.js').hidden, true);
+  assert.equal(ctx.buildProgramOpenMenu('D:\\git\\RHFiles\\a.js', {}).some(i => i.label === 'Verso'), false);
+  const beforeCalls = ipcCalls.length;
+  await ctx.openInVerso('D:\\git\\RHFiles\\a.js', 'changes');
+  assert.equal(ipcCalls.length, beforeCalls);
+
+  // Resume plugin live: all Verso UI returns immediately
+  await ctx.versoPlugin.setEnabled(true);
+  assert.equal(ctx.versoPlugin.isEnabled(), true);
+  assert.equal(topBtn.hidden, false);
+  assert.equal(statusBtn.hidden, false);
+  assert.equal(ctx.buildVersoContextMenuItem('D:\\git\\RHFiles\\a.js').hidden, false);
+  await ctx.openInVerso('D:\\git\\RHFiles\\a.js', 'changes');
+  assert.equal(ipcCalls.at(-1).cmd, 'open_in_verso');
+});
 test('loadGitStatus displays branch, ahead/behind, Verso toolbar button and updates visible row badges', async () => {
   const statusEl = { textContent: '' };
   const topBtn = { hidden: true };

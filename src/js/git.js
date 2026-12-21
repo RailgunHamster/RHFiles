@@ -20,7 +20,10 @@ function updateVersoToolbarAndStatusUI(wsInfo) {
   const topBtn = document.getElementById("btn-open-verso");
   const topLabel = document.getElementById("btn-open-verso-label");
   const statusBtn = document.getElementById("status-verso-btn");
-  const inRepo = Boolean(wsInfo && wsInfo.kind);
+  const versoEnabled = typeof versoPlugin === 'object' && versoPlugin
+    ? versoPlugin.isEnabled()
+    : (typeof IS_MAC === 'undefined' ? true : !IS_MAC);
+  const inRepo = Boolean(versoEnabled && wsInfo && wsInfo.kind);
   if (topBtn) {
     topBtn.hidden = !inRepo;
     if (topLabel) {
@@ -69,6 +72,7 @@ async function loadGitStatus(path) {
   }
 }
 async function openInVerso(targetPath, page = "files") {
+  if (typeof versoPlugin === 'object' && versoPlugin && !versoPlugin.isEnabled()) return;
   const path = targetPath || (G.lastActivePane === 'right' ? G.rp?.path : getTab()?.path);
   if (!path || path === 'home://') return;
   try {

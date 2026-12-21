@@ -1828,6 +1828,39 @@ function flashAt(x, y) {
   setTimeout(() => d.remove(), 450);
 }
 
+function buildVersoContextMenuItem(targetPath, { blank = false } = {}) {
+  if (typeof versoPlugin === 'object' && versoPlugin && typeof versoPlugin.buildContextMenuItem === 'function') {
+    return versoPlugin.buildContextMenuItem(targetPath, { blank });
+  }
+  const zh = String(_lang).startsWith('zh');
+  return {
+    label: 'Verso',
+    icon: 'git-bash',
+    hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind,
+    submenu: [
+      {
+        label: blank
+          ? (zh ? '在 Verso 中打开此仓库' : 'Open Repository in Verso')
+          : (zh ? '在 Verso 中定位' : 'Open in Verso'),
+        icon: 'git-bash',
+        action: () => openInVerso(targetPath, 'files'),
+      },
+      {
+        label: blank
+          ? (zh ? '在 Verso 中审阅修改' : 'Review Changes in Verso')
+          : (zh ? '在 Verso 中审阅差异' : 'Review Diff in Verso'),
+        icon: 'code',
+        action: () => openInVerso(targetPath, 'changes'),
+      },
+      {
+        label: zh ? '在 Verso 中查看历史' : 'View History in Verso',
+        icon: 'calendar',
+        action: () => openInVerso(targetPath, 'history'),
+      },
+    ],
+  };
+}
+
 function buildProgramOpenMenu(targetPath, options) {
   const opts = options || {};
   if (IS_MAC) {
@@ -1846,9 +1879,13 @@ function buildProgramOpenMenu(targetPath, options) {
     { label: "CMD", icon: "cmd", action: () => openWithProgramFromMenu(targetPath, "cmd", "CMD") },
     { label: "PowerShell", icon: "powershell", action: () => openWithProgramFromMenu(targetPath, "powershell", "PowerShell") },
     { label: "Git Bash", icon: "git-bash", action: () => openWithProgramFromMenu(targetPath, "git_bash", "Git Bash") },
-    { label: "Verso", icon: "git-bash", action: () => openWithProgramFromMenu(targetPath, "verso", "Verso") },
-    { label: "Verso Diff", icon: "code", action: () => openWithProgramFromMenu(targetPath, "verso_changes", "Verso") },
-    { label: "Verso History", icon: "calendar", action: () => openWithProgramFromMenu(targetPath, "verso_history", "Verso") },
+    ...(typeof versoPlugin === 'object' && versoPlugin && typeof versoPlugin.buildOpenWithItems === 'function'
+      ? versoPlugin.buildOpenWithItems(targetPath)
+      : [
+          { label: "Verso", icon: "git-bash", action: () => openWithProgramFromMenu(targetPath, "verso", "Verso") },
+          { label: "Verso Diff", icon: "code", action: () => openWithProgramFromMenu(targetPath, "verso_changes", "Verso") },
+          { label: "Verso History", icon: "calendar", action: () => openWithProgramFromMenu(targetPath, "verso_history", "Verso") },
+        ]),
   ];
   if (opts.isMedia) {
     items.push({ label: "VLC", icon: "vlc", action: () => openWithProgramFromMenu(targetPath, "vlc", "VLC") });
@@ -1945,9 +1982,7 @@ function showContextMenu(x, y, isRight) {
     { label: t('ctx.convertFormat'), icon:"convert", action: () => showMediaConvertDialog(singleFile, isRight), hidden: !conversionKind },
     { label:t('ctx.generateAs'),icon:"document",submenu:[{label:'PDF',icon:'document',action:()=>showMarkdownPdfDialog(singleFile)}],hidden:IS_MAC || !singleFile || !['md','markdown'].includes(ext) },
     { label: isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer'), icon:"explorer", action: () => runContextCommand('open_in_windows_explorer', {path: sel[0].path, isDirectory: isDir}, isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer')), disabled: !singleSelection },
-    { label: String(_lang).startsWith('zh') ? '在 Verso 中定位' : 'Open in Verso', icon:"git-bash", action: () => openInVerso(singleSelection ? sel[0].path : currentPath, 'files'), hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind },
-    { label: String(_lang).startsWith('zh') ? '在 Verso 中审阅差异' : 'Review Diff in Verso', icon:"code", action: () => openInVerso(singleSelection ? sel[0].path : currentPath, 'changes'), hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind },
-    { label: String(_lang).startsWith('zh') ? '在 Verso 中查看历史' : 'View History in Verso', icon:"calendar", action: () => openInVerso(singleSelection ? sel[0].path : currentPath, 'history'), hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind },
+    buildVersoContextMenuItem(singleSelection ? sel[0].path : currentPath),
     { label: isFavoriteFolder(singleDir?.path) ? t('favorites.remove') : t('favorites.add'), icon:"star", action: () => toggleFavoriteFolder(singleDir.path, singleDir.name), hidden: !singleDir },
     { label: "-", action: null },
     { label: t('ctx.cut'), icon:"cut", shortcut:"Ctrl+X", action: () => cutSelected(isRight), disabled: !hasSelection },
@@ -2209,8 +2244,7 @@ function showBlankListContextMenu(x, y, isRight) {
     { label: '-' },
     { label: t('ctx.copyPath'), icon: 'path', action: () => copyPathFromMenu(path) },
     { label: t('ctx.openFolderInExplorer'), icon: 'explorer', action: () => runContextCommand('open_in_windows_explorer', {path, isDirectory: true}, t('ctx.openFolderInExplorer')) },
-    { label: String(_lang).startsWith('zh') ? '在 Verso 中打开此仓库' : 'Open Repository in Verso', icon: 'git-bash', action: () => openInVerso(path, 'files'), hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind },
-    { label: String(_lang).startsWith('zh') ? '在 Verso 中审阅修改' : 'Review Changes in Verso', icon: 'code', action: () => openInVerso(path, 'changes'), hidden: IS_MAC || !G.vcsWorkspaceInfo?.kind },
+    buildVersoContextMenuItem(path, { blank: true }),
     { label: t('ctx.openWith'), icon: 'window', submenu: buildProgramOpenMenu(path, {isDirectory:true, includeNewWindow:true}) },
     { label: t('ctx.openCmd'), icon: 'cmd', action: () => runContextCommand('open_terminal', {path, terminal: 'cmd'}, 'CMD') },
     { label: t('ctx.openPowerShell'), icon: 'powershell', action: () => runContextCommand('open_terminal', {path, terminal: 'powershell'}, 'PowerShell') },

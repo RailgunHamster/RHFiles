@@ -1,7 +1,11 @@
 //! RHFiles service declarations and presentation of upstream runtime diagnostics.
-use rh_cordis::{Binding, Context, Manifest, Need, Offer, Plugin, Runtime, Version, VersionReq};
+use rh_cordis::{Binding, Client, Context, Manifest, Need, Offer, Plugin, Runtime, Version, VersionReq};
 use serde::Serialize;
-use std::{collections::BTreeSet, marker::PhantomData, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    marker::PhantomData,
+    sync::{Arc, RwLock},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +24,8 @@ pub struct PluginInfo {
     pub id: String,
     pub state: State,
     pub detail: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub toggleable: bool,
 }
 
 pub struct Descriptor<'a> {
@@ -27,6 +33,7 @@ pub struct Descriptor<'a> {
     pub requires: &'a [&'a str],
     pub supported: bool,
     pub enabled: bool,
+    pub toggleable: bool,
 }
 
 impl<'a> Descriptor<'a> {
@@ -36,6 +43,7 @@ impl<'a> Descriptor<'a> {
             requires: &[],
             supported: true,
             enabled: true,
+            toggleable: false,
         }
     }
 }
@@ -59,20 +67,36 @@ impl<S: Send + Sync + 'static, F: Fn() -> Result<S, String> + Send + Sync + 'sta
     }
 }
 
+struct Inner {
+    runtime: Runtime,
+    disabled: BTreeSet<String>,
+    toggleable: BTreeSet<String>,
+    supported: HashMap<String, bool>,
+    plugins: HashMap<String, Arc<dyn Plugin>>,
+}
+
 /// Bindings are cached by IPC slot. The upstream runtime owns the service
 /// graph, activation, dependency resolution, diagnostics and call admission.
 pub struct Services<S> {
-    runtime: Runtime,
+    inner: RwLock<Inner>,
+    client: Client,
     bindings: Vec<Binding>,
-    disabled: BTreeSet<String>,
     ty: PhantomData<fn() -> S>,
 }
 impl<S> Default for Services<S> {
     fn default() -> Self {
+        let runtime = Runtime::default();
+        let client = runtime.client();
         Self {
-            runtime: Runtime::default(),
+            inner: RwLock::new(Inner {
+                runtime,
+                disabled: BTreeSet::new(),
+                toggleable: BTreeSet::new(),
+                supported: HashMap::new(),
+                plugins: HashMap::new(),
+            }),
+            client,
             bindings: Vec::new(),
-            disabled: BTreeSet::new(),
             ty: PhantomData,
         }
     }
@@ -113,20 +137,68 @@ impl<S: Send + Sync + 'static> Services<S> {
                 .capabilities
                 .insert("unavailable-on-this-platform".into());
         }
-        if d.supported && !d.enabled {
-            manifest.validate()?;
-            self.disabled.insert(d.id.into());
-        } else {
-            self.runtime
-                .mount(Arc::new(Provider { manifest, create }))?;
+        let plugin: Arc<dyn Plugin> = Arc::new(Provider { manifest, create });
+        {
+            let mut inner = self.inner.write().expect("cordis services lock poisoned");
+            inner.supported.insert(d.id.into(), d.supported);
+            if d.toggleable {
+                inner.toggleable.insert(d.id.into());
+            }
+            inner.plugins.insert(d.id.into(), plugin.clone());
+            if d.supported && !d.enabled {
+                plugin.manifest().validate()?;
+                inner.disabled.insert(d.id.into());
+            } else {
+                inner.runtime.mount(plugin)?;
+            }
         }
         let index = self.bindings.len();
         self.bindings
-            .push(self.runtime.client().bind(d.id, VersionReq::STAR));
+            .push(self.client.bind(d.id, VersionReq::STAR));
         Ok(index)
     }
+    pub fn set_toggleable(&mut self, id: &str) {
+        let mut inner = self.inner.write().expect("cordis services lock poisoned");
+        if inner.plugins.contains_key(id) {
+            inner.toggleable.insert(id.to_owned());
+        }
+    }
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<PluginInfo, String> {
+        let mut inner = self.inner.write().expect("cordis services lock poisoned");
+        if !inner.plugins.contains_key(id) {
+            return Err(format!("Unknown plugin: {id}"));
+        }
+        if !inner.toggleable.contains(id) {
+            return Err(format!("Plugin cannot be toggled: {id}"));
+        }
+        if !inner.supported.get(id).copied().unwrap_or(false) {
+            return Err(format!("Plugin is unsupported on this platform: {id}"));
+        }
+        if enabled {
+            inner.disabled.remove(id);
+            if inner.runtime.state(id).is_none() {
+                let plugin = inner
+                    .plugins
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| format!("Unknown plugin: {id}"))?;
+                inner.runtime.mount(plugin)?;
+            }
+        } else {
+            if inner.runtime.state(id).is_some() {
+                inner.runtime.unmount(id)?;
+            }
+            inner.disabled.insert(id.to_owned());
+        }
+        Ok(Self::info_for_locked(&inner, "app", id))
+    }
+    pub fn is_active(&self, id: &str) -> bool {
+        let inner = self.inner.read().expect("cordis services lock poisoned");
+        matches!(inner.runtime.state(id), Some(rh_cordis::State::Active))
+    }
     pub fn contains(&self, id: &str) -> bool {
-        self.runtime.state(id).is_some() || self.disabled.contains(id)
+        let inner = self.inner.read().expect("cordis services lock poisoned");
+        inner.runtime.state(id).is_some() || inner.disabled.contains(id)
     }
     pub fn with_service<R>(&self, slot: usize, call: impl FnOnce(&S) -> R) -> Option<R> {
         self.bindings
@@ -135,15 +207,56 @@ impl<S: Send + Sync + 'static> Services<S> {
             .ok()
     }
     pub fn with_named<R>(&self, id: &str, call: impl FnOnce(&S) -> R) -> Option<R> {
-        self.runtime
-            .client()
+        self.client
             .bind(id, VersionReq::STAR)
             .with(|provider| Ok(call(provider)))
             .ok()
     }
+    fn info_for_locked(inner: &Inner, scope: &str, id: &str) -> PluginInfo {
+        use rh_cordis::State as Upstream;
+        let toggleable = inner.toggleable.contains(id);
+        if inner.disabled.contains(id) {
+            return PluginInfo {
+                scope: scope.into(),
+                id: id.into(),
+                state: State::Disabled,
+                detail: vec![],
+                toggleable,
+            };
+        }
+        if let Some(d) = inner
+            .runtime
+            .diagnostics()
+            .into_iter()
+            .find(|d| d.manifest.id == id)
+        {
+            let (state, mut detail) = match d.state {
+                Upstream::Active => (State::Active, vec![]),
+                Upstream::Waiting(reason) => (State::Pending, vec![reason]),
+                Upstream::Unsupported(_) => (State::Unsupported, vec![]),
+                Upstream::Failed(error) => (State::Failed, vec![error]),
+            };
+            detail.extend(d.last_replacement_error);
+            return PluginInfo {
+                scope: scope.into(),
+                id: d.manifest.id,
+                state,
+                detail,
+                toggleable,
+            };
+        }
+        PluginInfo {
+            scope: scope.into(),
+            id: id.into(),
+            state: State::Unknown,
+            detail: vec![],
+            toggleable,
+        }
+    }
     pub fn snapshot(&self, scope: &str) -> Vec<PluginInfo> {
         use rh_cordis::State as Upstream;
-        let mut rows: Vec<_> = self
+        let inner = self.inner.read().expect("cordis services lock poisoned");
+        let mut rows: Vec<_> = inner
             .runtime
             .diagnostics()
             .into_iter()
@@ -155,19 +268,22 @@ impl<S: Send + Sync + 'static> Services<S> {
                     Upstream::Failed(error) => (State::Failed, vec![error]),
                 };
                 detail.extend(d.last_replacement_error);
+                let toggleable = inner.toggleable.contains(&d.manifest.id);
                 PluginInfo {
                     scope: scope.into(),
                     id: d.manifest.id,
                     state,
                     detail,
+                    toggleable,
                 }
             })
             .collect();
-        rows.extend(self.disabled.iter().map(|id| PluginInfo {
+        rows.extend(inner.disabled.iter().map(|id| PluginInfo {
             scope: scope.into(),
             id: id.clone(),
             state: State::Disabled,
             detail: vec![],
+            toggleable: inner.toggleable.contains(id),
         }));
         rows.sort_by(|a, b| a.id.cmp(&b.id));
         rows

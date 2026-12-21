@@ -12,6 +12,11 @@
   if(typeof componentUpdates!=='undefined')componentUpdates.register(api,call,()=>({source:getUpdateSource(),proxy:getUpdateProxy()}),()=>_lang,
     async()=>(await updateReadiness(false)).ready,()=>saveTabState());
   register('plugins.list',object(),async()=>[...await call('plugin_catalog',{}),...(await call('component_status',{})).plugins,...api.windowPlugins()],'read','List runtime plugin states in this application and window');
+  register('plugins.setEnabled',object({id:string,enabled:boolean},['id','enabled']),async p=>{
+    const info=await call('set_plugin_enabled',{id:p.id,enabled:p.enabled});
+    if(p.id==='verso'&&typeof versoPlugin==='object'&&versoPlugin)versoPlugin.applyState(info?.state==='active');
+    return info;
+  },'write','Enable or pause a toggleable runtime plugin');
   deviceGroupView.register(api,(command,args)=>call('device_groups',{command,args}));
   if(typeof desktopMediaViewer!=='undefined')desktopMediaViewer.register(api);
   const reject=(code,message)=>{throw new ErrorType(code,message);};
@@ -97,7 +102,7 @@
     register('vcs.tortoise.actions',object({paths},['paths']),p=>call('tortoise_actions',p),'read','List installed Tortoise clients and available actions for the selected working-copy paths.');
     register('vcs.tortoise.open',object({client:{type:'string',enum:['git','svn']},action:string,paths},['client','action','paths']),p=>call('tortoise_open',p),'external','Launch the selected native Tortoise action and return its process ID.');
   }
-  register('vcs.openInVerso',object({path:string,page:{type:'string',enum:['files','changes','history','reservations','updates']},pane}),async p=>{const {state}=target(p.pane);await call('open_in_verso',{path:p.path||state.path,page:p.page||'files'});return {opened:true};},'external');
+  register('vcs.openInVerso',object({path:string,page:{type:'string',enum:['files','changes','history','reservations','updates']},pane}),async p=>{if(typeof versoPlugin==='object'&&versoPlugin&&!versoPlugin.isEnabled())throw Error('Verso plugin is paused');const {state}=target(p.pane);await call('open_in_verso',{path:p.path||state.path,page:p.page||'files'});return {opened:true};},'external');
   register('vcs.gitPull',object({pane}),async p=>{const {state}=target(p.pane);const output=await call('git_pull',{path:state.path});await refresh();return {output};},'external');
   register('vcs.gitPush',object({pane}),async p=>{const {state}=target(p.pane);const output=await call('git_push',{path:state.path});return {output};},'external');
   register('vcs.gitCommit',object({message:string,targets:paths,pane},['message']),async p=>{const {state}=target(p.pane);const output=await call('git_commit',{path:state.path,message:p.message,targets:p.targets||[]});await refresh();return {output};},'write');

@@ -1,9 +1,82 @@
-use rhfiles_modules::Registry;
-use std::collections::BTreeMap;
+use rhfiles_modules::{cordis::PluginInfo, Registry};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 pub type Catalog = BTreeMap<String, Vec<String>>;
 
 pub struct CatalogProvider(pub Box<dyn Fn() -> Catalog + Send + Sync>);
+
+static PLUGIN_STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Default, Deserialize, Serialize)]
+struct SavedPluginStates {
+    #[serde(default)]
+    disabled: BTreeSet<String>,
+}
+
+fn plugin_state_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugin-states.json")
+}
+
+pub fn load_disabled_plugins(data_dir: &Path) -> BTreeSet<String> {
+    let path = plugin_state_path(data_dir);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return BTreeSet::new();
+    };
+    serde_json::from_str::<SavedPluginStates>(&raw)
+        .map(|s| s.disabled)
+        .unwrap_or_default()
+}
+
+fn save_disabled_plugins(data_dir: &Path, disabled: &BTreeSet<String>) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+    let path = plugin_state_path(data_dir);
+    let tmp = data_dir.join(format!("plugin-states.{}.tmp", std::process::id()));
+    let payload = serde_json::to_string_pretty(&SavedPluginStates {
+        disabled: disabled.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, payload).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).or_else(|_| {
+        let _ = std::fs::remove_file(&path);
+        std::fs::rename(&tmp, &path)
+    })
+    .map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+pub fn apply_saved_plugin_states<T: 'static>(modules: &Registry<T>, data_dir: &Path) {
+    let disabled = load_disabled_plugins(data_dir);
+    for id in disabled {
+        let _ = modules.set_plugin_enabled(&id, false);
+    }
+}
+
+pub fn set_plugin_enabled_persisted<T: 'static>(
+    modules: &Registry<T>,
+    data_dir: &Path,
+    id: &str,
+    enabled: bool,
+) -> Result<PluginInfo, String> {
+    let _guard = PLUGIN_STATE_FILE_LOCK
+        .lock()
+        .map_err(|_| "Plugin state lock poisoned".to_string())?;
+    let info = modules.set_plugin_enabled(id, enabled)?;
+    let mut disabled = load_disabled_plugins(data_dir);
+    if enabled {
+        disabled.remove(id);
+    } else {
+        disabled.insert(id.to_owned());
+    }
+    save_disabled_plugins(data_dir, &disabled)?;
+    Ok(info)
+}
 
 #[tauri::command]
 pub fn module_catalog(catalog: tauri::State<'_, CatalogProvider>) -> Catalog {
@@ -29,6 +102,7 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::feature_modules::module_catalog,
             crate::feature_modules::component_restart,
             rhfiles_modules::tauri_host::plugin_catalog,
+            rhfiles_modules::tauri_host::set_plugin_enabled,
             rhfiles_plugin_updates::host::component_status,
             rhfiles_plugin_updates::host::component_update,
             rhfiles_plugin_updates::host::component_boot_ok,
@@ -318,7 +392,6 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::vcs::git_revert,
             crate::vcs::git_log,
             crate::vcs::vcs_workspace_info,
-            crate::vcs::open_in_verso,
             crate::vcs::svn_status,
             crate::vcs::svn_info,
             crate::vcs::svn_update,
@@ -336,6 +409,10 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             #[cfg(windows)]
             crate::vcs::tortoise_open,
         ],
+        "verso" in "vcs" requires ["vcs"] => [
+            #[cfg(windows)]
+            crate::vcs::open_in_verso,
+        ],
         "window" => [
             crate::window::toggle_pip,
             crate::window::open_new_window,
@@ -349,6 +426,7 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::window::set_window_effect,
         ],
     }
+    modules.set_toggleable("verso");
     modules
 }
 
@@ -368,14 +446,49 @@ mod tests {
                 State::Unsupported
             }
         );
+        let verso = plugins.iter().find(|p| p.id == "verso").unwrap();
+        assert!(verso.toggleable);
+        assert_eq!(
+            verso.state,
+            if cfg!(windows) {
+                State::Active
+            } else {
+                State::Unsupported
+            }
+        );
         assert_eq!(
             registry.describe()["vcs"]
                 .iter()
                 .any(|name| name == "tortoise_open"),
             cfg!(windows)
         );
+        assert_eq!(
+            registry.describe()["vcs"]
+                .iter()
+                .any(|name| name == "open_in_verso"),
+            cfg!(windows)
+        );
         assert!(plugins
             .iter()
             .any(|p| p.id == "device-files" && p.state == State::Active));
+        assert!(registry.set_plugin_enabled("vcs", false).is_err());
+
+        #[cfg(windows)]
+        {
+            let paused = registry.set_plugin_enabled("verso", false).unwrap();
+            assert_eq!(paused.state, State::Disabled);
+            assert!(paused.toggleable);
+            assert!(!registry.is_plugin_enabled("verso"));
+            assert!(!registry.describe()["vcs"]
+                .iter()
+                .any(|name| name == "open_in_verso"));
+
+            let resumed = registry.set_plugin_enabled("verso", true).unwrap();
+            assert_eq!(resumed.state, State::Active);
+            assert!(registry.is_plugin_enabled("verso"));
+            assert!(registry.describe()["vcs"]
+                .iter()
+                .any(|name| name == "open_in_verso"));
+        }
     }
 }

@@ -276,6 +276,7 @@ pub fn plugins() -> Vec<PluginInfo> {
                 id: (*id).into(),
                 state,
                 detail: vec![],
+                toggleable: false,
             });
         }
     }

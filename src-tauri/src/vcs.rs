@@ -16,7 +16,6 @@ rhfiles_modules::json_ipc_commands!(VCS;
     git_revert,
     git_log,
     vcs_workspace_info,
-    open_in_verso,
     svn_status,
     svn_info,
     svn_update,
@@ -30,4 +29,4 @@ rhfiles_modules::json_ipc_commands!(VCS;
 );
 
 #[cfg(windows)]
-rhfiles_modules::json_ipc_commands!(VCS;tortoise_actions, tortoise_open);
+rhfiles_modules::json_ipc_commands!(VCS; tortoise_actions, tortoise_open, open_in_verso);

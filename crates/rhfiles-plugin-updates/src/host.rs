@@ -756,6 +756,7 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
                 id: group.clone(),
                 state: rhfiles_modules::cordis::State::Active,
                 detail: vec![],
+                toggleable: false,
             }),
     );
     plugins.extend(
@@ -766,6 +767,7 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
                 id: engine.clone(),
                 state: rhfiles_modules::cordis::State::Active,
                 detail: vec![],
+                toggleable: false,
             }),
     );
     plugins.extend(gen.native.snapshot("native-components"));
@@ -775,6 +777,7 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
             id: "desktop-runtime".into(),
             state: rhfiles_modules::cordis::State::Active,
             detail: vec![],
+            toggleable: false,
         });
     }
     let plugins = plugins

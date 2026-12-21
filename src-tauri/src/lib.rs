@@ -172,7 +172,10 @@ pub fn run() {
         eprintln!("RHFiles: WebView2 DevTools port enabled (RHFILES_CDP_PORT)");
     }
     let modules = std::sync::Arc::new(feature_modules::registry());
+    feature_modules::apply_saved_plugin_states(&modules, &profile.data_directory);
     let modules_for_catalog = modules.clone();
+    let modules_for_toggle = modules.clone();
+    let plugin_state_dir = profile.data_directory.clone();
     let components = rhfiles_plugin_updates::host::new(false);
     rhfiles_plugin_updates::host::install_assets(&mut context, components.clone());
     tauri::Builder::default()
@@ -204,7 +207,20 @@ pub fn run() {
                 let _ = app.emit("navigate-to-path", path);
             }
         }))
-        .setup(|app| {
+        .setup(move |app| {
+            let toggle_handle = app.handle().clone();
+            app.manage(rhfiles_modules::tauri_host::PluginController(Box::new(
+                move |id, enabled| {
+                    let info = feature_modules::set_plugin_enabled_persisted(
+                        &modules_for_toggle,
+                        &plugin_state_dir,
+                        id,
+                        enabled,
+                    )?;
+                    let _ = toggle_handle.emit("plugin-state-changed", &info);
+                    Ok(info)
+                },
+            )));
             #[cfg(target_os = "macos")]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             #[cfg(all(windows,any(debug_assertions,feature="rhvideo-host-trace")))]

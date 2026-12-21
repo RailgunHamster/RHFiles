@@ -142,6 +142,18 @@ impl<T: 'static> Registry<T> {
         self.protected_domains.insert(domain.to_owned());
     }
 
+    pub fn set_toggleable(&mut self, id: &str) {
+        self.providers.set_toggleable(id);
+    }
+
+    pub fn set_plugin_enabled(&self, id: &str, enabled: bool) -> Result<cordis::PluginInfo, String> {
+        self.providers.set_enabled(id, enabled)
+    }
+
+    pub fn is_plugin_enabled(&self, id: &str) -> bool {
+        self.providers.is_active(id)
+    }
+
     pub fn plugins(&self, scope: &str) -> Vec<cordis::PluginInfo> {
         self.providers.snapshot(scope)
     }

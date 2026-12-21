@@ -28,6 +28,17 @@ pub fn plugin_catalog(inspector: tauri::State<'_, PluginInspector>) -> Vec<Plugi
     (inspector.0)()
 }
 
+pub struct PluginController(pub Box<dyn Fn(&str, bool) -> Result<PluginInfo, String> + Send + Sync>);
+
+#[tauri::command]
+pub fn set_plugin_enabled(
+    id: String,
+    enabled: bool,
+    controller: tauri::State<'_, PluginController>,
+) -> Result<PluginInfo, String> {
+    (controller.0)(&id, enabled)
+}
+
 pub fn registry<R: Runtime>() -> Registry<Invoke<R>> {
     let mut registry = Registry::with_transport(Transport {
         input: |message: &Invoke<R>| match message.message.payload() {

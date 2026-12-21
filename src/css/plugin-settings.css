@@ -5,3 +5,8 @@
 .plugin-group li { display: flex; flex-direction: column; padding: 4px 0; overflow-wrap: anywhere; }
 .plugin-group li span { font-family: ui-monospace, monospace; }
 .plugin-group li small { color: var(--text-3, var(--muted)); }
+.plugin-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plugin-toggle-btn { flex: 0 0 auto; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border, var(--line)); background: var(--bg-input, var(--surface, transparent)); color: var(--text-2, var(--text)); font-size: 11px; line-height: 1.5; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+.plugin-toggle-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-light, var(--hover)); }
+.plugin-toggle-btn.is-active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border, var(--line))); color: var(--accent); background: var(--accent-light, transparent); }
+.plugin-toggle-btn:disabled { opacity: .55; cursor: wait; }
