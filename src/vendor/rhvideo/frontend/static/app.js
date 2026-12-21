@@ -4147,16 +4147,20 @@
                     url: RHVideoHost.asset('/storage/' + p.webp_path),
                     title: (p.folder_label ? '['+p.folder_label+'] ' : '') + p.original_filename,
                     info: (p.original_resolution||'?') + ' | ' + (p.original_filesize/1024/1024).toFixed(1) + 'MB',
-                    pictureId: p.id
+                    pictureId: p.id,
+                    original_format: p.original_format || ''
                 }));
                 grid.innerHTML = pageItems.map((p, i) => {
                     const mediaIndex = start + i;
                     const escapedName = (p.original_filename||'').replace(/'/g,"\\'").replace(/"/g,'&quot;');
                     const folderHtml = p.folder_label ? `<span class="folder-badge">${favEsc(p.folder_label)}</span>` : '';
-                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h283" data-rh-a-h283="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null])}">
-                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null])}">
+                    const isGif = String(p.original_format || '').toLowerCase() === 'gif' || /\.gif$/i.test(String(p.original_filename || ''));
+                    const gifBadgeHtml = isGif ? '<span class="gif-badge">GIF</span>' : '';
+                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h283" data-rh-a-h283="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null])}">
+                        ${gifBadgeHtml}
                         ${pictureStarBtnHtml(p)}
-                                                 <button class="pic-stage-delete" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                                                 <button class="pic-stage-delete" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                         <div class="overlay">
                             <div class="fname" title="${escapedName}">${folderHtml}${p.original_filename}</div>
                             <div class="time">${p.original_resolution||'?'} &bull; ${(p.original_filesize/1024/1024).toFixed(1)}MB</div>
@@ -4362,6 +4366,16 @@
             }
             if (!mixed && !videos && !st.masonry) node.innerHTML = pictureStarBtnHtml(p);
             node.prepend(image);
+            if (!p.videoId) {
+                const isGif = String(p.original_format || '').toLowerCase() === 'gif'
+                    || /\.gif$/i.test(String(p.original_filename || p.title || ''));
+                if (isGif) {
+                    const badge = document.createElement('span');
+                    badge.className = 'gif-badge';
+                    badge.textContent = 'GIF';
+                    node.appendChild(badge);
+                }
+            }
             if (p.videoId) {
                 node.classList.add('pic-strip-video-card');
                 node.dataset.playIndex = index;

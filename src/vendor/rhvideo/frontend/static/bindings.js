@@ -571,7 +571,7 @@ const handlers={"h0":function(event,__args){showDefaultTasks()
 },
 "h284":function(event,__args){this.parentElement.innerHTML='<div class=img-error>加载失败</div>'
 },
-"h285":function(event,__args){event.stopPropagation();requestStageDeletePicture((""+__rhDecode(String(__args[5]))+""))
+"h285":function(event,__args){event.stopPropagation();requestStageDeletePicture((""+__rhDecode(String(__args[6]))+""))
 },
 "h286":function(event,__args){restoreTrash((""+__rhDecode(String(__args[5]))+""),(""+__rhDecode(String(__args[6]))+""))
 },

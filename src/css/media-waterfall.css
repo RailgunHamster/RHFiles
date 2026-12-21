@@ -4,6 +4,10 @@ body.media-waterfall-open {
   overflow: hidden;
 }
 
+body.media-waterfall-open .tab-bar {
+  -webkit-app-region: no-drag;
+}
+
 .media-waterfall-overlay {
   --mw-danger: #c62828;
   --mw-danger-border: color-mix(in srgb, #dc2626 38%, var(--border));
@@ -23,6 +27,7 @@ body.media-waterfall-open {
   background: var(--bg);
   color: var(--text);
   color-scheme: light;
+  -webkit-app-region: no-drag;
   font-family: inherit;
 }
 
@@ -42,6 +47,7 @@ body.media-waterfall-open {
   padding: 9px 14px;
   background: var(--bg-card);
   border-bottom: 1px solid var(--border);
+  -webkit-app-region: no-drag;
   flex-shrink: 0;
   z-index: 5;
 }

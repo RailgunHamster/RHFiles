@@ -214,6 +214,8 @@
         .screenshot-item .pic-stage-delete { position: absolute; top: 4px; right: 4px; height: 24px; padding: 0 6px; border: none; border-radius: 4px; background: rgba(180,83,9,0.9); color: #fff; font-size: 11px; cursor: pointer; opacity: 0; transition: opacity 0.2s; z-index: 10; pointer-events: auto; }
         .screenshot-item:hover .pic-stage-delete { opacity: 1; }
         .screenshot-item .pic-stage-delete:hover { background: #92400e; }
+        .gif-badge { position: absolute; top: 6px; left: 6px; z-index: 4; padding: 2px 6px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.2; pointer-events: none; }
+        .screenshot-item .gif-badge { top: auto; bottom: 40px; }
         .img-error { display: flex; align-items: center; justify-content: center; color: #999; font-size: 0.85em; width: 100%; height: 100%; background: #f0f0f0; }
         .grid-loading { display: flex; align-items: center; justify-content: center; padding: 40px; color: #666; }
 

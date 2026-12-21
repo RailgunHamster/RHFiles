@@ -184,4 +184,6 @@ test('media-waterfall.css follows light/dark theme tokens and media-waterfall.js
   assert.match(js, /translate3d\(/);
   assert.match(js, /thumbQueue\.pop\(\)/);
   assert.match(css, /contain:\s*layout style paint/);
+  assert.match(css, /body\.media-waterfall-open\s+\.tab-bar\s*\{[\s\S]*-webkit-app-region:\s*no-drag/);
+  assert.match(css, /\.media-waterfall-overlay\s*\{[\s\S]*-webkit-app-region:\s*no-drag/);
 });
