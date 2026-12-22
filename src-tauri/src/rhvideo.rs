@@ -175,7 +175,10 @@ async fn restore_login(fresh:bool)->Result<Value,String>{
             // A network outage is not a logout. Keep the protected record for
             // a later app launch; clear only when credentials are rejected.
             let cleanup=if denied{credentials::Vault::profile().and_then(|v|v.clear()).err()}else{None};
-            let safe=error.split_once("HTTP ").and_then(|(_,tail)|tail.get(..3)).filter(|code|code.bytes().all(|b|b.is_ascii_digit())).map(|code|format!("服务器验证失败（HTTP {code}）")).unwrap_or(error);
+            let safe=error.split_once("HTTP ").and_then(|(_,tail)|tail.get(..3)).filter(|code|code.bytes().all(|b|b.is_ascii_digit())).map(|code|{
+                if denied {format!("保存的登录已失效（HTTP {code}），请重新登录")}
+                else {format!("服务器验证失败（HTTP {code}）")}
+            }).unwrap_or(error);
             if let Ok(mut status)=LOGIN_STATE.lock(){status.warning=format!("恢复登录失败：{safe}{}",cleanup.map(|e|format!("；{e}")).unwrap_or_default());}
         }
     }

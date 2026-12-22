@@ -40,14 +40,16 @@ test('Windows client edits through device links and deletes a selected directory
   await api(client,'devices.transfer',{operation:'copy',src:paste,dest:linkedDirectory});
   assert.equal(fs.readFileSync(path.join(folder,'pasted.txt'),'utf8'),'copied through directory symlink');
   assert(fs.statSync(path.join(folder,'New Folder')).isDirectory());
-  await assert.rejects(api(client,'devices.delete',{paths:[linkedDirectory],permanent:true}),/forbidden|unauthorized/);
+  await assert.rejects(api(client,'devices.delete',{paths:[linkedDirectory]}),/forbidden|unauthorized/);
+  await assert.rejects(api(client,'devices.delete',{paths:[linkedDirectory],permanent:true}),/unsupported/);
 
   await api(host,'groups.configure',{id:group,enabled:true,permissions:{write:true,delete:true}});
   await api(client,'groups.connect',{id:group,peer:device.peer,endpoint});
   const renamed = base+'/renamed-directory-link';
   const outcome = await api(client,'devices.rename',{path:linkedDirectory,newName:'renamed-directory-link'});
   assert.equal(outcome.path,renamed);
-  const deleted = await api(client,'devices.delete',{paths:[renamed],permanent:true});
+  await assert.rejects(api(client,'devices.delete',{paths:[renamed],permanent:true}),/unsupported/);
+  const deleted = await api(client,'devices.delete',{paths:[renamed]});
   assert.deepEqual(deleted.errors,[]);
   assert.deepEqual(deleted.deleted,[renamed]);
   assert.equal(fs.existsSync(path.join(root,'renamed-directory-link')),false);
