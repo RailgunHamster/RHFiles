@@ -182,6 +182,9 @@ function sortEntriesList(entries, field, asc) {
   const dir = asc ? 1 : -1;
   return [...entries].sort((a, b) => {
     if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    const aRecycle = !!(a.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(a.path)));
+    const bRecycle = !!(b.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(b.path)));
+    if (aRecycle !== bRecycle) return aRecycle ? 1 : -1;
     if (field === "name") return dir * naturalCompare(a.name.toLowerCase(), b.name.toLowerCase());
     let va, vb;
     switch (field) {
@@ -517,7 +520,7 @@ function renderDetailsLayout(list, entries, sel, isRight, tabOrPane, listId) {
       selectContextTarget(fileIdx, tabOrPane, listId, isRight);
       showContextMenu(e.clientX, e.clientY, isRight);
     },undefined,"src.js.filelist.createItemNode.d38c3f50deda");
-    row.draggable = !file.archive_entry;
+    row.draggable = !file.archive_entry && !file.is_recycle_entry && !(typeof isRecyclePath === 'function' && isRecyclePath(file.path));
     RHFilesUI.listen(row,"dragstart", e => {
       prepareFileDragSelection(row, fileIdx, sel, tabOrPane, listId, isRight);
       setRhfilesFileDragData(e.dataTransfer, [...sel].map(idx => entries[idx]?.path).filter(Boolean), isRight, row, e);
@@ -647,7 +650,7 @@ function renderCardLayout(list, entries, sel, isRight, tabOrPane, listId) {
       prepareFileDragSelection(item, i, sel, tabOrPane, listId, isRight);
       setRhfilesFileDragData(e.dataTransfer, [...sel].map(idx => entries[idx]?.path).filter(Boolean), isRight, item, e);
     },undefined,"src.js.filelist.renderCardLayout.c42bbe9889d2");
-    item.draggable = !file.archive_entry;
+    item.draggable = !file.archive_entry && !file.is_recycle_entry && !(typeof isRecyclePath === 'function' && isRecyclePath(file.path));
 
     let pathHtml = "";
     if (G.searchActive && file.path) {
@@ -695,9 +698,10 @@ function renderColumnLayout(list, entries, sel, isRight, tabOrPane, listId, curr
         item.dataset.isDir = entry.is_dir ? 'true' : 'false';
         item.dataset.columnIndex = columnIndex;
         if (rootIndex >= 0) item.dataset.index = rootIndex;
+        const isVirtualRecycle = !!(entry.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(entry.path)));
         item.innerHTML = `<span class="column-item-icon">${fileIcon(entry)}</span>
           <span class="column-item-name" title="${esc(entry.name)}">${rootIndex >= 0 ? fileNameHtmlForView(entry, rootIndex, isRight) : esc(entry.name)}</span>
-          ${entry.is_dir ? '<span class="ci-arrow">\u203a</span>' : ''}`;
+          ${entry.is_dir && !isVirtualRecycle ? '<span class="ci-arrow">\u203a</span>' : ''}`;
         observeFileThumbnail(list, item.querySelector('.column-item-icon'), entry);
         RHFilesUI.listen(item,"click", async event => {
           if (rootIndex >= 0) {
@@ -706,9 +710,9 @@ function renderColumnLayout(list, entries, sel, isRight, tabOrPane, listId, curr
             selectColumnTarget(entry, tabOrPane, listId, isRight, {state:columnState, index:columnIndex, event, column:col});
           }
           paintColumnSelection(tabOrPane, isRight);
-          if (entry.is_dir && !event.ctrlKey && !event.shiftKey && !(IS_MAC && event.metaKey)) {
+          if (entry.is_dir && !isVirtualRecycle && !event.ctrlKey && !event.shiftKey && !(IS_MAC && event.metaKey)) {
             await renderColumn(colIdx + 1, entry.path);
-          } else if (!entry.is_dir) {
+          } else if (!entry.is_dir || isVirtualRecycle) {
             [...browser.querySelectorAll('.column-col')].forEach((column, index) => {
               if (index > colIdx) column.remove();
             });
@@ -736,7 +740,7 @@ function renderColumnLayout(list, entries, sel, isRight, tabOrPane, listId, curr
             showContextMenu(event.clientX, event.clientY, isRight);
           }
         },undefined,"src.js.filelist.renderColumn.cb705f80e3fd");
-        item.draggable = !entry.archive_entry;
+        item.draggable = !entry.archive_entry && !isVirtualRecycle;
         RHFilesUI.listen(item,'dragstart', event => {
           if (rootIndex >= 0) {
             prepareFileDragSelection(item, rootIndex, sel, tabOrPane, listId, isRight);
@@ -789,7 +793,7 @@ function thumbnailCacheKey(file) {
 }
 
 function observeFileThumbnail(list, slot, file, includeVideo = false) {
-  if (!slot || file.archive_entry || !file.path || /^(?:ftp|remote):\/\//i.test(file.path)) return;
+  if (!slot || file.archive_entry || file.is_recycle_entry || !file.path || /^(?:ftp|remote|recycle):\/\//i.test(file.path)) return;
   const ext = (file.extension || '').toLowerCase();
   if (!file.is_dir && !_THUMB_IMAGE_EXT.has(ext) && !(includeVideo && _THUMB_VIDEO_EXT.has(ext))) return;
   if (file.is_dir) slot.classList.add('folder-cover-slot');
@@ -839,7 +843,7 @@ function renderThumbnailLayout(list, entries, sel, isRight, tabOrPane, listId) {
       prepareFileDragSelection(item, i, sel, tabOrPane, listId, isRight);
       setRhfilesFileDragData(e.dataTransfer, [...sel].map(idx => entries[idx]?.path).filter(Boolean), isRight, item, e);
     },undefined,"src.js.filelist.renderThumbnailLayout.c42bbe9889d2");
-    item.draggable = !file.archive_entry;
+    item.draggable = !file.archive_entry && !file.is_recycle_entry && !(typeof isRecyclePath === 'function' && isRecyclePath(file.path));
 
     const thumbBox = document.createElement("div");
     thumbBox.className = "thumb-img-box";

@@ -589,7 +589,9 @@ async function _refreshTabInBackground(tab, isRight = false) {
   }
   try {
     let entries = await withTimeout(
-      listPathEntries(tab.path, ""),
+      typeof listPathEntriesWithDeviceRecycle === 'function'
+        ? listPathEntriesWithDeviceRecycle(tab.path, "")
+        : listPathEntries(tab.path, ""),
       typeof isDevicePath==='function'&&isDevicePath(tab.path)?50000:10000,
       t('nav.folderLoadTimedOut'),
     );
@@ -991,13 +993,6 @@ function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
       const destination='/'+location.parts.slice(0,index).join('/');
       RHFilesUI.listen(item,'click',()=>RHFilesAPI.invoke('devices.open',{group:location.group,peer:location.peer,path:destination,pane:isRight?'right':'left'}).catch(error=>showNotice(String(error))),undefined,'devices.breadcrumb.'+index);bc.append(item);});
     const spacer=document.createElement('span');spacer.className='breadcrumb-spacer';RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'devices.breadcrumb.edit');bc.append(spacer);
-    if(typeof openDeviceRecycleBin==='function'){
-      const binBtn=document.createElement('button');binBtn.type='button';binBtn.className='bc-item';binBtn.textContent=t('recycle.title');
-      binBtn.title=deviceBrowser.name(location.group,location.peer)+' · '+t('recycle.title');
-      binBtn.dataset.apiAction='devices.openRecycleBin';
-      RHFilesUI.listen(binBtn,'click',e=>{e.stopPropagation();openDeviceRecycleBin(location.group,location.peer,!!isRight,e.ctrlKey||e.metaKey).catch(error=>showNotice(String(error)));},undefined,'devices.breadcrumb.recycle');
-      bc.append(binBtn);
-    }
     revealBreadcrumbTail(bc);return;
   }
   if(typeof isRecyclePath==='function'&&isRecyclePath(path)){
@@ -1472,7 +1467,9 @@ async function navigateTo(path, pushHistory) {
       if(navigationToken!==_navigationToken)return false;
     }
     let entries = await withTimeout(
-      listPathEntries(path, ""),
+      typeof listPathEntriesWithDeviceRecycle === 'function'
+        ? listPathEntriesWithDeviceRecycle(path, "")
+        : listPathEntries(path, ""),
       typeof isDevicePath==='function'&&isDevicePath(path)?50000:10000,
       t('nav.folderLoadTimedOut'),
     );

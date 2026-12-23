@@ -85,7 +85,16 @@ function _systemIconMarkup(file, size) {
   return `<span class="system-icon-host loading" data-system-icon-key="${esc(key)}" style="width:${size}px;height:${size}px">${_builtinIcon(file, true)}</span>`;
 }
 
+function _isRecycleEntry(file) {
+  return Boolean(file && (file.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(file.path))));
+}
+
+function _iconRecycleBin() {
+  return '<svg viewBox="0 0 16 16" fill="none"><path d="M3.2 4.6h9.6M6 4.6V3.1a.9.9 0 0 1 .9-.9h2.2a.9.9 0 0 1 .9.9v1.5" stroke="#5C6B7A" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.2 4.6l.65 8.2a1.1 1.1 0 0 0 1.1 1h4.1a1.1 1.1 0 0 0 1.1-1l.65-8.2H4.2z" fill="#8EA2B5" fill-opacity=".22" stroke="#5C6B7A" stroke-width="1.1" stroke-linejoin="round"/><path d="M6.7 7.1v4.2M9.3 7.1v4.2" stroke="#5C6B7A" stroke-width="1.05" stroke-linecap="round"/></svg>';
+}
+
 function fileIcon(file, forPreview) {
+  if (_isRecycleEntry(file)) return _iconRecycleBin();
   const mode = getIconMode();
   if (mode === 'system') return _systemIconSync(file, forPreview);
   if (mode === 'mixed') return _mixedIcon(file, forPreview);
@@ -347,6 +356,9 @@ function _fluentGeneric() {
 
 function bigFileIcon(file, size) {
   size = size || 48;
+  if (_isRecycleEntry(file)) {
+    return `<span class="large-file-icon" style="width:${size}px;height:${size}px">${_iconRecycleBin()}</span>`;
+  }
   const mode = getIconMode();
   if (mode === 'mixed') {
     if (!file.is_dir) {
@@ -372,6 +384,7 @@ function _useSystemForFile(file) {
 }
 
 function fileTypeLabel(file) {
+  if (_isRecycleEntry(file)) return typeof recycleText === 'function' ? recycleText('title') : t('recycle.title');
   if (file.is_dir) return t('type.fileFolder');
   const ext = file.extension.toUpperCase();
   if (!ext) return t('type.file');

@@ -125,6 +125,7 @@
       .slice()
       .sort((a, b) => {
         if (Boolean(a.isDir) !== Boolean(b.isDir)) return a.isDir ? -1 : 1;
+        if (Boolean(a.isRecycleEntry) !== Boolean(b.isRecycleEntry)) return a.isRecycleEntry ? 1 : -1;
         return (reversed ? -1 : 1) * comparator(a, b);
       });
   }

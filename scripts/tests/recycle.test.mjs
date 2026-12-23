@@ -194,3 +194,93 @@ test('Remote device Recycle Bin enforces write and delete permissions and routes
   await c.recycleDelete(false,c.pane);
   assert.equal(fsCalls.some(x=>x.action==='recycle_prepare_delete'),false);
 });
+
+test('Remote device root appends virtual Recycle Bin entry unless disabled by capabilities or inside subfolder',async()=>{
+  const group='a'.repeat(64),peer='b'.repeat(64);
+  const {createRequire}=await import('node:module');
+  const P=createRequire(import.meta.url)('../../src/js/device-paths.js');
+  const rootPath=P.make(group,peer,'/');
+  const subPath=P.make(group,peer,'/D/Projects');
+  const drives=[{name:'D',path:P.make(group,peer,'/D'),is_dir:true},{name:'C',path:P.make(group,peer,'/C'),is_dir:true}];
+  const c=context({
+    _lang:'zh',
+    RHFilesDevicePaths:P,
+    isDevicePath:p=>P.is(p),
+    listPathEntries:async()=>drives,
+    deviceBrowser:{fs:async(_action,_p)=>({recycleBinAccess:true})},
+  });
+  load(c,'recycle.js',['RECYCLE_COPY','recycleText','isRecyclePath','makeRemoteRecyclePath','isRecycleEntry','makeRemoteRecycleEntry','appendDeviceRootRecycleEntry','listPathEntriesWithDeviceRecycle']);
+
+  const withBin=c.appendDeviceRootRecycleEntry(rootPath,drives,{recycleBinAccess:true});
+  assert.equal(withBin.length,3);
+  const bin=withBin[2];
+  assert.equal(bin.name,'回收站');
+  assert.equal(bin.path,`recycle://device/${group}/${peer}`);
+  assert.equal(bin.is_dir,true);
+  assert.equal(bin.is_recycle_entry,true);
+
+  assert.equal(c.appendDeviceRootRecycleEntry(rootPath,drives,{recycleBinAccess:false}).length,2);
+  assert.equal(c.appendDeviceRootRecycleEntry(subPath,drives,{recycleBinAccess:true}).length,2);
+  assert.equal(c.appendDeviceRootRecycleEntry('C:\\Users',drives,{recycleBinAccess:true}).length,2);
+  assert.equal(c.appendDeviceRootRecycleEntry(rootPath,withBin,{recycleBinAccess:true}).length,3);
+
+  const loaded=await c.listPathEntriesWithDeviceRecycle(rootPath,'');
+  assert.equal(loaded.length,3);
+  assert.equal(loaded[2].path,`recycle://device/${group}/${peer}`);
+  const subLoaded=await c.listPathEntriesWithDeviceRecycle(subPath,'');
+  assert.equal(subLoaded.length,2);
+});
+
+test('Virtual Recycle Bin entry pins after folders, uses Recycle Bin icon, and blocks mutations',()=>{
+  const group='a'.repeat(64),peer='b'.repeat(64);
+  const bin={name:'回收站',path:`recycle://device/${group}/${peer}`,is_dir:true,is_recycle_entry:true,extension:''};
+  const folderA={name:'C',path:`rhfiles-device://${group}/${peer}/C`,is_dir:true,extension:''};
+  const folderB={name:'D',path:`rhfiles-device://${group}/${peer}/D`,is_dir:true,extension:''};
+
+  const sortCtx=context({Intl,isRecyclePath:p=>/^recycle:\/\//i.test(String(p||''))});
+  load(sortCtx,'filelist.js',['naturalCompare','sortableDateValue','sortEntriesList']);
+  assert.deepEqual(plain(sortCtx.sortEntriesList([bin,folderB,folderA],'name',true).map(e=>e.name)),['C','D','回收站']);
+  assert.deepEqual(plain(sortCtx.sortEntriesList([bin,folderB,folderA],'name',false).map(e=>e.name)),['D','C','回收站']);
+
+  let iconBackendCalls=0;
+  const iconCtx=context({
+    G:{settings:{iconMode:'system'}},
+    IS_MAC:false,
+    isRecyclePath:p=>/^recycle:\/\//i.test(String(p||'')),
+    recycleText:()=>'回收站',
+    getSystemIcon:()=>{iconBackendCalls++;return Promise.resolve(null);},
+    window:{__TAURI_INTERNALS__:{}},
+    t:k=>k,
+  });
+  load(iconCtx,'icons.js',['_isRecycleEntry','_iconRecycleBin','getIconMode','fileIcon','bigFileIcon','fileTypeLabel']);
+  const smallSvg=iconCtx.fileIcon(bin);
+  const bigSvg=iconCtx.bigFileIcon(bin,64);
+  assert.match(smallSvg,/<svg/);
+  assert.match(bigSvg,/large-file-icon/);
+  assert.equal(iconCtx.fileTypeLabel(bin),'回收站');
+  assert.equal(iconBackendCalls,0);
+
+  const notices=[];let shownMenu=null;
+  const opsCtx=context({
+    _lang:'zh',
+    G:{dualOn:false,lastActivePane:'left',rp:{path:'home://'},tabs:[]},
+    getTab:()=>({path:`rhfiles-device://${group}/${peer}/`}),
+    resolveRightPane:v=>!!v,
+    isRecyclePath:p=>/^recycle:\/\//i.test(String(p||'')),
+    recycleText:()=>'recycle',
+    showNotice:msg=>notices.push(msg),
+    removeContextMenu:()=>{},
+    getSelectedPaths:()=>[bin],
+    showMenuAt:(_x,_y,items)=>{shownMenu=items;},
+    t:k=>k,
+    rpNavigateTo:()=>{},
+    navigateTo:()=>{},
+    addTab:()=>{},
+  });
+  load(opsCtx,'ops.js',['archiveSelectionIsReadOnly','showContextMenu']);
+  assert.equal(opsCtx.archiveSelectionIsReadOnly([bin]),true);
+  assert.equal(notices.length,1);
+  opsCtx.showContextMenu(10,20,false);
+  assert.equal(shownMenu.length,2);
+  assert.deepEqual(plain(shownMenu.map(i=>i.label)),['ctx.open','ctx.newTab']);
+});

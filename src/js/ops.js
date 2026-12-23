@@ -91,6 +91,12 @@ let _deleteRequestActive = false;
 
 function archiveSelectionIsReadOnly(selection) {
   if(selection.some(file=>file.recycle_id)){showNotice(recycleText('restoreFirst'));return true;}
+  if(selection.some(file=>file.is_recycle_entry||(typeof isRecyclePath==='function'&&isRecyclePath(file.path)))){
+    showNotice(String(_lang||'').startsWith('zh')
+      ?'回收站是虚拟入口，不能复制、剪切、重命名或删除。'
+      :'Recycle Bin is a virtual entry and cannot be copied, moved, renamed, or deleted.');
+    return true;
+  }
   if (!selection.some(file => file.archive_entry)) return false;
   showNotice(t('archive.readOnly'));
   return true;
@@ -840,6 +846,11 @@ async function openFileHandler(path,file,isRight=G.lastActivePane==='right') {
 async function activateEntry(file, isRight, index) {
   if (!file) return;
   if(file.recycle_id)return recycleInspect(file,isRight?G.rp:getTab());
+  if(file.is_recycle_entry||(typeof isRecyclePath==='function'&&isRecyclePath(file.path))){
+    if(isRight)await rpNavigateTo(file.path);
+    else await navigateTo(file.path);
+    return;
+  }
   if (IS_MAC && file.is_dir && /\.app$/i.test(file.name) && !file.archive_entry) {
     await openFileHandler(file.path);
     return;
@@ -1450,6 +1461,7 @@ async function showPropertiesDialog(pathOrEntries) {
   const entries = (Array.isArray(pathOrEntries) ? pathOrEntries : [pathOrEntries]).filter(Boolean);
   if (!entries.length) return;
   if(entries.length===1&&entries[0].recycle_id)return recycleInspect(entries[0]);
+  if(entries.length===1&&(entries[0].is_recycle_entry||(typeof isRecyclePath==='function'&&isRecyclePath(entries[0].path))))return;
   if (entries.length > 1) {
     showSelectionProperties(entries);
     return;
@@ -1930,6 +1942,14 @@ function showContextMenu(x, y, isRight) {
   const sel = getSelectedPaths(isRight);
   const hasSelection = sel.length > 0;
   const singleSelection = sel.length === 1;
+  const hasVirtualRecycle = sel.some(file => file.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(file.path)));
+  if (singleSelection && hasVirtualRecycle) {
+    showMenuAt(x, y, [
+      { label: t('ctx.open'), icon: 'open', shortcut: 'Enter', action: () => isRight ? rpNavigateTo(sel[0].path) : navigateTo(sel[0].path) },
+      { label: t('ctx.newTab'), icon: 'tab', action: () => addTab(sel[0].path, isRight) },
+    ]);
+    return;
+  }
   const singleFile = singleSelection && !sel[0].is_dir ? sel[0] : null;
   const singleDir = singleSelection && sel[0].is_dir ? sel[0] : null;
   const isDir = singleSelection && sel[0].is_dir;
@@ -1985,15 +2005,15 @@ function showContextMenu(x, y, isRight) {
     buildVersoContextMenuItem(singleSelection ? sel[0].path : currentPath),
     { label: isFavoriteFolder(singleDir?.path) ? t('favorites.remove') : t('favorites.add'), icon:"star", action: () => toggleFavoriteFolder(singleDir.path, singleDir.name), hidden: !singleDir },
     { label: "-", action: null },
-    { label: t('ctx.cut'), icon:"cut", shortcut:"Ctrl+X", action: () => cutSelected(isRight), disabled: !hasSelection },
-    { label: t('ctx.copy'), icon:"copy", shortcut:"Ctrl+C", action: () => copySelected(isRight), disabled: !hasSelection },
+    { label: t('ctx.cut'), icon:"cut", shortcut:"Ctrl+X", action: () => cutSelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
+    { label: t('ctx.copy'), icon:"copy", shortcut:"Ctrl+C", action: () => copySelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
     { label: t('ctx.paste'), icon:"paste", shortcut:"Ctrl+V", action: () => paste(isRight) },
     { label: "-", action: null },
-    { label: t('ctx.rename'), icon:"rename", shortcut:"F2", action: () => renamePrompt(isRight), disabled: !singleSelection },
-    { label: t('ctx.batchRename'), icon:"batch", action: () => openBatchRename(isRight), hidden: sel.length < 2 },
-    { label: t('ctx.delete'), icon:"delete", shortcut:"Del", action: () => deleteSelected(isRight), disabled: !hasSelection },
-    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: !hasSelection, hidden: sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path)) },
-    { label: t('ctx.addTag'), icon:"tag", action: () => openTagDialog(isRight), disabled: !hasSelection },
+    { label: t('ctx.rename'), icon:"rename", shortcut:"F2", action: () => renamePrompt(isRight), disabled: !singleSelection || hasVirtualRecycle },
+    { label: t('ctx.batchRename'), icon:"batch", action: () => openBatchRename(isRight), hidden: sel.length < 2 || hasVirtualRecycle },
+    { label: t('ctx.delete'), icon:"delete", shortcut:"Del", action: () => deleteSelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
+    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: !hasSelection || hasVirtualRecycle, hidden: sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path)) },
+    { label: t('ctx.addTag'), icon:"tag", action: () => openTagDialog(isRight), disabled: !hasSelection || hasVirtualRecycle },
     { label: "-", action: null },
     { label: sel.length > 1 ? t('ctx.copyPaths', {count: sel.length}) : t('ctx.copyPath'), icon:"path", shortcut:"Ctrl+Shift+C", action: () => copySelectedPaths(isRight), disabled: !hasSelection },
     ...(!IS_MAC&&sel.some(file=>isDevicePath(file.path)||isFtpPath(file.path))?[{label:String(_lang).startsWith('zh')?'准备拖到其他应用…':'Prepare for dragging into other apps…',icon:'copy',action:()=>RHFilesAPI.invoke('files.prepareExternalDrag',{paths:sel.map(file=>file.path)}).catch(error=>showNotice(String(error)))}]:[]),
@@ -2015,13 +2035,13 @@ function showContextMenu(x, y, isRight) {
             });
         }
     }, hidden: !G.searchActive || !singleSelection },
-    { label: t('ctx.share'), icon:"windows-share", action: () => shareSelection(sel), disabled: !hasSelection },
+    { label: t('ctx.share'), icon:"windows-share", action: () => shareSelection(sel), disabled: !hasSelection || hasVirtualRecycle },
     { label: t('ctx.compress'), icon:"archive", submenu: [
       { label: "ZIP", icon:"zip", action: () => compressSelection(sel, currentPath, "zip") },
       { label: "7-Zip (.7z)", icon:"seven-zip", action: () => compressSelection(sel, currentPath, "7zip") },
       { label: "Bandizip", icon:"bandizip", action: () => compressSelection(sel, currentPath, "bandizip") },
       { label: "WinRAR (.rar)", icon:"winrar", action: () => compressSelection(sel, currentPath, "winrar") },
-    ], disabled: !hasSelection },
+    ], disabled: !hasSelection || hasVirtualRecycle },
     { label: "-", action: null },
     { label: t('ctx.newFile'), icon:"filePlus", shortcut:"Ctrl+Shift+N", action: () => showNewFileDialog(isRight) },
     { label: t('ctx.newFolder'), icon:"folderPlus", shortcut:"F7", action: () => newFolder(isRight) },
@@ -2038,7 +2058,7 @@ function showContextMenu(x, y, isRight) {
     { label: t('ctx.installCert'), icon:"certificate", action: () => runContextCommand("install_certificate", { path: sel[0].path }, t('ctx.installCert'), { successMessage: t('notice.certInstalled') }), disabled: !singleFile || !isCert, hidden: !singleFile || !isCert },
     { label: t('ctx.installFont'), icon:"font", action: () => runContextCommand("install_font", { path: sel[0].path }, t('ctx.installFont'), { successMessage: t('notice.fontInstalled') }), disabled: !singleFile || !isFont, hidden: !singleFile || !isFont },
     { label: "-", action: null, hidden: !hasSelection },
-    { label: t('ctx.properties'), icon:"properties", shortcut:"Alt+Enter", action: () => showPropertiesDialog(sel), disabled: !hasSelection },
+    { label: t('ctx.properties'), icon:"properties", shortcut:"Alt+Enter", action: () => showPropertiesDialog(sel), disabled: !hasSelection || hasVirtualRecycle },
     { label: t('ctx.permissions'), icon:"permissions", action: () => { if (singleSelection) showPermissionsDialog(sel[0].path); }, disabled: !singleSelection },
   ];
 

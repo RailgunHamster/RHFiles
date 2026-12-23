@@ -448,6 +448,16 @@ async function updatePreviewForSelection() {
   }
   const file = sel[0];
   if(file.recycle_id){_previewRequestToken++;setPreviewHeader(null);document.getElementById('preview-content').innerHTML='<div class="preview-empty">'+esc(recycleText('restoreFirst'))+'</div>';return;}
+  if(file.is_recycle_entry||(typeof isRecyclePath==='function'&&isRecyclePath(file.path))){
+    _previewRequestToken++;
+    setPreviewHeader(file);
+    const hint=String(_lang||'').startsWith('zh')?'双击打开此设备的远程回收站':'Double-click to open this device’s remote Recycle Bin';
+    document.getElementById('preview-content').innerHTML='<div style="text-align:center;padding:24px 16px;color:var(--text-3);">'+
+      '<div style="display:flex;justify-content:center;margin-bottom:8px;">'+bigFileIcon(file,48)+'</div>'+
+      '<div style="font-size:14px;color:var(--text-2);margin:4px 0;">'+esc(file.name)+'</div>'+
+      '<div style="font-size:12px;color:var(--text-4);margin-top:6px;">'+esc(hint)+'</div></div>';
+    return;
+  }
   const requestToken = ++_previewRequestToken;
   setPreviewHeader(file);
   document.getElementById("preview-content").innerHTML = `<div class="preview-empty preview-loading">${t('preview.loading')}</div>`;
@@ -778,7 +788,9 @@ async function rpNavigateTo(path, pushHistory) {
       if(navigationToken!==_rpNavigationToken||pane!==G.rp)return false;
     }
     let entries = await withTimeout(
-      listPathEntries(path, ""),
+      typeof listPathEntriesWithDeviceRecycle === 'function'
+        ? listPathEntriesWithDeviceRecycle(path, "")
+        : listPathEntries(path, ""),
       typeof isDevicePath==='function'&&isDevicePath(path)?50000:10000,
       t('nav.folderLoadTimedOut'),
     );

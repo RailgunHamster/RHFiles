@@ -59,6 +59,46 @@ function parseRecycleDevice(path){
 function makeRemoteRecyclePath(group,peer){
   return `recycle://device/${String(group).toLowerCase()}/${String(peer).toLowerCase()}`;
 }
+function isRecycleEntry(entry){
+  return Boolean(entry&&(entry.is_recycle_entry||isRecyclePath(entry.path)));
+}
+function makeRemoteRecycleEntry(group,peer){
+  return {
+    name:recycleText('title'),
+    path:makeRemoteRecyclePath(group,peer),
+    is_dir:true,
+    is_recycle_entry:true,
+    size:0,
+    size_display:'',
+    modified:'',
+    modified_ts:0,
+    created:'',
+    created_ts:0,
+    extension:'',
+  };
+}
+function appendDeviceRootRecycleEntry(path,entries,capabilities=null){
+  const list=Array.isArray(entries)?entries:[];
+  if(!(typeof isDevicePath==='function'&&isDevicePath(path)&&typeof RHFilesDevicePaths==='object'))return list;
+  let loc;
+  try{loc=RHFilesDevicePaths.parse(path);}catch{return list;}
+  if(loc.parts.length!==0)return list;
+  if(capabilities&&capabilities.recycleBinAccess===false)return list;
+  if(list.some(isRecycleEntry))return list;
+  return [...list,makeRemoteRecycleEntry(loc.group,loc.peer)];
+}
+async function listPathEntriesWithDeviceRecycle(path,filter=''){
+  let loc=null;
+  if(typeof isDevicePath==='function'&&isDevicePath(path)&&typeof RHFilesDevicePaths==='object'){
+    try{const parsed=RHFilesDevicePaths.parse(path);if(parsed.parts.length===0)loc=parsed;}catch{}
+  }
+  if(!loc)return listPathEntries(path,filter);
+  const capPromise=(typeof deviceBrowser==='object'&&typeof deviceBrowser.fs==='function')
+    ?deviceBrowser.fs('capabilities',loc.uri).catch(()=>null)
+    :Promise.resolve(null);
+  const [entries,cap]=await Promise.all([listPathEntries(path,filter),capPromise]);
+  return appendDeviceRootRecycleEntry(path,entries,cap);
+}
 function recycleLocationLabel(path){
   const remote=parseRecycleDevice(path);
   if(!remote)return recycleText('title');

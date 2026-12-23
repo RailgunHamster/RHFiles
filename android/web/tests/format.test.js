@@ -167,3 +167,14 @@ test('unchanged listing snapshots do not require a redraw', () => {
   }
   assert.equal(fmt.sameEntries(entries,[]),false);
 });
+
+test('virtual recycle entry stays pinned after regular folders in both sort directions', () => {
+  const entries = [
+    entry('回收站', true, { isRecycleEntry: true, kind: 'trash' }),
+    entry('D', true),
+    entry('C', true),
+    entry('readme.txt', false),
+  ];
+  assert.deepEqual(fmt.shapeEntries(entries, { sort: 'name' }).map((e) => e.name), ['C', 'D', '回收站', 'readme.txt']);
+  assert.deepEqual(fmt.shapeEntries(entries, { sort: 'name-desc' }).map((e) => e.name), ['D', 'C', '回收站', 'readme.txt']);
+});

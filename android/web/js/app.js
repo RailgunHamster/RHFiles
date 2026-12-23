@@ -309,12 +309,14 @@
     }
   }
   function toggleSelection(path) {
-    if(state.entries.find(e=>e.path===path)?.libraryAlbum)return;
+    const entry=state.entries.find(e=>e.path===path);
+    if(entry?.libraryAlbum||entry?.isRecycleEntry)return;
     if (state.selected.has(path)) state.selected.delete(path); else state.selected.add(path);
     paintSelection();
   }
   function startSelection(entry){
     if(entry.libraryAlbum)return ui.toast('请先打开分类，再长按选择文件');
+    if(entry.isRecycleEntry)return;
     state.selected.add(entry.path);paintSelection();
   }
   function clearSelection() { state.selected.clear(); paintSelection(); }
@@ -449,16 +451,18 @@
         if(id!==navigationId)return;
         const listing = await api.listDir({ path: route.path });
         if (id !== navigationId) return;
-        state.route.path = listing.path; state.listing = listing; state.entries = listing.entries || [];
+        const rawEntries = listing.entries || [];
+        state.route.path = listing.path; state.listing = listing;
         state.stack = androidNavStack.clean(state.stack, state.route);
         const root = rootFor(listing.path); if (root && !api.isVirtual(root.path)) state.root = root.path;
         if (listing.path?.startsWith('remote://')) {
           const rId = mobileList.remoteId(listing.path);
           const baseRoot = root?.path || (rId ? 'remote://' + rId + '/' : '');
           if (baseRoot && listing.path.replace(/\/+$/, '') === baseRoot.replace(/\/+$/, '')) {
-            deviceRootEntries.set(baseRoot, state.entries);
+            deviceRootEntries.set(baseRoot, rawEntries);
           }
         }
+        state.entries = withRemoteRootRecycle(listing.path, rawEntries);
         showList(route.scroll,position);
         androidHistory.record(state.route,state.route.boundary===listing.path?state.route.boundaryLabel:state.route.label||folderDisplayName(listing.path),rootFor(listing.path)?pathLabel(listing.path):fmt.displayPath(listing.path));
       } else if (route.screen === 'favorites') {
@@ -514,7 +518,8 @@
           const listing = route.screen === 'folder' ? await api.listDir({path:route.path})
             : await categoryPage(route);
           if (token !== navigationId || state.route !== route) continue;
-          const entries = route.screen==='library'?libraryEntries(listing.entries||[],route):listing.entries||[], changed = !fmt.sameEntries(state.entries,entries) || entries.some((e,i)=>e.count!==state.entries[i]?.count||e.cover?.path!==state.entries[i]?.cover?.path);
+          const rawEntries = listing.entries || [];
+          const entries = route.screen==='library'?libraryEntries(rawEntries,route):(typeof withRemoteRootRecycle==='function'?withRemoteRootRecycle(listing.path || route.path, rawEntries):rawEntries), changed = !fmt.sameEntries(state.entries,entries) || entries.some((e,i)=>e.count!==state.entries[i]?.count||e.cover?.path!==state.entries[i]?.cover?.path);
           state.listing = listing;
           if(state.staleError){state.staleError=null;$('list-status').textContent=currentEntries().length+' 项';}
           if (changed) {
@@ -529,6 +534,30 @@
       } while (refreshAgain);
     })();
     try { await refreshPromise; } finally { refreshPromise = null; renderShell(); }
+  }
+  function withRemoteRootRecycle(listingPath, entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!listingPath || !String(listingPath).startsWith('remote://') || !api.featuresAvailable()) return list;
+    const rId = mobileList.remoteId(listingPath);
+    const root = rootFor(listingPath);
+    const baseRoot = root?.path || (rId ? 'remote://' + rId + '/' : '');
+    const isRoot = Boolean(rId && baseRoot && listingPath.replace(/\/+$/, '') === baseRoot.replace(/\/+$/, ''));
+    const isRhfiles = root?.protocol === 'rhfiles' || mobileList.sharedDriveLetters(list).length > 0;
+    if (!isRoot || !isRhfiles || list.some(e => e.isRecycleEntry)) return list;
+    return [
+      ...list,
+      {
+        name: '回收站',
+        path: 'recycle://remote/' + rId,
+        isDir: true,
+        kind: 'trash',
+        isRecycleEntry: true,
+        remoteId: rId,
+        remoteName: root?.label || rId,
+        size: 0,
+        modifiedMs: 0,
+      },
+    ];
   }
   function currentEntries() {
     const list = fmt.shapeEntries(state.entries, { sort: currentSort(), showHidden: state.hidden });
@@ -606,14 +635,16 @@
     node.tabIndex = 0; node.setAttribute('role', 'option'); node.setAttribute('aria-label', volumeSpace ? displayName + '，' + volumeSpace.summary : displayName);
     node.classList.toggle('selected',state.selected.has(entry.path));node.setAttribute('aria-selected',String(state.selected.has(entry.path)));
     if (state.clipboard?.mode === 'cut' && state.clipboard.paths.includes(entry.path)) node.classList.add('pending-cut');
-    const thumb = ui.el('div', 'thumb'); thumb.innerHTML = ui.icon(volumeSpace ? 'storage' : entry.isDir ? 'folder' : entry.kind);
+    const thumb = ui.el('div', 'thumb'); thumb.innerHTML = ui.icon(entry.isRecycleEntry ? 'trash' : volumeSpace ? 'storage' : entry.isDir ? 'folder' : entry.kind);
     const content=ui.el('div','entry-content');node.append(content);content.append(thumb);
     if (['image','video'].includes(entry.kind)) thumbnail(thumb, entry);
     else if(entry.libraryAlbum&&['image','video'].includes(entry.cover?.kind))thumbnail(thumb,entry.cover);
-    else if(entry.isDir && !volumeSpace && state.route.screen==='folder') thumbnail(thumb,entry);
+    else if(entry.isDir && !volumeSpace && !entry.isRecycleEntry && state.route.screen==='folder') thumbnail(thumb,entry);
     if(entry.kind==='video')thumb.classList.add('video-thumb');
     const meta = ui.el('div', 'meta'); meta.append(ui.el('div', 'name', displayName));
-    if (volumeSpace) {
+    if (entry.isRecycleEntry) {
+      if (state.view !== 'grid') meta.append(ui.el('div', 'sub', '远程回收站'));
+    } else if (volumeSpace) {
       meta.append(ui.el('div', 'sub', state.view === 'grid' ? volumeSpace.compact : volumeSpace.summary));
       const meter = ui.el('div', 'entry-volume-meter');
       meter.setAttribute('aria-hidden', 'true');
@@ -629,7 +660,7 @@
     more.setAttribute('aria-label', entry.name + ' 的更多操作'); more.querySelector('span').remove();
     RHFilesUI.listen(more,'pointerdown', e => e.stopPropagation(),undefined,"android.web.js.app.buildNode.4b1e4a2e52e4");
     RHFilesUI.listen(more,'click', e => e.stopPropagation(),undefined,"android.web.js.app.buildNode.fe1bf1d4c651"); content.append(more);
-    if(!entry.libraryAlbum){
+    if(!entry.libraryAlbum && !entry.isRecycleEntry){
       const del=button('删除','trash',()=>{node.dispatchEvent(new Event('rhfiles-close-swipe',{bubbles:true}));return remove([entry.path]);},'entry-delete');
       del.setAttribute('aria-label','删除 '+displayName);del.hidden=true;del.tabIndex=-1;
       RHFilesUI.listen(del,'pointerdown',e=>e.stopPropagation(),undefined,"android.web.js.app.buildNode.da22fc9e7096");RHFilesUI.listen(del,'click',e=>e.stopPropagation(),undefined,"android.web.js.app.buildNode.7b55ecb9b2da");node.prepend(del);
@@ -682,6 +713,7 @@
   }
 
   async function activate(entry) {
+    if(entry.isRecycleEntry)return go({screen:'tool',tool:'trash',remoteId:entry.remoteId,remoteName:entry.remoteName});
     if(entry.libraryAlbum)return go({screen:'library',category:state.route.category,folder:entry.path});
     if (entry.isDir) return go(folderRoute(entry.path,favoriteLabel(entry),
       entry.parentPath || (state.route.screen==='folder' ? state.route.path : null)));
@@ -732,6 +764,7 @@
     ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, entryActions(entry), note);
   }
   function entryActions(entry){
+    if(entry.isRecycleEntry)return [action('打开回收站','trash',()=>activate(entry))];
     if(entry.libraryAlbum)return [action('查看此分类','folder',()=>activate(entry)),action('瀑布流预览此文件夹','waterfall',()=>openWaterfall(entry.path,entry.name)),action('打开实际文件夹','open',()=>go({screen:'folder',path:entry.path})),action('复制路径','copy',async()=>{await ui.copyText(copyablePath(entry.path));ui.toast('路径已复制');})];
     const remoteDownloads = api.featuresAvailable() ? androidFeatures.remoteDownloadActions([entry.path]) : [];
     return [
