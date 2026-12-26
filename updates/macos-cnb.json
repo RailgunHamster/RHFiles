@@ -1,10 +1,10 @@
 {
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RkoyMUdla1ExWkc1NmZISXFlNGpieFBzN2d2Ym90K1JieWllZmZQMlZuVlU0d3kyWTZWdzAxeFVhaWtsVC9HWkxjZGlwZkZYNjRXUjEycnJqeHFZS0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzEwNjA5CWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CmRkSmQ0NDcxems4bnhDSGlxeXIwUHpQbzVmbEszQncwWi9DVkRpS3BUWUpKa0wwbjJmaXQ5N1FWbGFCaUNqaDVjaVVhWHRYSTJTbkJxdms1V1VadkJ3PT0K",
-      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.139/RHFiles-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RklUYVRoVnRsMXdNYm5tNXNYR08zL0wyc3drZTNhZ1l1NFliekttZUZvNnYxQUR5b1NIS05YZ3B6RUYzN2V5MVRpS0MvVFNsd1VDWkgwblZIamJ0aWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjkzMDY0CWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CmVIL252NW1jQnBSdG41ZUdzWWJvOERVUXMya2dOTFIvdjBpR3BxTTI4UVlaZHhVd2kweHhZMnRLdFgyeFFMekpNeW90Ri95c3djVGxVUzhzWXJ4dkFRPT0K",
+      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.146/RHFiles-macos-arm64.app.tar.gz"
     }
   },
-  "notes": "# RHFiles macOS 0.1.139\n\n2026-12-20\n\n## 中文\n\n1. RHVideo 媒体库默认使用与网站相同的界面和操作。截图浏览、视频列表、连播、同屏、图片、小说和收藏共用一套逻辑。\n2. 媒体库设置新增自动、浏览器优先和原生优先三种播放方式，切换从下次打开视频起生效。原生播放使用 AVPlayer，解码失败时可尝试另一个引擎。\n3. 修复 Mac 在后台唤醒状态下播放带音轨视频时停在首帧的问题。播放进度停止且缓冲充足时尝试恢复系统音频时钟，保留原音轨。\n\n## English\n\n1. RHVideo now shares its interface and controls with the website across screenshots, videos, playlists, multi-video playback, pictures, novels and favorites.\n2. Choose automatic, browser-first or native-first playback. Changes take effect on the next video. Native playback uses AVPlayer and can switch engines after a decoder failure.\n3. Recover a stalled playback clock when a buffered video with audio freezes on its first frame during a background wake. The original audio track stays enabled.",
-  "version": "0.1.139"
+  "notes": "# RHFiles macOS 0.1.146\n\n2026-12-26\n\n## 中文\n\n1. 标签页、文件列表、双栏和常用设置默认使用原生界面。可在「设置 → 常规」切回兼容界面。\n2. 文件列表、界面布局和面板支持独立的 Cordis 签名热更新。首次升级需要完整安装包，后续兼容的插件更新可在下次绘制时生效。\n3. 避免切换目录或改选文件后，旧界面上的操作作用于新的选择。\n\n## English\n\n1. Tabs, file lists, split panes and common settings use the native interface by default. Switch back in Settings under General.\n2. File lists, layouts and panels support signed Cordis updates. This migration requires the full app update. Compatible plugins can then change on the next frame.\n3. Guarded against applying stale commands after a directory or selection change.",
+  "version": "0.1.146"
 }
