@@ -64,6 +64,9 @@ pub(crate) struct Capture {
     drawer_start: f32,
 }
 impl Capture {
+    fn toolbar_press(&self) -> bool {
+        !self.start.touch && self.start.button == 0 && self.hit.starts_with("toolbar:")
+    }
     pub fn waiting(&self) -> bool {
         self.mode == Mode::Pending
             && self.start.touch
@@ -323,6 +326,15 @@ impl Engine {
     fn moved(&mut self, c: &mut Capture, e: &Input) {
         let dx = e.x - c.start.x;
         let dy = e.y - c.start.y;
+        // A mouse can still be moving when the button goes down. Keep a
+        // toolbar press armed only while it stays on the original command.
+        if c.mode == Mode::Pending && c.toolbar_press() {
+            if !self.hit(e.x, e.y).is_some_and(|h| h.id == c.hit) {
+                c.mode = Mode::Done;
+            }
+            c.last = e.clone();
+            return;
+        }
         let was_pending = c.mode == Mode::Pending;
         if c.mode == Mode::Pending && dx.hypot(dy) > if e.touch { 9. } else { 5. } {
             c.mode = if self.model.phone
@@ -390,8 +402,9 @@ impl Engine {
         match c.mode {
             Mode::Pending
                 if c.hit == over
-                    && (e.x - c.start.x).hypot(e.y - c.start.y)
-                        <= if e.touch { 10. } else { 6. } =>
+                    && (c.toolbar_press()
+                        || (e.x - c.start.x).hypot(e.y - c.start.y)
+                            <= if e.touch { 10. } else { 6. }) =>
             {
                 self.trigger(over, e, c.pane)
             }
@@ -550,6 +563,42 @@ mod tests {
             time,
             touch: true,
             ..Default::default()
+        }
+    }
+    #[test]
+    fn mouse_press_can_move_inside_one_toolbar_button() {
+        for (moves, release, touch, clicks) in [
+            (vec![12.], 14., false, 1),
+            (vec![], 14., false, 1),
+            (vec![12.], 35., false, 0),
+            (vec![35.], 14., false, 0),
+            (vec![17.], 17., true, 0),
+        ] {
+            let mut engine = Engine::default();
+            engine.model.panes.push(Default::default());
+            for (x, id) in [(0., "toolbar:settings"), (30., "toolbar:preview")] {
+                engine.hits.push(Hit {
+                    id: id.into(),
+                    rect: rect(x, 0., 30., 30.),
+                });
+            }
+            let pointer = |kind: &str, x| Input {
+                kind: kind.into(),
+                x,
+                y: 15.,
+                touch,
+                ..Default::default()
+            };
+            engine.process(pointer("down", 4.));
+            for x in moves {
+                engine.process(pointer("move", x));
+            }
+            engine.process(pointer("up", release));
+            assert_eq!(engine.actions.len(), clicks);
+            if clicks == 1 {
+                assert_eq!(engine.actions[0].id, "toolbar:settings");
+                assert_eq!(engine.actions[0].kind, "click");
+            }
         }
     }
     #[test]

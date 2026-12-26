@@ -223,6 +223,18 @@ pub fn package(
 pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or("Missing parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    // tempfile uses MoveFileExW directly. Rust's standard library enables
+    // extended paths for fs::write, but not for this last atomic rename.
+    #[cfg(windows)]
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    }
+    .canonicalize()
+    .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let path = parent.join(path.file_name().ok_or("Missing file name")?);
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     tmp.write_all(bytes)
         .and_then(|_| tmp.as_file().sync_all())
@@ -409,4 +421,17 @@ impl Store {
     pub fn clear_boot_attempt(&self) {
         let _ = fs::remove_file(self.boot_attempt_path());
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn publish_plugin_in_deep_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("r".repeat(80)).join("s".repeat(128));
+    let path = repo.join(format!("{}.rhp", "c".repeat(64)));
+    assert!(path.as_os_str().len() >= 260);
+    write_file(&path, b"first").unwrap();
+    write_file(&path, b"second").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+    assert_eq!(fs::read_dir(&repo).unwrap().count(), 1);
 }

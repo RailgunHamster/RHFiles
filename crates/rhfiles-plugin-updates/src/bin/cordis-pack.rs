@@ -149,6 +149,10 @@ fn requires_shell(platform: &str, path: &str) -> bool {
     let android = platform == "android";
     let root = if android { "android/web/" } else { "src/" };
     if let Some(relative) = path.strip_prefix(root) {
+        // Node's browser fixtures are run from the checkout, never by the APK.
+        if android && relative.starts_with("tests/") && relative.ends_with(".mjs") {
+            return false;
+        }
         return rhfiles_plugin_updates::layout::owner(relative).is_none();
     }
     if component_binary(platform, path).is_some() {
@@ -195,6 +199,14 @@ mod tests {
         ));
         assert!(!requires_shell("macos", "src/js/file-viewer-window.js"));
         assert!(!requires_shell("android", "android/web/js/updates.js"));
+        assert!(!requires_shell(
+            "android",
+            "android/web/tests/native-workspace-check.mjs"
+        ));
+        assert!(requires_shell(
+            "android",
+            "android/gradle/app/src/main/java/WorkspaceTexture.kt"
+        ));
         assert_eq!(
             component_binary("windows", "crates/rhfiles-directory-plugin/encoder/src/lib.rs")
                 .as_deref(),

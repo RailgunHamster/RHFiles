@@ -49,5 +49,5 @@ test('native-only generations repaint the workspace, mixed updates still ask for
   changed=['native-x64-ui-files','workspace-bridge'];
   await api.invoke('plugins.update.apply',{revision});
   assert.equal((await api.invoke('plugins.update.activate')).reloading,true);
-  assert.deepEqual(navigate,['https://tauri.localhost/index.html']);
+  assert.deepEqual(navigate,['https://tauri.localhost/index.html?rhfiles-revision='+revision]);
 });

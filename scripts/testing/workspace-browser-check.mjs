@@ -50,7 +50,7 @@ try{
   });
   await page.goto(fixture.url);
   await page.waitForFunction(()=>window.RHWorkspace,{},{timeout:12000});
-  await page.waitForTimeout(470);
+  await page.waitForFunction(()=>RHWorkspace.active()&&RHWorkspace.state().frames>0,null,{timeout:14000});
   await renderer.capture('fixture-desktop');
   const geometry=await page.evaluate(async()=>{
     const hits=await RHWorkspace.inspect();
@@ -112,7 +112,12 @@ try{
   await settle(()=>RHWorkspace.active());
   await page.evaluate(()=>{G.clipboard=null;RHWorkspace.invalidate();});
   console.log('PASS multi-file clipboard, delete prompt and rename');
-  await click('toolbar:settings');
+  // Press while moving, releasing on the same button after a 10 px move.
+  const gear=await page.evaluate(async()=>(await RHWorkspace.inspect()).find(h=>h.id==='toolbar:settings').rect);
+  await page.mouse.move(gear.x+5,gear.y+gear.h/2);
+  await page.mouse.down();
+  await page.mouse.move(gear.x+15,gear.y+gear.h/2);
+  await page.mouse.up();
   await settle(()=>document.getElementById('settings-dialog').getClientRects().length>0);
   await page.evaluate(()=>switchSettingsSection('general',false));
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='settings-section:plugins'));

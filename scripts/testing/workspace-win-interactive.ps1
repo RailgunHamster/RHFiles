@@ -8,7 +8,7 @@ $exe = Join-Path $directoryPath 'RHFiles.exe'
 foreach ($file in 'RHFiles.exe','cordis\rhfiles_tauri_lib.dll','cordis\rhfiles_ui_desktop.dll','cordis\rhfiles_ui_files.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $directoryPath $file) -PathType Leaf)) {throw "Missing release component $file"}
 }
-$root = Join-Path ([IO.Path]::GetTempPath()) ('RHFiles-Input-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetTempPath()) ('rh-' + [IO.Path]::GetRandomFileName())
 $fixture = Join-Path $root 'Workspace'
 foreach ($sub in 'Roaming','Local','Workspace\A-Sample','Workspace\B-Folder'){
     [void][IO.Directory]::CreateDirectory((Join-Path $root $sub))
