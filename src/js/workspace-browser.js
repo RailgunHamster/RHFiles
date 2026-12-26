@@ -51,10 +51,11 @@ const desktopWorkspaceBrowser = (() => {
     const pane=paneAt(i);
     return pane?.entries?.[displayOrder(pane,pane.entries,epoch(pane,i)).original(j)];
   }
-  function sidebar(bind){
+  function sidebar(bind,labels){
+    const handles=new Set();
     const out=[];
     const side=$('sidebar');
-    for(const node of side.querySelectorAll('.sidebar-mode-btn,.sidebar-heading,.tree-row,.sidebar-item,.drive-item,.sidebar-empty,#device-group-refresh-status')){
+    for(const node of side.querySelectorAll('.sidebar-mode-btn,.sidebar-heading,.tree-row,.sidebar-item,.drive-item,.sidebar-empty,#device-group-refresh-status,#device-group-locations > .settings-card-description,.favorite-empty,#tag-list>div:only-child,#recent-list>div:only-child:not(.sidebar-item),.tag-pill')){
       if(!visible(node))continue;
       const group=node.matches('.sidebar-heading');
       const section=node.closest('.sidebar-section')?.id;
@@ -69,12 +70,19 @@ const desktopWorkspaceBrowser = (() => {
         (node.matches('.sidebar-mode-btn')?'list':'folderLine');
       const button=group?node.querySelector('button'):node.querySelector('.tree-arrow');
       const k=out.length;
-      const id=bind('side:'+k,node);
+      const mode=node.matches('.sidebar-mode-btn');
+      const note=node.matches('.sidebar-empty,#device-group-refresh-status,#device-group-locations>.settings-card-description,.favorite-empty,#tag-list>div,#recent-list>div:only-child:not(.sidebar-item)');
+      const id=bind((mode?'side-mode:':note?'side-note:':node.matches('.sidebar-child-action')?'side-child:':'side:')+k,node);
+      const handle=node.closest('.sidebar-sortable-section')?.querySelector(':scope > .sidebar-group-grip');
+      if(handle&&!handles.has(handle)){
+        handles.add(handle);
+        labels['grip-'+id]=bind('side:grip:'+k,handle);
+      }
       const aux=visible(button)?bind('side-aux:'+k,button):'';
       let depth=0;
       for(let el=node.parentElement;el&&el!==side;el=el.parentElement)if(el.matches('.sidebar-device-tools,.tree-children'))depth++;
-      out.push({id,title,group,icon:group?'':type,aux,indent:depth,sub:trim(node.querySelector('.drive-space,.drive-free,.drive-usage,.drive-detail')?.textContent),
-        color:type==='starFill'?'gold':'',disabled:node.disabled===true||node.matches('.sidebar-empty'),
+      out.push({id,title,group,icon:group||note||mode?'':RHWorkspaceRuntime.glyph(node,type),aux,indent:depth,sub:trim(node.querySelector('.drive-space,.drive-free,.drive-usage,.drive-detail')?.textContent),
+        color:type==='starFill'?'gold':'',disabled:node.disabled===true||note,
         selected:node.matches('.selected,.active,.tree-current')});
     }
     return out;
@@ -137,6 +145,7 @@ const desktopWorkspaceBrowser = (() => {
       cards:path==='home://'?home(bind):[]};
     if(trash){
       model.layout='recycle';
+      model.rowHeight=43;
       model.sort=trash.sort;model.desc=trash.descending;
       model.empty=trim(list.querySelector('.recycle-empty-state h2')?.textContent)||recycleText('emptyTitle');
       model.commands=[];
@@ -145,7 +154,7 @@ const desktopWorkspaceBrowser = (() => {
         const key=el.dataset.recycleControl;
         if(!visible(el)||!['restore','keep','restore-all','empty','remove','all','search','sort','direction','system','refresh','back-device'].includes(key))continue;
         const label=key==='all'?recycleText('all'):key==='search'?el.value||el.placeholder:key==='sort'?el.selectedOptions[0]?.text:el.textContent;
-        model.commands.push({id:'trash:'+i+':'+key,title:trim(label),icon:icons[key]||'',selected:!!el.checked,
+        model.commands.push({id:'trash:'+i+':'+key,title:trim(label),icon:RHWorkspaceRuntime.glyph(el,icons[key]||''),selected:!!el.checked,
           color:key==='empty'||key==='remove'?'danger':'',disabled:!!el.disabled});
       }
     }
@@ -191,14 +200,28 @@ const desktopWorkspaceBrowser = (() => {
     const reveal=state._workspaceReveal;
     if(Number.isInteger(reveal)){model.reveal=Math.max(0,order.view(reveal));delete state._workspaceReveal;}
     const current=()=>state===paneAt(i)&&tab===tabAt(i)&&path===String(state.path||'')&&token===epoch(state,i);
+    const mode=getIconMode();
+    const graphics=new Map(),systemRows=new Map();
     function row(file,index){
       const folder=!!file.is_dir;
       const kind=icon(file.name,folder);
       const media=folder||kind==='image'||kind==='video';
-      const thumb=media&&['cards','thumbnails'].includes(model.layout)&&!state.archivePath&&
+      let thumb=media&&['cards','thumbnails'].includes(model.layout)&&!state.archivePath&&
         !file.is_recycle_entry?'f:'+token+':'+index:'';
+      if(!thumb&&!trash){
+        const system=mode==='system'||(mode==='mixed'&&(IS_MAC&&folder&&/\.app$/i.test(file.name)||!folder&&!_preferBuiltinOverSystem(file)));
+        if(system&&!state.archivePath&&!file.is_recycle_entry){
+          const key=systemIconCacheKey(file,16);
+          if(!systemRows.has(key))systemRows.set(key,index);
+          thumb='system:'+token+':'+systemRows.get(key)+':'+mode;
+        }else{
+          const svg=mode==='fluent'?_fluentIcon(file,false):_builtinIcon(file,false);
+          if(!graphics.has(svg))graphics.set(svg,RHWorkspaceRuntime.glyph(svg,kind));
+          const id=graphics.get(svg);if(id.startsWith('glyph:'))thumb=id;
+        }
+      }
       const size=String(file.size_display||(folder?'':fmtSize(file.size||0)));
-      const modified=trash?(file.modified_ts?new Date(file.modified_ts).toLocaleString(_lang==='zh'?'zh-CN':_lang):'—'):formatFileDate(file.modified_ts,file.modified)||'';
+      const modified=trash?(file.modified_ts?new Date(file.modified_ts).toLocaleString(_lang==='zh'?'zh-CN':_lang,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'):formatFileDate(file.modified_ts,file.modified)||'';
       return {index,name:String(file.name),kind:String(fileTypeLabel(file)||''),folder,icon:kind,thumb,size,
         created:String(formatFileDate(file.created_ts,file.created)||''),modified:String(modified),
         detail:trash?String(file.original_path||'').replace(/[\\/][^\\/]*$/,''):folder?String(modified):[size,modified].filter(Boolean).join(' · '),selected:sel.has(order.original(index)),
@@ -208,6 +231,12 @@ const desktopWorkspaceBrowser = (() => {
     async function image(key){
       const index=Number(key.split(':')[2]),file=entries[order.original(index)];
       if(!current()||!file)return '';
+      if(key.startsWith('system:')){
+        const data=await getSystemIcon(file,16);
+        if(data)return data;
+        const glyph=RHWorkspaceRuntime.glyph(_builtinIcon(file,false),'file');
+        return RHWorkspaceRuntime.glyphImage(glyph);
+      }
       const cacheKey=thumbnailCacheKey(file);
       if(_thumbCache.has(cacheKey))return _thumbCache.get(cacheKey);
       const result=await readListThumbnail({file,path:file.path,containers:[list]});
@@ -269,6 +298,14 @@ const desktopWorkspaceBrowser = (() => {
         return displayChoice(node,a);
       }
       if(trash){
+        if(what==='trash-check'){
+          if(a.kind!=='click'||recycleBusy||trash.loading||!sameSelection())return;
+          const index=Number(key);
+          if(!entries[index])return;
+          const next=new Set(chosen);if(!next.delete(index))next.add(index);
+          select([...next],index,index);
+          return;
+        }
         if(what==='trash'){
           const element=recycleControl(recycleRoot(state),key);
           if(!element||element.disabled||a.kind!=='click')return;

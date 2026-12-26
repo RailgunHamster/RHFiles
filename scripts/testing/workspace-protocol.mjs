@@ -27,10 +27,25 @@ export function runProtocol(){
   const send=message=>new Promise((resolve,reject)=>{
     queue.push({resolve,reject});child.stdin.write(JSON.stringify(message)+'\n');
   });
+  let fixturePage;
   return {
-    send,capture:name=>send({capture:name}),
+    send,async reference(name){
+      if(!/^fixture-[a-z0-9-]+$/.test(name))throw Error("Invalid fixture name");
+      // In the isolated protocol fixture the WebView and GPU outputs are separate.
+      // Capture the two surfaces without navigating or replaying the action.
+      if(process.env.RHFILES_WORKSPACE_COMPARE==='1'&&fixturePage){
+        await fixturePage.evaluate(()=>document.fonts.ready.then(()=>null));
+        await fixturePage.waitForTimeout(320);
+        await fixturePage.screenshot({path:path.join(workspaceArtifacts,name+'-reference.png')});
+      }
+    },
+    async capture(name){
+      await this.reference(name);
+      return send({capture:name});
+    },
     close:async()=>{child.stdin.end();const code=await closed;if(code!==0)throw Error('Workspace exited '+code);},
     async bind(page){
+      fixturePage=page;
       await page.exposeFunction('workspaceTestTransport',send);
       await page.addInitScript(()=>{
         // IPC is local to the application page. Avoid mistaking an iframe

@@ -10,7 +10,7 @@ fn tabs(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
     let widths: Vec<_> = p
         .tabs
         .iter()
-        .map(|tab| (advance(&tab.title, 12.5) + 52.).clamp(96., 310.))
+        .map(|tab| (advance(&tab.title, 12.) + 58.).clamp(96., 310.))
         .collect();
     let total: f32 = widths.iter().map(|x| x + 4.).sum();
     let factor = (available / total).min(1.);
@@ -30,32 +30,28 @@ fn tabs(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
         if x + w > b.right() - 34. && shown > 0 {
             break;
         }
-        let a = rect(x, b.y + 7., w, b.h);
+        let a = rect(x, b.y + 8., w, b.h - 12.);
         s.round(a, 9., if tab.selected { "card" } else { "soft" }, "border");
         if tab.selected {
-            s.round(a.inner(2., 1., w - 4., 3.), 2., "accent", "")
+            s.round(a.inner(2., 0., w - 4., 2.), 2., "accent", "")
         }
         s.hit(a, &tab.id, 8.);
         let c = if tab.selected { "text" } else { "muted" };
         let mut left = 13.;
         if !tab.icon.is_empty() {
-            s.icon(
-                a.inner(left, 0., 13., b.h - 7.).square(13.),
-                &tab.icon,
-                "accent",
-            );
+            s.icon(a.inner(left, 0., 13., a.h).square(13.), &tab.icon, "accent");
             left += 17.;
         }
         s.text(
-            a.inner(left, 1., w - left - 28., b.h - 7.),
+            a.inner(left, 0., w - left - 28., a.h),
             &tab.title,
-            12.5,
+            12.,
             c,
             -1,
-            tab.selected,
+            false,
         );
         if !tab.aux.is_empty() {
-            let close = a.inner(w - 26., 8., 19., 19.);
+            let close = a.inner(w - 31., 5., 20., 20.);
             s.hit(close, &tab.aux, 4.);
             s.icon(close.square(11.), "close", "dim");
         }
@@ -68,7 +64,7 @@ fn tabs(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
         s.icon(more.square(16.), "more", "sub");
         x = x.min(more.x - 28.)
     }
-    let new_tab = rect(x, b.y + 10., 27., 28.);
+    let new_tab = rect(x + 4., b.y + 7., 27., 28.);
     s.hit(new_tab, format!("newtab:{i}"), 6.);
     s.icon(new_tab.square(15.), "plus", "muted");
     s.end_clip();
@@ -76,23 +72,23 @@ fn tabs(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
 
 fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
     s.fill(b, "card");
-    let nav_width = if b.w >= 490. { 128. } else { 96. };
-    let nav = b.inner(10., 6., nav_width, 34.);
+    let nav_width = if b.w >= 490. { 129. } else { 96. };
+    let nav = b.inner(10., 3., nav_width, 36.);
     s.round(nav, 9., "soft", "divider");
     let bw = (nav.w - 6.) / 4.;
     for (j, k) in ["back", "forward", "up", "home"].iter().enumerate() {
-        let a = nav.inner(3. + j as f32 * bw, 2., bw, 30.);
+        let a = nav.inner(3. + j as f32 * bw, 3., bw, 30.);
         s.hit(a, format!("nav:{i}:{k}"), 5.);
         s.icon(a.square(14.), k, "sub");
     }
     let sw = if search {
-        (b.w * 0.265).clamp(160., 360.)
+        (b.w * 0.275).clamp(160., 360.)
     } else {
         0.
     };
     let address = rect(
         nav.right() + 8.,
-        nav.y,
+        nav.y + 1.,
         b.right() - nav.right() - 18. - sw - if search { 8. } else { 0. },
         34.,
     );
@@ -138,12 +134,24 @@ fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
         if m.favorite { "gold" } else { "muted" },
     );
     if search {
-        let a = rect(address.right() + 8., nav.y, sw, 34.);
+        let a = rect(address.right() + 8., address.y, sw, 34.);
         s.round(a, 8., "input", "border");
         s.hit(a, "search", -1.);
         s.icon(a.inner(8., 0., 14., 34.).square(14.), "search", "dim");
+        let mut reserve = 119.;
+        if let Some(chip) = m
+            .labels
+            .get("searchEngine")
+            .filter(|v| !v.is_empty() && a.w > 270.)
+        {
+            let w = (advance(chip, 11.) + 14.).min(a.w * 0.38);
+            let tag = a.inner(a.w - 89. - w, 7., w, 20.);
+            s.round(tag, 10., "soft", "");
+            s.center(tag, chip, 11., "sub");
+            reserve += w + 4.;
+        }
         s.left(
-            a.inner(29., 0., a.w - 114., 34.),
+            a.inner(29., 0., a.w - reserve, 34.),
             if m.search.is_empty() {
                 &m.search_hint
             } else {
@@ -153,16 +161,20 @@ fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
             if m.search.is_empty() { "dim" } else { "text" },
         );
         for (j, k) in ["scope", "mode", "help"].iter().enumerate() {
-            let bt = a.inner(a.w - 82. + j as f32 * 26., 4., 25., 26.);
+            let bt = a.inner(a.w - 84. + j as f32 * 27., 6., 22., 22.);
             s.hit(bt, format!("search:{k}"), 5.);
+            if m.labels.contains_key(&format!("active-{k}")) {
+                s.round(bt, 6., "selected", "");
+            }
+            let value = m.labels.get(&format!("search-{k}")).map(String::as_str);
             if *k == "mode" {
-                s.center(bt, "Ab", 11., "sub")
+                s.center(bt, value.unwrap_or("Ab"), 10., "sub");
             } else {
                 s.icon(
-                    bt.square(13.),
-                    if *k == "scope" { "folderLine" } else { "help" },
+                    bt.square(12.),
+                    value.unwrap_or(if *k == "scope" { "folderLine" } else { "help" }),
                     "muted",
-                )
+                );
             }
         }
     }
@@ -171,126 +183,248 @@ fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
 
 fn toolbar(s: &mut Scene, b: Bounds, m: &Model) {
     s.fill(b, "card");
-    let mut end = b.right() - 9.;
-    for t in m.tools.iter().rev() {
-        end -= 31.;
-        let r = rect(end, b.y + 5., 30., 31.);
-        if t.id.starts_with("layout:") {
-            s.round(r, 6., "soft", "")
-        }
-        s.button(r, t, false);
+    let mut end = b.right() - 10.;
+    for t in m
+        .tools
+        .iter()
+        .rev()
+        .filter(|t| !t.id.starts_with("layout:"))
+    {
+        s.button(rect(end - 30., b.cy() - 15., 30., 30.), t, false);
+        end -= 33.;
     }
+    let count = m
+        .tools
+        .iter()
+        .filter(|t| t.id.starts_with("layout:"))
+        .count();
+    if count > 0 {
+        s.fill(rect(end - 5., b.cy() - 10., 1., 20.), "divider");
+        let w = 28. * count as f32 + 5.;
+        end -= w + 12.;
+        s.round(rect(end, b.cy() - 16., w, 32.), 9., "soft", "divider");
+        for (j, t) in m
+            .tools
+            .iter()
+            .filter(|t| t.id.starts_with("layout:"))
+            .enumerate()
+        {
+            s.button(
+                rect(end + 3. + j as f32 * 28., b.cy() - 13.5, 27., 27.),
+                t,
+                false,
+            );
+        }
+    }
+    let sep = |c: &Command| matches!(c.id.as_str(), "toolbar:cut" | "toolbar:sort");
+    let selection = m.labels.get("selection").filter(|v| !v.is_empty());
+    let selection_w = selection.map_or(0., |v| advance(v, 11.5) + 24.);
     let captions = m
         .toolbar
         .iter()
-        .map(|c| advance(&c.title, 12.5) + 45.)
+        .map(|c| advance(&c.title, 12.) + 43. + if sep(c) { 12. } else { 0. })
         .sum::<f32>()
-        < end - b.x - 10.;
-    let mut x = b.x + 9.;
-    let mut overflow = false;
+        < end - b.x - 10. - selection_w;
+    let mut x = b.x + 10.;
     for c in &m.toolbar {
         let w = if captions {
-            advance(&c.title, 12.5) + 40.
+            advance(&c.title, 12.) + 40.
         } else {
             30.
         };
-        if x + w > end - 31. {
-            overflow = true;
+        if x + w + if sep(c) { 12. } else { 0. } > end - 31. {
+            let a = rect(x.min(end - 30.), b.cy() - 15., 29., 30.);
+            s.hit(a, "toolbar-more", 6.);
+            s.icon(a.square(15.), "more", "sub");
             break;
         }
-        let a = rect(x, b.y + 5., w, 31.);
+        if captions && c.id == "toolbar:cut" && selection.is_some() {
+            let pill = rect(x, b.cy() - 12., selection_w - 4., 24.);
+            s.round(pill, 12., "selected", "accentSoft");
+            s.center(pill, selection.map_or("", String::as_str), 11.5, "accent");
+            x += selection_w;
+        } else if sep(c) {
+            s.fill(rect(x + 4., b.cy() - 9., 1., 18.), "divider");
+            x += 12.;
+        }
+        let a = rect(x, b.cy() - 16., w, 32.);
+        if c.group && !c.selected {
+            s.round(a, 7., "soft", "");
+        }
         s.button(a, c, captions);
         x += w + 3.;
-    }
-    if overflow {
-        let a = rect(x, b.y + 5., 29., 31.);
-        s.hit(a, "toolbar-more", 6.);
-        s.icon(a.square(15.), "more", "sub");
     }
     s.fill(b.inner(0., b.h - 1., b.w, 1.), "divider");
 }
 
 fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
     s.fill(b, "sidebar");
-    let height = |c: &Command| {
-        if c.group {
-            30.
-        } else if c.sub.is_empty() {
+    let modes = m
+        .sidebar
+        .iter()
+        .filter(|c| c.id.starts_with("side-mode:"))
+        .count();
+    let mut y = 10. + if modes > 0 { 33. } else { 0. };
+    let mut previous_child = false;
+    let mut layout = Vec::new();
+    for c in m.sidebar.iter().filter(|c| !c.id.starts_with("side-mode:")) {
+        let note = c.id.starts_with("side-note:");
+        let child = c.id.starts_with("side-child:");
+        let grip = m.labels.get(&format!("grip-{}", c.id));
+        let wrap = note && advance(&c.title, 11.) > b.w - 44.;
+        if c.group || grip.is_some() || child && !previous_child {
+            y += 8.;
+        }
+        let h = if c.group && !c.aux.is_empty() {
             32.
+        } else if wrap {
+            40.
+        } else if c.group || note {
+            26.
+        } else if child {
+            35.
+        } else if c.sub.is_empty() {
+            31.
         } else {
             48.
-        }
-    };
-    let max = (m.sidebar.iter().map(height).sum::<f32>() + 20. - b.h).max(0.);
-    let top = offset.clamp(0., max);
-    let mut y = b.y + 7. - top;
-    s.clip(b);
-    for c in &m.sidebar {
-        let h = height(c);
-        let r = rect(b.x + 6., y + 1., b.w - 13., h - 2.);
+        };
+        layout.push((c, y, h, grip, wrap));
         y += h;
+        previous_child = child;
+    }
+    let max = (y + 10. - b.h).max(0.);
+    let top = offset.clamp(0., max);
+    s.clip(b);
+    if modes > 0 {
+        let bar = b.inner(10., 10. - top, b.w - 21., 33.);
+        s.round(bar, 8., "soft", "divider");
+        let w = (bar.w - 6.) / modes as f32;
+        for (j, c) in m
+            .sidebar
+            .iter()
+            .filter(|c| c.id.starts_with("side-mode:"))
+            .enumerate()
+        {
+            let a = bar.inner(3. + w * j as f32, 4., w - 1., 25.);
+            if c.selected {
+                s.round(a, 6., "card", "");
+            }
+            s.hit(a, &c.id, 6.);
+            let title = c.title.trim_start_matches('🌲').trim();
+            if title != c.title {
+                s.icon(a.inner(5., 0., 16., a.h).square(12.), "folderLine", "muted");
+            }
+            s.text(
+                a.inner(
+                    if title == c.title { 0. } else { 11. },
+                    0.,
+                    a.w - if title == c.title { 0. } else { 11. },
+                    a.h,
+                ),
+                title,
+                11.,
+                if c.selected { "accent" } else { "sub" },
+                0,
+                c.selected,
+            );
+        }
+    }
+    for (c, y, h, grip, wrap) in layout {
+        let r = b.inner(6., y - top, b.w - 13., h);
         if r.y >= b.bottom() {
             break;
         }
         if r.bottom() <= b.y {
             continue;
         }
-        let mut dx = 9. + c.indent.min(10) as f32 * 13.;
-        let available = r.w - if c.aux.is_empty() { 8. } else { 31. };
+        let note = c.id.starts_with("side-note:");
+        let child = c.id.starts_with("side-child:");
         if c.selected {
-            s.round(r, 7., "selected", "")
+            s.round(r, 6., "selected", "");
         }
         if !c.disabled {
-            s.hit(r, &c.id, 7.);
+            s.hit(r, &c.id, 6.);
         }
-        if !c.icon.is_empty() {
-            let color = if c.selected {
-                "accent"
-            } else if !c.color.is_empty() {
-                &c.color
-            } else {
-                "muted"
-            };
-            s.icon(
-                r.inner(dx, 0., 15., if c.sub.is_empty() { r.h } else { 27. })
-                    .square(15.),
-                &c.icon,
-                color,
-            );
-            dx += 22.;
+        if child {
+            s.fill(r.inner(18., 0., 1., r.h), "divider");
+            s.icon(r.inner(r.w - 29., 0., 10., h).square(10.), "forward", "dim");
         }
-        let label = r.inner(
-            dx,
-            if c.group { 4. } else { 0. },
-            available - dx,
-            if c.sub.is_empty() { r.h } else { 26. },
-        );
-        let color = if c.selected {
-            "accent"
-        } else if c.disabled || c.group {
-            "dim"
+        let mut dx = if child {
+            37.
+        } else if note {
+            14.
         } else {
-            "text"
+            9. + c.indent.min(10) as f32 * 13.
         };
-        s.text(
-            label,
-            &c.title,
-            if c.group { 11. } else { 12.6 },
-            color,
-            -1,
-            c.group || c.selected,
-        );
-        if !c.sub.is_empty() {
-            s.left(r.inner(dx, 23., available - dx, 19.), &c.sub, 11., "muted");
+        if !c.icon.is_empty() {
+            s.icon(
+                r.inner(dx, 0., 16., h)
+                    .square(if child { 16. } else { 14. }),
+                &c.icon,
+                if c.color.is_empty() {
+                    "muted"
+                } else {
+                    &c.color
+                },
+            );
+            dx += if child { 25. } else { 23. };
+        }
+        let mut right = r.w - 7.;
+        if let Some(id) = grip {
+            let a = r.inner(r.w - 20., 0., 18., h);
+            s.hit(a, id, 5.);
+            for x in [-2., 2.] {
+                for y in [-4., 0., 4.] {
+                    s.round(
+                        rect(a.cx() + x - 1., a.cy() + y - 1., 2., 2.),
+                        1.,
+                        "dim",
+                        "",
+                    );
+                }
+            }
+            right -= 20.;
         }
         if !c.aux.is_empty() {
-            let k = r.inner(r.w - 26., 0., 24., r.h).square(24.);
+            let k = r.inner(right - 25., 0., 24., h).square(24.);
             s.hit(k, &c.aux, 5.);
             s.icon(
                 k.square(14.),
                 if c.group { "refresh" } else { "more" },
                 "muted",
             );
+            right -= 27.;
+        } else if child {
+            right -= 23.;
+        }
+        let width = (right - dx).max(1.);
+        let ink = if c.selected {
+            "accent"
+        } else if c.group || note || c.disabled {
+            "dim"
+        } else {
+            "text"
+        };
+        if wrap {
+            let split = c
+                .title
+                .char_indices()
+                .find(|(idx, _)| advance(&c.title[..*idx], 11.) > width - 11.)
+                .map_or(c.title.len(), |(idx, _)| idx);
+            s.left(r.inner(dx, 2., width, 17.), &c.title[..split], 11., ink);
+            s.left(r.inner(dx, 19., width, 17.), &c.title[split..], 11., ink);
+        } else {
+            s.text(
+                r.inner(dx, 0., width, if c.sub.is_empty() { h } else { 25. }),
+                &c.title,
+                if c.group || note { 11. } else { 12.5 },
+                ink,
+                -1,
+                c.group || c.selected,
+            );
+        }
+        if !c.sub.is_empty() {
+            s.left(r.inner(dx, 23., width, 19.), &c.sub, 11., "muted");
         }
     }
     s.end_clip();
@@ -307,12 +441,13 @@ fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
     s.fill(b.inner(b.w - 1., 0., 1., b.h), "border");
     s.hit(b.inner(b.w - 3., 0., 6., b.h), "resize:sidebar", -1.);
 }
+
 fn pane(s: &mut Scene, mut b: Bounds, m: &Model, i: usize) {
     let p = &m.panes[i];
     if i == 1 {
         tabs(s, b.inner(0., 0., b.w, 42.), p, i);
-        nav(s, b.inner(0., 42., b.w, 46.), p, i, m, false);
-        b = b.inner(0., 88., b.w, b.h - 88.);
+        nav(s, b.inner(0., 42., b.w, 42.), p, i, m, false);
+        b = b.inner(0., 84., b.w, b.h - 84.);
     }
     let status = b.inner(0., b.h - 28., b.w, 28.);
     s.fill(status, "soft");
@@ -336,8 +471,8 @@ pub fn layout(req: &Request) -> Scene {
     let m = &req.model;
     s.fill(b, "card");
     tabs(&mut s, b.inner(0., 0., b.w, 42.), &m.panes[0], 0);
-    nav(&mut s, b.inner(0., 42., b.w, 46.), &m.panes[0], 0, m, true);
-    toolbar(&mut s, b.inner(0., 88., b.w, 42.), m);
+    nav(&mut s, b.inner(0., 42., b.w, 42.), &m.panes[0], 0, m, true);
+    toolbar(&mut s, b.inner(0., 84., b.w, 38.), m);
     let side = if m.sidebar_width < 0. {
         0.
     } else if m.sidebar_width == 0. {
@@ -346,7 +481,7 @@ pub fn layout(req: &Request) -> Scene {
         m.sidebar_width
     }
     .min(b.w * 0.44);
-    let area = b.inner(0., 130., b.w, b.h - 130.);
+    let area = b.inner(0., 122., b.w, b.h - 122.);
     if side > 0. {
         sidebar(&mut s, area.inner(0., 0., side, area.h), m, req.offset)
     }

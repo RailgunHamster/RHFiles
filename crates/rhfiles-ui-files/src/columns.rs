@@ -4,11 +4,11 @@ use rhfiles_ui_kit::{virtual_list::Grid, *};
 pub(super) fn paint(s: &mut Scene, area: Bounds, req: &Request) {
     let pane = req.pane();
     let i = req.slot.pane;
-    let w = area.w / pane.columns.len() as f32;
+    let w = (area.w / pane.columns.len() as f32).min(220.);
     s.hit(area, format!("blank:{i}"), -1.);
     for (n, c) in pane.columns.iter().enumerate() {
         let cell = area.inner(n as f32 * w, 0., w, area.h);
-        let head = cell.inner(0., 0., w, 35.);
+        let head = cell.inner(0., 0., w, 31.);
         s.fill(head, "header");
         let prev = n == 0 && pane.earlier;
         let next = n + 1 == pane.columns.len() && pane.later;

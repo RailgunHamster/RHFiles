@@ -169,7 +169,13 @@ impl Scene {
     }
     pub fn icon(&mut self, b: Bounds, icon: &str, color: &str) {
         if !icon.is_empty() && b.w > 0. && b.h > 0. {
-            self.draw.push(Paint::Icon(b, icon.into(), color.into()))
+            // Built into each provider. Reuse the existing image packet and
+            // retain a native fallback during asynchronous icon rasterization.
+            if icon.starts_with("glyph:") {
+                self.image(b, icon, icon.rsplit(':').next().unwrap_or("file"));
+            } else {
+                self.draw.push(Paint::Icon(b, icon.into(), color.into()))
+            }
         }
     }
     pub fn image(&mut self, b: Bounds, id: &str, fallback: &str) {
@@ -223,17 +229,44 @@ impl Scene {
         let b = region.rect;
         region.offset = region.offset.clamp(0., region.max.max(0.));
         if region.max > 0. && b.h > 0. {
-            let height = (b.h * b.h / (region.max + b.h))
+            let files = phone && region.id.starts_with("files:") && b.h > 88.;
+            let gap = if files { 12. } else { 0. };
+            let track = b.h - gap * 2.;
+            let height = (track * b.h / (region.max + b.h))
                 .max(if phone { 42. } else { 27. })
-                .min(b.h * 0.9);
-            let y = b.y + region.offset / region.max * (b.h - height);
+                .min(track * 0.9);
+            let y = b.y + gap + region.offset / region.max * (track - height);
             let thumb = rect(
-                b.right() - if phone { 9. } else { 6. },
+                b.right()
+                    - if files {
+                        24.
+                    } else if phone {
+                        9.
+                    } else {
+                        6.
+                    },
                 y,
-                if phone { 6. } else { 4. },
+                if files {
+                    10.
+                } else if phone {
+                    6.
+                } else {
+                    4.
+                },
                 height,
             );
-            self.round(thumb, 3., if phone { "accent" } else { "scroll" }, "");
+            self.round(
+                thumb,
+                if files { 5. } else { 3. },
+                if files {
+                    "#8ba1ed"
+                } else if phone {
+                    "accent"
+                } else {
+                    "scroll"
+                },
+                "",
+            );
             region.thumb = Some(thumb);
         }
         self.scrolls.push(region)

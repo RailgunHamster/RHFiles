@@ -35,7 +35,7 @@ try{
     }};
     window.RHFilesNative={postMessage(value){
       const {command,id}=JSON.parse(value);
-      const result=({capabilities:{dualPane:true,version:1,nativeBack:true},permission:true,'window.layout':{},'fileServer.requested':false})[command]??null;
+      const result=({capabilities:{dualPane:true,version:1,nativeBack:true},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
   });
@@ -57,18 +57,79 @@ try{
   };
   const capture=async name=>{
     const res=await runtime.capture('fixture-'+name);
-    assert.ok(res.width>500&&res.height>1000);checks.push(res.backend);
+    assert.ok(res.width>500&&res.height>500&&Math.max(res.width,res.height)>1000);checks.push(res.backend);
   };
   await until(async()=>(await state())?.active,'first native frame');
   await capture('phone');
+  async function checkNavigation(label){
+    const diffs=await page.evaluate(async()=>{
+      const actual=await window.RHWorkspace.inspect(), differences=[];
+      const frames=Array.from(document.querySelectorAll('#workbench iframe')).filter(el=>el.getBoundingClientRect().width);
+      for(const [i,frame] of frames.entries()){
+        const origin=frame.getBoundingClientRect();
+        for(const id of ['btn-menu','btn-search','btn-overflow','btn-home','btn-up','sel-close']){
+          const box=frame.contentDocument.getElementById(id).getBoundingClientRect();
+          const hit=actual.find(h=>h.id==='phone:'+i+':'+id)?.rect;
+          if(!box.width&&!hit)continue;
+          if(!box.width||!hit){differences.push([id,'visibility']);continue;}
+          const dx=Math.abs(origin.x+box.x+box.width/2-hit.x-hit.w/2);
+          const dy=Math.abs(origin.y+box.y+box.height/2-hit.y-hit.h/2);
+          if(dx>2||dy>2||hit.w<40||hit.h<40)differences.push([id,dx,dy,hit]);
+        }
+      }
+      if(!frames.length)differences.push(['missing frame']);
+      return differences;
+    });
+    assert.deepEqual(diffs,[],label+' '+JSON.stringify(diffs));checks.push(label);
+  }
+  async function safeArea(insets){
+    await page.evaluate(insets=>window.dispatchEvent(new CustomEvent('rhfiles-window-layout',{detail:{insets}})),insets);
+    await page.waitForTimeout(230);
+  }
+  await checkNavigation('home navigation');
+  await safeArea({top:36/875,bottom:24/875,left:8/412,right:6/412});
+  await checkNavigation('cutout and system bars');
+  assert.ok((await hit('phone:0:btn-menu')).y>=35);
+  await capture('insets');
+  await safeArea({});
+  await page.setViewportSize({width:885,height:408});
+  await page.waitForTimeout(350);
+  await checkNavigation('landscape navigation beside rail');
+  assert.ok(await hit('phone:0:nav-home'));
+  await capture('landscape');
+  await page.setViewportSize({width:412,height:875});
+  await page.waitForTimeout(320);
+  await checkNavigation('rotate back to portrait');
   await tap('phone:0:btn-menu');
   await until(async()=>!!await hit('phone:0:nav-settings'),'tap drawer');
   await capture('drawer');
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!(await state()).panels.includes('drawer'),'back closes drawer');
+  if(process.env.RHFILES_WORKSPACE_COMPARE==='1'){
+    // Drawer state belongs to each renderer, unlike routes and selection.
+    const frame=page.frameLocator('#workbench iframe').first();
+    await frame.locator('#btn-menu').evaluate(btn=>btn.click());
+    await page.waitForTimeout(300);
+    await runtime.reference('fixture-drawer');
+    await frame.locator('#drawer-close').evaluate(btn=>btn.click());
+    await until(async()=>!!await hit('phone:0:tile-settings'),'return from reference drawer');
+  }
   await tap('phone:0:tile-settings');
   await until(async()=>!!await hit('phone:0:config-btn-workspace'),'display settings');
   await capture('phone-settings');
+  await checkNavigation('settings navigation');
+  const cdp=await page.context().newCDPSession(page);
+  const settingsSwipe=async(start,end)=>{
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y:92}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:end,y:92}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await page.waitForTimeout(160);
+    assert.ok(!(await state()).panels.includes('drawer'));
+  };
+  await settingsSwipe(350,46);
+  await until(async()=>!!await hit('phone:0:section-plugins'),'swipe to last settings section');
+  await settingsSwipe(46,350);
+  await until(async()=>!!await hit('phone:0:section-display'),'return without opening drawer');
   await tap('phone:0:section-index');
   await until(async()=>!!await hit('phone:0:config-btn-reindex'),'index settings');
   await page.evaluate(()=>window.rhfilesHandleBack());
@@ -76,6 +137,7 @@ try{
   await tap('phone:0:tile-storage-0');
   await until(async()=>(await state()).layout[0].count===1002,'open storage');
   await capture('folder');
+  await checkNavigation('path navigation');
   await tap('rowmenu:0:2');
   await until(async()=>!!(await hit('choice:0')),'item menu');
   await capture('choices');
@@ -83,11 +145,11 @@ try{
   await until(async()=>!(await hit('choice:0')),'dismiss menu');
   const point=await hit('file:0:2');
   const {x,y}={x:point.x+point.w*.3,y:point.y+point.h*.45};
-  const cdp=await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
   await page.waitForTimeout(660);
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await until(async()=>(await state()).layout[0].selected===1,'long press');
+  await checkNavigation('selection navigation');
   await tap('file:0:3');
   await until(async()=>(await state()).layout[0].selected===2,'multiple selection');
   await tap('phone:0:sel-close');
@@ -114,6 +176,7 @@ try{
   await tap('phone:0:tile-storage-0');await tap('phone:1:tile-storage-0');
   await until(async()=>(await state()).layout.every(p=>p.count===1002),'two storage panes');
   await capture('two');
+  await checkNavigation('split navigation');
   const views=(await state()).scrolls.filter(v=>v.id.startsWith('files:'));
   const touches=views.map(({rect},id)=>({id,x:rect.x+rect.w*.5,y:rect.y+rect.h*.75}));
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:touches});

@@ -24,6 +24,7 @@ pub struct Painter {
     images: HashMap<String, CachedImage>,
     failed: HashMap<String, u64>,
     frame: u64,
+    synthesize_bold: bool,
 }
 fn fonts() -> e::FontDefinitions {
     static FONTS: OnceLock<e::FontDefinitions> = OnceLock::new();
@@ -105,6 +106,8 @@ fn fonts() -> e::FontDefinitions {
                 if load(
                     "strong",
                     &[
+                        "/system/fonts/Roboto-Bold.ttf",
+                        "/system/fonts/RobotoStatic-Bold.ttf",
                         "/system/fonts/Roboto-Medium.ttf",
                         "/system/fonts/RobotoStatic-Medium.ttf",
                     ],
@@ -136,12 +139,16 @@ fn fonts() -> e::FontDefinitions {
 impl Default for Painter {
     fn default() -> Self {
         let ctx = e::Context::default();
-        ctx.set_fonts(fonts());
+        let definitions = fonts();
+        let synthesize_bold =
+            cfg!(target_os = "android") && !definitions.font_data.contains_key("strong");
+        ctx.set_fonts(definitions);
         Self {
             ctx,
             images: HashMap::new(),
             failed: HashMap::new(),
             frame: 0,
+            synthesize_bold,
             clock: std::time::Instant::now(),
         }
     }
@@ -345,9 +352,17 @@ impl Painter {
                                 _ => r.left(),
                             };
                             let pos = pos2(x, r.center().y - galley.size().y * 0.5);
-                            painter
-                                .with_clip_rect(r.intersect(painter.clip_rect()))
-                                .galley(pos, galley, c);
+                            let clipped = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+                            // Some Android images only ship the regular variable font.
+                            // egui selects its default weight even for strong headings.
+                            if *bold && self.synthesize_bold {
+                                clipped.galley_with_override_text_color(
+                                    pos + vec2(1. / scale.max(1.), 0.),
+                                    galley.clone(),
+                                    c.gamma_multiply(0.72),
+                                );
+                            }
+                            clipped.galley(pos, galley, c);
                         }
                         Paint::Icon(b, name, key) => {
                             crate::icons::draw(&painter, bounds(*b), name, color(m, key), m.dark)

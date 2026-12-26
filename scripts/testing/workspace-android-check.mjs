@@ -51,6 +51,44 @@ async function run(){
   const touch=(type,pt)=>send('Input.dispatchTouchEvent',{type,touchPoints:pt?[pt]:[]});
   const targetPoint=async id=>{const r=await wait(()=>hit(id),12);return{x:r.x+r.w*.39,y:r.y+r.h*.5}};
   const tap=async (id,delay=120)=>{await touch('touchStart',await targetPoint(id));await sleep(delay);await touch('touchEnd')};
+  const compare=async name=>{
+    if(process.env.RHFILES_WORKSPACE_COMPARE!=='1')return;
+    const offsets=await evaluate(`(async()=>{
+      const frame=document.querySelector('#workbench iframe'),origin=frame.getBoundingClientRect();
+      const actual=await RHWorkspace.inspect();
+      return ['btn-menu','btn-search','btn-overflow','btn-home','btn-up'].flatMap(id=>{
+        const b=frame.contentDocument.getElementById(id).getBoundingClientRect();
+        const h=actual.find(i=>i.id==='phone:0:'+id)?.rect;
+        if(!b.width&&!h)return [];
+        if(!b.width||!h)throw Error('Missing navigation button '+id);
+        return [{id,dx:origin.x+b.x+b.width/2-h.x-h.w/2,dy:origin.y+b.y+b.height/2-h.y-h.h/2,
+          width:h.w,height:h.h}];
+      });
+    })()`);
+    assert.equal(offsets.length,name==='home'?3:5);
+    for(const {id,dx,dy,width,height} of offsets){
+      assert.ok(Math.abs(dx)<=2 && Math.abs(dy)<=2 && width>=40 && height>=40,
+        name+' navigation '+id+' has offset '+dx+','+dy+' and size '+width+'x'+height);
+    }
+    info[name+'Navigation']=offsets;
+    async function screenshot(suffix){
+      await sleep(1600);
+      const png=exec(bin,['-s',serial,'exec-out','screencap','-p'],{windowsHide:true,timeout:30000,maxBuffer:20*1024*1024});
+      assert.equal(png.subarray(1,4).toString(),'PNG');
+      writeFileSync(path.join(directory,'fixture-emulator-'+name+suffix+'.png'),png);
+    }
+    await screenshot('');
+    try {
+      await evaluate("RHWorkspace.setMode('web')");
+      await wait(async()=>!(await state()).active);
+      await screenshot('-reference');
+    }finally{
+      await evaluate("RHWorkspace.setMode('native')");
+      await wait(async()=>(await state()).active);
+    }
+    same();
+    check('Compared Android '+name+' with system insets');
+  };
   let previous='';
   info.first=await wait(async()=>{
     const s=await state();
@@ -61,6 +99,7 @@ async function run(){
   assert.match(info.first.backend,/Vulkan/);
   check('Vulkan first frame '+info.first.backend);
   if(!info.first.layout[0].home){await tap('phone:0:btn-home');await wait(async()=> (await state()).layout[0].home)}
+  await compare('home');
   await tap('phone:0:tile-downloads');
   await wait(async()=>{const s=await state();return s.active&&!s.layout[0].home&&s.layout[0].count===1});
   assert.equal(await evaluate("document.querySelector('iframe').contentDocument.body.innerText.includes('WorkspaceTest')"),true);
@@ -68,6 +107,10 @@ async function run(){
   await tap('file:0:0');
   info.list=await wait(async()=>{const s=await state();return s.active&&s.layout[0].count===130?s:false});
   check('Displayed 130 generated files');
+  const parent=await hit('phone:0:crumb-0'),leaf=await hit('phone:0:crumb-1');
+  assert.ok(parent && leaf && parent.x+parent.w<=leaf.x,'Both download breadcrumbs must be tappable');
+  check('Parent and current folder have separate breadcrumb targets');
+  await compare('folder');
   await tap('file:0:2',1300);
   await wait(async()=>(await state()).layout[0].selected===1,20);
   await tap('file:0:3');

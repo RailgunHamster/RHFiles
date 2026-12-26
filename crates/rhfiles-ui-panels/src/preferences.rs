@@ -2,7 +2,7 @@
 //! settings. Commands are opaque references to controls in the current snapshot.
 use rhfiles_ui_kit::*;
 
-fn lines(text: &str, width: f32, sz: f32) -> Vec<String> {
+pub(super) fn lines(text: &str, width: f32, sz: f32) -> Vec<String> {
     let mut rows = vec![];
     let mut line = String::new();
     let mut x = 0.;
@@ -25,8 +25,8 @@ fn lines(text: &str, width: f32, sz: f32) -> Vec<String> {
 
 pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     let phone = r.model.phone;
-    let w = (b.w - if phone { 0. } else { 32. }).clamp(1., 920.);
-    let h = (b.h - if phone { 0. } else { 36. }).clamp(1., 748.);
+    let w = (b.w - if phone { 0. } else { 32. }).clamp(1., 1020.);
+    let h = (b.h * if phone { 1. } else { 0.885 }).clamp(1., 820.);
     let a = if phone {
         b
     } else {
@@ -34,14 +34,14 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     };
     let w = a.w;
     let h = a.h;
-    let head = if phone { 54. } else { 59. };
+    let head = if phone { 54. } else { 66. };
     let nav_width = if phone {
         0.
     } else {
-        (w * 0.23).clamp(135., 207.)
+        (w * 0.23).clamp(135., 202.)
     };
     let footer = if p.items.iter().any(|c| c.aux == "footer") {
-        56.
+        62.
     } else {
         0.
     };
@@ -51,13 +51,25 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     s.clip(a);
     s.hit(a, "shield", -1.);
     s.text(
-        a.inner(21., 0., w - 74., head),
+        a.inner(
+            21.,
+            0.,
+            w - 74.,
+            if phone || p.subtitle.is_empty() {
+                head
+            } else {
+                47.
+            },
+        ),
         &p.title,
-        17.,
+        if phone { 17. } else { 14. },
         "text",
         -1,
         true,
     );
+    if !phone && !p.subtitle.is_empty() {
+        s.left(a.inner(21., 34., w - 74., 22.), &p.subtitle, 11.5, "muted");
+    }
     let x = a.inner(w - 50., (head - 34.) / 2., 34., 34.);
     s.hit(x, "dismiss", 7.);
     s.icon(x.square(16.), "close", "muted");
@@ -116,11 +128,16 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     if phone {
         s.fill(viewport, "background");
     }
-    let pad = if phone { 13. } else { 23. };
+    let pad = if phone {
+        13.
+    } else {
+        (viewport.w * 0.059).clamp(12., 48.)
+    };
     let avail = (viewport.w - pad * 2.).max(1.);
     let fs = if phone { 14. } else { 13. };
     let mut rows = vec![];
-    let mut height = 12.;
+    let inset = if phone { 12. } else { 18. };
+    let mut height = inset;
     for c in &p.items {
         let field = matches!(
             c.aux.as_str(),
@@ -131,32 +148,45 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         } else if c.aux == "toggle" {
             60.
         } else {
-            (avail * 0.42).clamp(56., 263.)
+            (avail * 0.46).clamp(56., 347.)
         };
         let size = match c.aux.as_str() {
             "section" | "footer" => continue,
-            "heading" => 15.,
+            "heading" => 18.,
             "help" => 12.,
             _ => fs,
         };
         let text = lines(&c.title, avail - value_w - 26., size);
-        let rh = (text.len() as f32 * (size + 5.) + if c.aux == "help" { 11. } else { 19. }).max(
-            if field && phone {
-                54.
-            } else if field {
-                47.
-            } else {
-                23.
-            },
-        );
-        rows.push((c, value_w, size, text, rh));
+        let intro = rows.len() < 2 && !phone;
+        let rh = if !phone && c.aux == "help" {
+            text.len() as f32 * 17. + if intro { 18. } else { 40. }
+        } else {
+            (text.len() as f32 * (size + 5.) + if c.aux == "help" { 11. } else { 19. }).max(
+                if field && phone {
+                    54.
+                } else if field {
+                    50.
+                } else {
+                    23.
+                },
+            )
+        };
+        rows.push((c, value_w, size, text, rh, intro));
         height += rh;
     }
     let max = (height + 16. - viewport.h).max(0.);
     let offset = r.offset.clamp(0., max);
     s.clip(viewport);
-    let mut y = viewport.y + 12. - offset;
-    for (c, vw, size, text, rh) in rows {
+    let mut y = viewport.y + inset - offset;
+    if !phone && height > 120. {
+        s.round(
+            rect(viewport.x + pad, y + 75., avail, height - 75.),
+            14.,
+            "card",
+            "divider",
+        );
+    }
+    for (c, vw, size, text, rh, intro) in rows {
         let row = rect(viewport.x + pad, y, avail, rh);
         y += rh;
         if row.bottom() <= viewport.y || row.y >= viewport.bottom() {
@@ -169,10 +199,13 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         } else if help {
             "muted"
         } else if heading {
-            "accent"
-        } else {
             "text"
+        } else {
+            "sub"
         };
+        if help && !intro && !phone {
+            s.round(row.pad(8.), 7., "soft", "");
+        }
         if !heading && !help {
             if phone {
                 s.round(row.pad(1.), 9., "card", "divider");
@@ -187,7 +220,7 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         for (i, line) in text.iter().enumerate() {
             s.text(
                 rect(
-                    row.x + 10.,
+                    row.x + if intro { 0. } else { 18. },
                     y0 + i as f32 * (size + 5.),
                     (row.w - vw - 15.).max(0.),
                     size + 5.,
@@ -199,7 +232,18 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
                 heading,
             );
         }
-        if c.aux == "toggle" {
+        if !phone && c.aux == "toggle" {
+            let t = rect(row.right() - 35., row.cy() - 8., 16., 16.);
+            s.round(
+                t,
+                2.,
+                if c.selected { "accent" } else { "input" },
+                if c.selected { "accent" } else { "muted" },
+            );
+            if c.selected {
+                s.icon(t.pad(1.), "check", "white");
+            }
+        } else if c.aux == "toggle" {
             let t = rect(row.right() - 51., row.cy() - 11., 39., 22.);
             s.round(
                 t,
@@ -220,7 +264,7 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
                 "",
             );
         } else if vw > 0. {
-            let t = rect(row.right() - vw, row.cy() - 16., vw - 8., 32.);
+            let t = rect(row.right() - vw, row.cy() - 16., vw - 18., 32.);
             s.round(t, 7., "input", "border");
             let select = c.aux == "select";
             if select {
@@ -259,7 +303,7 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         s.fill(a.inner(0., h - footer, w, 1.), "divider");
         let mut x = w - 18.;
         for c in p.items.iter().rev().filter(|c| c.aux == "footer") {
-            let bw = (advance(&c.title, 13.) + 32.).clamp(87., 236.);
+            let bw = (advance(&c.title, 13.) + 32.).clamp(56., 236.);
             let btn = a.inner(x - bw, h - footer + 11., bw, 34.);
             s.round(
                 btn,

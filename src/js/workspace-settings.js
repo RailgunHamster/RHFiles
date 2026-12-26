@@ -26,7 +26,7 @@ const desktopWorkspaceSettings = (() => {
     const items=[],add=(aux,title,m={})=>items.push({aux,title:trim(title),...m});
     for(const el of parent.querySelectorAll('.settings-nav-item')){
       const key=el.dataset.settingsSection;
-      add('section',el.textContent,{id:bind('settings-section:'+key,el),icon:icons[key]||'settings',selected:section===key});
+      add('section',el.textContent,{id:bind('settings-section:'+key,el),icon:RHWorkspaceRuntime.glyph(el,icons[key]||'settings'),selected:section===key});
     }
     if(popup&&(!body.contains(popup.element)||popup.element.disabled))popup=null;
     if(popup){
@@ -79,7 +79,7 @@ const desktopWorkspaceSettings = (() => {
     for(const el of parent.querySelectorAll('.settings-dialog-actions button')){
       if(visible(el))add('footer',el.textContent,{id:bind('settings-footer:'+items.length,el),selected:el.classList.contains('primary')});
     }
-    return {kind:'settings',title:trim(parent.querySelector('#settings-dialog-title').textContent),subtitle:section,items};
+    return {kind:'settings',title:trim(parent.querySelector('#settings-dialog-title').textContent),subtitle:trim(parent.querySelector('.settings-subtitle')?.textContent),items};
   }
   async function activate(a,entry){
     if(a.kind!=='click')return;

@@ -13,6 +13,7 @@ struct Runner {
     gpu: Option<Gpu>,
     painter: Painter,
     scale: f32,
+    received: std::collections::HashSet<String>,
 }
 impl Runner {
     fn process(&mut self, message: Value) -> Result<Value, String> {
@@ -44,6 +45,7 @@ impl Runner {
                 self.engine = Engine::default();
                 self.painter = Painter::default();
                 self.gpu = None;
+                self.received.clear();
             }
             return Ok(Value::Null);
         }
@@ -51,7 +53,20 @@ impl Runner {
         self.scale = frame.scale;
         let images = std::mem::take(&mut frame.images);
         let mut result = self.engine.update(frame)?;
+        // The production host requests missing textures on every paint. Here we
+        // paint only on capture, so request them ahead of that first screenshot.
+        self.received.extend(images.iter().map(|v| v.key.clone()));
         self.painter.ingest(images);
+        for item in &self.engine.scene.draw {
+            if let rhfiles_ui_kit::Paint::Image(_, key, _) = item {
+                if !self.received.contains(key) && !result.images.contains(key) {
+                    result.images.push(key.clone());
+                    if result.images.len() == 64 {
+                        break;
+                    }
+                }
+            }
+        }
         result.backend = "native-cordis-test".into();
         serde_json::to_value(result).map_err(|e| e.to_string())
     }
@@ -66,6 +81,7 @@ fn main() -> io::Result<()> {
         gpu: None,
         painter: Painter::default(),
         scale: 1.,
+        received: Default::default(),
     };
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {

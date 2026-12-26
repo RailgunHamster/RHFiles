@@ -2,10 +2,10 @@
 //! and confirmation stay with the same local or remote recycle controller.
 use rhfiles_ui_kit::*;
 fn columns(b: Bounds) -> [Bounds; 4] {
-    let w = (b.w - 16.).max(0.);
-    let mut x = b.x + 8.;
+    let w = (b.w - 67.).max(0.);
+    let mut x = b.x + 51.;
     let proportions = if w >= 600. {
-        [0.32, 0.32, 0.22, 0.14]
+        [0.30, 0.35, 0.23, 0.12]
     } else if w >= 390. {
         [0.51, 0., 0.3, 0.19]
     } else {
@@ -20,8 +20,8 @@ fn columns(b: Bounds) -> [Bounds; 4] {
 pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
     let p = r.pane();
     let mut x = 10.;
-    let mut y = 7.;
-    for c in &p.commands {
+    let mut y = 14.;
+    for c in p.commands.iter().filter(|c| !c.id.ends_with(":all")) {
         let w = (advance(&c.title, 12.) + if c.icon.is_empty() { 20. } else { 41. })
             .min((b.w - 20.).max(1.));
         if x + w > b.w - 5. && x > 10. {
@@ -38,8 +38,15 @@ pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
         s.button(btn, c, true);
         x += w + 6.;
     }
-    let bar = b.inner(0., y + 37., b.w, 32.);
+    let bar = b.inner(0., y + 49., b.w, 35.);
     s.fill(bar, "header");
+    if let Some(all) = p.commands.iter().find(|c| c.id.ends_with(":all")) {
+        let button = bar.inner(12., 0., 32., bar.h);
+        checkbox(s, button.square(15.), all.selected);
+        if !all.disabled {
+            s.hit(button, &all.id, 5.);
+        }
+    }
     for (col, key) in columns(bar)
         .into_iter()
         .zip(["name", "originalFolder", "deletedAt", "size"])
@@ -65,7 +72,22 @@ pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
     s.fill(bar.inner(0., bar.h - 1., bar.w, 1.), "divider");
     b.inner(0., bar.bottom() - b.y, b.w, b.bottom() - bar.bottom())
 }
-pub(crate) fn row(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
+fn checkbox(s: &mut Scene, b: Bounds, selected: bool) {
+    s.round(
+        b,
+        2.,
+        if selected { "accent" } else { "input" },
+        if selected { "accent" } else { "muted" },
+    );
+    if selected {
+        s.icon(b, "check", "white");
+    }
+}
+pub(crate) fn row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize) {
+    let button = b.inner(12., 0., 32., b.h);
+    checkbox(s, button.square(15.), row.selected);
+    s.hit(button, format!("trash-check:{pane}:{}", row.index), 4.);
+    s.fill(b.inner(0., b.h - 1., b.w, 1.), "divider");
     let cells = columns(b);
     super::file_icon(s, cells[0].inner(6., 0., 18., b.h).square(18.), row);
     s.left(

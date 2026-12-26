@@ -5,28 +5,61 @@ plugin!("ui-mobile", layout);
 
 fn icon_button(s: &mut Scene, b: Bounds, i: usize, id: &str, icon: &str) {
     s.hit(b, format!("phone:{i}:{id}"), 10.);
-    s.icon(b.square(21.), icon, "muted")
+    s.icon(b.square(24.), icon, "muted")
 }
-fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
-    let narrow = b.w < 255.;
-    let header = b.inner(0., 0., b.w, if narrow { 49. } else { 58. });
+fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model) {
+    let rail = m.labels.contains_key(&format!("rail-{i}"));
+    let button_icon = |s: &mut Scene, b: Bounds, i: usize, id: &str, icon: &str| {
+        let key = format!("phone-{i}-{id}");
+        icon_button(s, b, i, id, m.labels.get(&key).map_or(icon, String::as_str));
+    };
+    let narrow = b.w <= 320.;
+    let selecting = p.selected > 0;
+    let header = b.inner(0., 0., b.w, if selecting { 56. } else { 58. });
+    let button = if narrow { 44. } else { 48. };
+    let inset = if narrow { 4. } else { 8. };
+    let gap = if narrow { 2. } else { 4. };
+    let start = if rail && !selecting {
+        16.
+    } else if narrow {
+        54.
+    } else {
+        68.
+    };
+    let search_x = b.w - inset - 2. * button - gap;
     let mut y = header.bottom();
     s.fill(b, "background");
-    let selecting = p.selected > 0;
-    icon_button(
-        s,
-        header.inner(3., 0., 46., header.h),
-        i,
-        if selecting { "sel-close" } else { "btn-menu" },
-        if selecting { "close" } else { "menu" },
-    );
+    if selecting {
+        s.fill(header, "selected");
+    }
+    if !rail || selecting {
+        button_icon(
+            s,
+            header.inner(inset, 0., button, header.h),
+            i,
+            if selecting { "sel-close" } else { "btn-menu" },
+            if selecting { "close" } else { "menu" },
+        );
+    }
     let title = if selecting {
         format!("已选择 {} 项", p.selected)
     } else {
         p.title.clone()
     };
     s.text(
-        header.inner(56., 0., b.w - if selecting { 117. } else { 145. }, header.h),
+        header.inner(
+            start,
+            0.,
+            (if selecting {
+                b.w - 62.
+            } else if p.tool.is_some() {
+                b.w - inset - button - gap
+            } else {
+                search_x - gap
+            } - start)
+                .max(0.),
+            header.h,
+        ),
         &title,
         if narrow { 16. } else { 20. },
         "text",
@@ -38,16 +71,18 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
         s.hit(all, format!("phone:{i}:sel-all"), 8.);
         s.center(all, "全选", 14., "accent");
     } else {
-        icon_button(
+        if p.tool.is_none() {
+            button_icon(
+                s,
+                header.inner(search_x, 0., button, header.h),
+                i,
+                "btn-search",
+                "search",
+            );
+        }
+        button_icon(
             s,
-            header.inner(b.w - 89., 0., 44., header.h),
-            i,
-            "btn-search",
-            "search",
-        );
-        icon_button(
-            s,
-            header.inner(b.w - 46., 0., 44., header.h),
+            header.inner(b.w - inset - button, 0., button, header.h),
             i,
             "btn-overflow",
             "kebab",
@@ -60,40 +95,47 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
     if !p.home {
         let path = rect(b.x + 10., y, b.w - 20., 45.);
         s.round(path, 11., "input", "border");
-        icon_button(s, path.inner(0., 0., 42., 45.), i, "btn-home", "home");
-        icon_button(s, path.inner(path.w - 42., 0., 42., 45.), i, "btn-up", "up");
+        button_icon(s, path.inner(0., 0., 42., 45.), i, "btn-home", "home");
+        button_icon(s, path.inner(path.w - 42., 0., 42., 45.), i, "btn-up", "up");
         let area = path.inner(42., 0., path.w - 84., 45.);
         s.clip(area);
-        let mut right = area.right();
+        // Anchor short paths next to Home and keep the leaf visible on overflow.
+        // Choose the visible suffix once, then paint it from left to right.
+        // Subtracting estimated widths from the total could drop the root
+        // hit target when fractional glyph advances rounded below area.x.
+        let mut visible = Vec::new();
+        let mut used = 0.;
         for c in p.crumbs.iter().rev() {
             let width = (advance(&c.title, 13.) + 14.).min(area.w);
-            if right < area.right() && right - width < area.x {
+            if !visible.is_empty() && used + 10. + width > area.w {
                 break;
             }
-            let span = rect(right - width, y, width, 45.);
+            if !visible.is_empty() {
+                used += 10.;
+            }
+            visible.push((c, width));
+            used += width;
+        }
+        let mut left = if visible.len() < p.crumbs.len() {
+            area.right() - used
+        } else {
+            area.x
+        };
+        for (j, (c, width)) in visible.into_iter().enumerate().rev() {
+            if j + 1 < p.crumbs.len() && left >= area.x + 10. {
+                s.icon(rect(left - 10., path.cy() - 5., 10., 10.), "forward", "dim");
+            }
+            let span = rect(left, y, width, 45.);
             s.hit(span, &c.id, 6.);
             s.text(
                 span,
                 &c.title,
                 13.,
-                if right == area.right() {
-                    "accent"
-                } else {
-                    "sub"
-                },
+                if j == 0 { "accent" } else { "sub" },
                 0,
-                right == area.right(),
+                j == 0,
             );
-            if right - width - 10. > area.x
-                && p.crumbs.first().map(|v| v.id.as_str()) != Some(&c.id)
-            {
-                s.icon(
-                    rect(right - width - 10., path.cy() - 5., 10., 10.),
-                    "forward",
-                    "dim",
-                );
-            }
-            right -= width + 10.;
+            left += width + 10.;
         }
         if p.crumbs.is_empty() {
             s.left(area, &p.path, 13., "accent");
@@ -168,9 +210,9 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
             } else {
                 "muted"
             };
-            s.icon(btn.inner(0., 6., w, 26.).square(21.), &c.icon, color);
+            s.icon(btn.inner(0., 9., w, 26.).square(24.), &c.icon, color);
             s.center(
-                btn.inner(0., 32., w, 20.),
+                btn.inner(0., 35., w, 20.),
                 &c.title,
                 if w < 54. { 10. } else { 11.5 },
                 color,
@@ -251,9 +293,13 @@ pub fn layout(req: &Request) -> Scene {
                 }
             })
             .intersect(r);
+        if m.labels.contains_key(&format!("rail-{i}")) {
+            let width = m.sidebar_width.clamp(0., b.x);
+            s.slot("drawer", i, rect(b.x - width, b.y, width, b.h));
+        }
         regions.push(b);
         s.clip(b);
-        body(&mut s, b, p, i);
+        body(&mut s, b, p, i, m);
         s.end_clip();
     }
     if let [a, b] = regions.as_slice() {
@@ -262,13 +308,13 @@ pub fn layout(req: &Request) -> Scene {
         } else {
             rect((a.right() + b.x) / 2. - 8., r.cy() - 22., 16., 44.)
         };
-        s.round(c, 8., "soft", "border");
         s.hit(c, "split-menu", 6.);
-        s.icon(
-            c.square(13.),
-            if m.rows { "more" } else { "kebab" },
-            "muted",
-        );
+        let handle = if m.rows {
+            rect(c.cx() - 14., c.cy() - 1.5, 28., 3.)
+        } else {
+            rect(c.cx() - 1.5, c.cy() - 14., 3., 28.)
+        };
+        s.round(handle, 2., "muted", "");
     }
     s
 }
@@ -276,6 +322,35 @@ pub fn layout(req: &Request) -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_breadcrumb_keeps_root_and_leaf_tappable() {
+        for w in [320., 360., 411.43, 560.] {
+            let mut r = Request::default();
+            r.slot.rect = rect(0., 0., w, 800.);
+            r.model.phone = true;
+            r.model.panes = vec![Pane {
+                crumbs: vec![
+                    Command::new("parent", "下载", ""),
+                    Command::new("leaf", "WorkspaceTest", ""),
+                ],
+                ..Default::default()
+            }];
+            let s = layout(&r);
+            let hit = |name: &str| {
+                s.draw
+                    .iter()
+                    .find_map(|op| match op {
+                        Paint::Hit(b, id, _) if id == name => Some(*b),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let root = hit("parent");
+            let leaf = hit("leaf");
+            assert_eq!(root.x, 52.);
+            assert!(root.right() < leaf.x && leaf.right() <= w - 52.);
+        }
+    }
     #[test]
     fn panes_on_either_side_of_hinge() {
         for rows in [true, false] {

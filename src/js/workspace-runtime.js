@@ -21,6 +21,52 @@
     ]) if(members.split(' ').includes(ext))return group;
     return 'file';
   }
+  // Reuse the application's own SVG glyphs. The native texture cache only receives
+  // opaque IDs and small PNGs. Never load a document or a path from the listing.
+  const glyphs=new Map();
+  function glyph(source,fallback,ink) {
+    const svg=typeof source==='string'?source:source?.querySelector('svg')?.outerHTML;
+    if(!svg||svg.length>32768||!/^<svg\b/.test(svg)||/<(?:script|foreignObject|image|use|style|animate)\b|\bon\w+\s*=|(?:href|src)\s*=/i.test(svg))return fallback;
+    const style=typeof source!=='string'&&source?.ownerDocument.defaultView.getComputedStyle(source.querySelector('svg'));
+    const color=ink||style?.color||'#687895';
+    if(!/^(?:#[0-9a-f]{3,8}|rgba?\([\d., %]+\))$/i.test(color))return fallback;
+    // Computed stroke and fill are lost when serialized outside the WebView.
+    const shape=svg.replace(/^<svg\b[^>]*>/,head=>{
+      if(!style)return head;
+      const attrs=['fill','stroke','stroke-width','stroke-linecap','stroke-linejoin']
+        .filter(k=>!head.includes(' '+k+'='))
+        .map(k=>[k,style.getPropertyValue(k)])
+        .filter(([,v])=>/^[a-z0-9., ()#%]+$/i.test(v)&&!v.includes('url'))
+        .map(([k,v])=>' '+k+'="'+(ink&&v===style.color?ink:v)+'"').join('');
+      return head.slice(0,-1)+attrs+'>';
+    }).replaceAll(/currentColor/gi,color);
+    let h=2166136261;
+    for(let i=0;i<shape.length;i++)h=Math.imul(h^shape.charCodeAt(i),16777619);
+    const key='glyph:'+(h>>>0).toString(36)+':'+fallback;
+    if(!glyphs.has(key)){
+      if(glyphs.size>=512)glyphs.delete(glyphs.keys().next().value);
+      glyphs.set(key,{shape});
+    }
+    return key;
+  }
+  function glyphImage(key){
+    const entry=glyphs.get(key);
+    if(!entry)return '';
+    if(entry.raster)return entry.raster;
+    entry.raster=(async()=>{
+      const shape=entry.shape.replace(/^<svg\b[^>]*>/,head=>{
+        const attrs=head.replace(/\s(?:width|height|xmlns)\s*=\s*("[^"]*"|'[^']*')/gi,'');
+        return attrs.replace('<svg','<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"');
+      });
+      const img=new Image();
+      img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(shape);
+      await img.decode();
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+      canvas.getContext('2d').drawImage(img,0,0,64,64);
+      return canvas.toDataURL('image/png');
+    })().catch(()=>'');
+    return entry.raster;
+  }
   function palette(element,phone) {
     const style=element.ownerDocument.defaultView.getComputedStyle(element);
     const names=phone ? {background:'page',card:'bg',input:'bg',soft:'surface',border:'line',divider:'line',text:'text',muted:'muted',selected:'selected',accent:'accent'} :
@@ -65,8 +111,19 @@
       if(!guard)return;
       try{if(pending)localStorage.setItem(guard,session);else if(localStorage.getItem(guard)===session)localStorage.removeItem(guard);}catch{}
     }
+    // WebView may deliver an IPC reply in the next display callback. Waiting
+    // for a further RAF after every reply halves scroll throughput. Let input
+    // and inertia reuse that callback, keeping only one frame in flight.
+    let lastMotion=0;
     function schedule(){
-      if(!requested&&!running&&!stopped)requested=requestAnimationFrame(flush);
+      if(running||stopped)return;
+      const motion=shown&&!blocked&&!document.hidden&&(events.length||tick);
+      if(motion && performance.now()-lastMotion>=8){
+        if(requested===-1)return;
+        if(requested)cancelAnimationFrame(requested);
+        requested=-1;
+        queueMicrotask(()=>flush(performance.now()));
+      }else if(!requested)requested=requestAnimationFrame(flush);
     }
     function invalidate(){dirty=true;if(enabled||shown)schedule();}
     function send(event){
@@ -125,7 +182,7 @@
       }
     }
     async function flush(now) {
-      requested=0;if(running||stopped)return;running=true;
+      requested=0;if(running||stopped)return;running=true;lastMotion=performance.now();
       let snapshot,inspectRequest;
       try {
         const blockedReason=!enabled?(recovered?'startup-recovery':'web'):document.hidden?'hidden':adapter.blocked();
@@ -223,6 +280,7 @@
         try{input.setPointerCapture(e.pointerId)}catch{}
         input.focus({preventScroll:true});
       }
+      if(adapter.pointer?.(e,send))return;
       send({kind:e.type.slice(7),pointer:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,time:e.timeStamp,
         touch:e.pointerType==='touch'||e.pointerType==='pen',ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey,alt:e.altKey});
     }
@@ -264,5 +322,5 @@
     registry.register('workspace.controls',api.inspect,{params:empty,risk:'read',description:'Visible native action IDs and logical hit bounds'});
     registry.register('workspace.mode.set',p=>api.setMode(p.mode),{params:{...empty,properties:{mode:{type:'string',enum:['native','web']}},required:['mode']},risk:'ui',description:'Change file workspace renderer on this device'});
   }
-  root.RHWorkspaceRuntime={create,visible,icon,trim,palette,mode,register};
+  root.RHWorkspaceRuntime={create,visible,icon,trim,palette,mode,register,glyph,glyphImage};
 })(window);

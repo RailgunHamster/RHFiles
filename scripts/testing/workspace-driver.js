@@ -88,6 +88,14 @@ async function testNativeWorkspace(fixture, dispatch = null) {
     await until(()=>checkbox.checked!==before,'settings to controller');
     await at('setting:settings-show-dotfiles');
     await until(()=>checkbox.checked===before,'settings round trip');
+    // Smaller windows show the duration selector below the fold. Exercise
+    // wheel routing inside the settings pane before asking for its hit target.
+    const panel=api().state().scrolls.find(s=>s.id==='overlay');
+    if(panel?.max>0 && !(await idList()).includes('setting:settings-notice-duration')){
+      const {x,y,w,h}=panel.rect;
+      api().send({kind:'wheel',x:x+w/2,y:y+h/2,delta:panel.max,time:performance.now()});
+      await until(async()=>(await idList()).includes('setting:settings-notice-duration'),'scroll to notice duration');
+    }
     await at('setting:settings-notice-duration');
     await until(async()=>(await idList()).includes('choice:0'),'settings options');
     api().send({kind:'key',key:'Escape',time:performance.now()});

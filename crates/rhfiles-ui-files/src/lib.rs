@@ -7,9 +7,9 @@ mod columns;
 mod recycle;
 
 fn columns(b: Bounds) -> [Bounds; 5] {
-    let space = (b.w - 20.).max(0.);
-    let mut widths = if space > 720. {
-        [space - 525., 140., 140., 140., 105.]
+    let space = (b.w - 38.).max(0.);
+    let mut widths = if space > 650. {
+        [space - 460., 140., 140., 100., 80.]
     } else if space > 550. {
         [space - 360., 140., 0., 119., 101.]
     } else if space > 370. {
@@ -35,6 +35,9 @@ fn header(s: &mut Scene, b: Bounds, r: &Request) {
     {
         if col.w < 20. {
             continue;
+        }
+        if *key != "name" {
+            s.fill(col.inner(0., 0., 1., col.h), "divider");
         }
         let sorted = *key == p.sort;
         let mut text = r.model.label(key).to_owned();
@@ -78,7 +81,7 @@ fn file_icon(s: &mut Scene, b: Bounds, row: &Row) {
 fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
     let c = columns(b);
     let leading = c[0];
-    file_icon(s, leading.inner(6., 0., 18., b.h).square(18.), row);
+    file_icon(s, leading.inner(6., 0., 16., b.h).square(16.), row);
     let badge = if row.badge.is_empty() { 0. } else { 24. };
     s.text(
         leading.inner(31., 0., leading.w - 38. - badge, b.h),
@@ -113,20 +116,21 @@ fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
         }
     }
 }
-fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize) {
+fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize, scrollable: bool) {
     let narrow = b.w < 235.;
     let leading = if narrow { 43. } else { 68. };
     file_icon(
         s,
-        b.inner(0., 0., leading, b.h)
-            .square(if narrow { 23. } else { 29. }),
+        b.inner(if narrow { 0. } else { 2. }, 0., leading, b.h)
+            .square(if narrow { 23. } else { 34. }),
         row,
     );
-    let content = (b.w - leading - 42.).max(1.);
+    let inset = if scrollable && !narrow { 56. } else { 0. };
+    let content = (b.w - leading - 46. - inset).max(1.);
     s.text(
-        b.inner(leading, 7., content, 25.),
+        b.inner(leading, 9., content, 25.),
         &row.name,
-        if narrow { 13. } else { 15. },
+        if narrow { 13. } else { 16. },
         main,
         -1,
         false,
@@ -137,20 +141,25 @@ fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize) {
         &row.detail
     };
     s.left(
-        b.inner(leading, 33., content, 21.),
+        b.inner(leading, 34., content, 21.),
         description,
-        11.5,
+        12.,
         "muted",
     );
-    let menu = b.inner(b.w - 44., 2., 40., b.h - 4.);
+    let menu = b.inner(b.w - 48. - inset, 2., 48., b.h - 4.);
     s.hit(menu, format!("rowmenu:{pane}:{}", row.index), 9.);
     s.icon(
-        menu.square(18.),
+        menu.square(22.),
         if row.selected { "checked" } else { "kebab" },
         if row.selected { "accent" } else { "muted" },
     );
     s.fill(
-        b.inner(leading, b.h - 1., b.w - leading - 12., 1.),
+        b.inner(
+            leading,
+            b.h - 1.,
+            b.w - leading - if scrollable { 60. } else { 16. },
+            1.,
+        ),
         "divider",
     );
 }
@@ -194,7 +203,8 @@ pub fn layout(req: &Request) -> Scene {
     let card = p.layout == "cards";
     let miller = p.layout == "columns";
     if miller && !p.columns.is_empty() {
-        columns::paint(&mut s, b, req);
+        header(&mut s, b.inner(0., 0., b.w, 32.), req);
+        columns::paint(&mut s, b.inner(0., 32., b.w, b.h - 32.), req);
         return s;
     }
     let trash = p.layout == "recycle";
@@ -363,7 +373,7 @@ pub fn layout(req: &Request) -> Scene {
             "sub"
         };
         if trash {
-            recycle::row(&mut s, row_bounds, row, main)
+            recycle::row(&mut s, row_bounds, row, main, i)
         } else if tiles {
             tile(&mut s, row_bounds, row, main, card, phone);
             if phone {
@@ -377,7 +387,7 @@ pub fn layout(req: &Request) -> Scene {
                 s.hit(menu, format!("rowmenu:{i}:{idx}"), 10.);
             }
         } else if phone {
-            mobile_row(&mut s, row_bounds, row, main, i)
+            mobile_row(&mut s, row_bounds, row, main, i, max > 0.)
         } else if miller {
             file_icon(&mut s, row_bounds.inner(9., 0., 18., h).square(18.), row);
             s.left(row_bounds.inner(34., 0., w - 54., h), &row.name, 12.5, main);

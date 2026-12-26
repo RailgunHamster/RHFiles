@@ -45,8 +45,11 @@ pub(super) fn attach<R: Runtime>(window: &WebviewWindow<R>) -> Result<Target, St
             if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err(std::io::Error::last_os_error().to_string());
             }
+            // HTTRANSPARENT alone only searches siblings on the same thread.
+            // WebView2 owns a separate input HWND. A transparent layered child
+            // lets Windows route input through it, even across GUI threads.
             let handle = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
                 name.as_ptr(),
                 null(),
                 WS_CHILD | WS_CLIPSIBLINGS,
@@ -61,6 +64,11 @@ pub(super) fn attach<R: Runtime>(window: &WebviewWindow<R>) -> Result<Target, St
             );
             if handle.is_null() {
                 return Err(std::io::Error::last_os_error().to_string());
+            }
+            if SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA) == 0 {
+                let error = std::io::Error::last_os_error();
+                DestroyWindow(handle);
+                return Err(error.to_string());
             }
             Ok(Target {
                 handle: handle as isize,

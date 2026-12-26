@@ -37,6 +37,7 @@ try{
       case 'parent_path':return home;
       case 'list_i18n_files':return ['zh-CN.json','en.json'];
       case 'get_drives':return [{label:'Windows',letter:'C:',path:'C:\\',total_bytes:512000000000,free_bytes:382000000000}];
+      case 'network_location':return {profiles:[]};
       case 'network_discover':case 'get_network_shares':case 'plugin_catalog':case 'load_pinned':case 'db_load_recent':case 'list_mtp_devices':case 'get_tags':return [];
       case 'component_status':return {plugins:[],status:'idle',available:[]};
       case 'load_window_state':return null;
@@ -51,6 +52,18 @@ try{
   await page.waitForFunction(()=>window.RHWorkspace,{},{timeout:12000});
   await page.waitForTimeout(470);
   await renderer.capture('fixture-desktop');
+  const geometry=await page.evaluate(async()=>{
+    const hits=await RHWorkspace.inspect();
+    const diff=[];
+    for(const [id,selector] of [['toolbar:new','#btn-new'],['toolbar:sort','#btn-sort'],['search','#search-area input,#filter-input'],['side-mode:0','#sidebar-mode-nav'],['side-mode:1','#sidebar-mode-tree']]){
+      const hit=hits.find(h=>h.id===id)?.rect;
+      const node=document.querySelector(selector)?.getBoundingClientRect();
+      if(!hit||!node||Math.abs(node.y+node.height/2-hit.y-hit.h/2)>3||
+        (id!=='search'&&Math.abs(node.x+node.width/2-hit.x-hit.w/2)>5))diff.push([id,hit,node?.toJSON()]);
+    }
+    return diff;
+  });
+  assert.deepEqual(geometry,[],'Desktop controls moved relative to source '+JSON.stringify(geometry));
   const result=await page.evaluate('('+desktopDriver()+')("C:\\\\Workspace")');
   console.log(JSON.stringify(result));assert.equal(result.pass,true);
   const stale=await page.evaluate(()=>{
@@ -71,6 +84,10 @@ try{
   }
   await click('file:0:2');
   await settle(()=>getTab().sel.size===1&&getTab().sel.has(2));
+  if(process.env.RHFILES_WORKSPACE_COMPARE==='1'){
+    await page.waitForTimeout(340);
+    await renderer.capture('fixture-preview');
+  }
   await click('file:0:6',{shift:true});
   await settle(()=>getTab().sel.size===5);
   const expected=await page.evaluate(()=>getSelectedPaths(false).map(e=>e.path));
@@ -127,6 +144,12 @@ try{
     RHWorkspace.scroll(lists[1].id,lists[1].max);
   });
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>/^column:0:\d+:308$/.test(h.id)));
+  await page.evaluate(()=>{
+    const lists=RHWorkspace.state().scrolls.filter(v=>v.id.startsWith('miller:'));
+    RHWorkspace.scroll(lists[1].id,0);
+  });
+  await settle(async()=> (await RHWorkspace.inspect()).some(h=>/^column:0:\d+:0$/.test(h.id))&&
+    RHWorkspace.state().scrolls.filter(v=>v.id.startsWith('miller:'))[1]?.offset===0);
   await renderer.capture('fixture-columns');
   await click('layout:details');
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='file:0:2'));
@@ -147,6 +170,10 @@ try{
   await settle(()=>recycleSelectedIds(getTab()).length===3);
   await page.evaluate(()=>RHWorkspace.inspect());
   await renderer.capture('fixture-recycle');
+  await click('trash-check:0:2');
+  await settle(()=>recycleSelectedIds(getTab()).length===2);
+  await click('trash-check:0:2');
+  await settle(()=>recycleSelectedIds(getTab()).length===3);
   await click('sort:0:name');
   await settle(()=>recycleModel(getTab()).sort==='name');
   assert.equal(await page.evaluate(()=>recycleSelectedIds(getTab()).length),3);

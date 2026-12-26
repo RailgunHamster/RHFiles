@@ -263,8 +263,9 @@ impl Engine {
             let Some(region) = self.scene.scrolls.iter().find(|s| s.id == id).cloned() else {
                 continue;
             };
-            let delta = v.speed * dt;
-            v.speed *= (-dt / 138.).exp();
+            let decay = (-dt / 185.).exp();
+            let delta = v.speed * 185. * (1. - decay);
+            v.speed *= decay;
             if self.scroll(&region, delta) && v.speed.abs() > 0.036 {
                 self.velocity.insert(id, v);
             }
@@ -322,6 +323,7 @@ impl Engine {
     fn moved(&mut self, c: &mut Capture, e: &Input) {
         let dx = e.x - c.start.x;
         let dy = e.y - c.start.y;
+        let was_pending = c.mode == Mode::Pending;
         if c.mode == Mode::Pending && dx.hypot(dy) > if e.touch { 9. } else { 5. } {
             c.mode = if self.model.phone
                 && self.model.overlay.is_none()
@@ -353,9 +355,18 @@ impl Engine {
             }
             Mode::Scroll => {
                 if let Some(r) = &c.region {
-                    let delta = c.last.y - e.y;
-                    let dt = (e.time - c.last.time).clamp(5., 96.) as f32;
-                    c.speed = (c.speed * 0.6 + delta / dt * 0.4).clamp(-2.2, 2.2);
+                    // Account for all movement before the drag crossed touch slop,
+                    // even if WebView combined several samples into this frame.
+                    let from = if was_pending { &c.start } else { &c.last };
+                    let delta = from.y - e.y;
+                    let dt = (e.time - from.time).clamp(4., 1000.) as f32;
+                    let blend = if was_pending {
+                        1.
+                    } else {
+                        1. - (-dt / 32.).exp()
+                    };
+                    let speed = (delta / dt).clamp(-4.5, 4.5);
+                    c.speed += (speed - c.speed) * blend;
                     self.scroll(r, delta);
                 }
             }
@@ -470,14 +481,25 @@ impl Engine {
             }
             "up" => {
                 self.pointer = (!e.touch).then_some([e.x, e.y]);
-                if let Some(c) = self.captures.remove(&e.pointer) {
+                if let Some(mut c) = self.captures.remove(&e.pointer) {
+                    // The last touch position can be delivered only on pointerup.
+                    if e.touch
+                        && matches!(c.mode, Mode::Pending | Mode::Scroll | Mode::Thumb)
+                        && (e.y - c.last.y).abs() > 0.5
+                    {
+                        self.moved(&mut c, &e);
+                    }
                     self.finish(c, &e, over.as_ref().map_or("", |v| v.id.as_str()));
                 }
             }
             "wheel" => {
                 if let Some(r) = self.region(e.x, e.y) {
                     self.velocity.remove(&r.id);
-                    self.scroll(&r, e.delta.clamp(-r.rect.h * 2., r.rect.h * 2.));
+                    // A wheel event may represent many notches queued during a
+                    // slow frame. The region already bounds the final position.
+                    if e.delta.is_finite() {
+                        self.scroll(&r, e.delta);
+                    }
                 }
             }
             "scroll" => {
@@ -500,5 +522,67 @@ impl Engine {
             _ => (),
         }
         self.last_time = e.time;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rhfiles_ui_kit::rect;
+
+    fn list() -> Engine {
+        let mut engine = Engine::default();
+        engine.model.phone = true;
+        engine.model.panes.push(Default::default());
+        engine.scene.scrolls.push(Scroll {
+            id: "files:0".into(),
+            rect: rect(0., 0., 350., 400.),
+            max: 10000.,
+            ..Default::default()
+        });
+        engine
+    }
+    fn touch(kind: &str, y: f32, time: f64) -> Input {
+        Input {
+            kind: kind.into(),
+            x: 100.,
+            y,
+            time,
+            touch: true,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn coalesced_swipe_matches_travel_including_touch_up() {
+        for movement in [
+            vec![],
+            vec![(348., 12.), (343., 19.), (220., 145.), (100., 265.)],
+        ] {
+            let mut engine = list();
+            engine.process(touch("down", 350., 6.));
+            for (y, time) in movement {
+                engine.process(touch("move", y, time));
+            }
+            engine.process(touch("up", 50., 310.));
+            assert!((engine.offsets["files:0"] - 300.).abs() < 0.01);
+            assert!(engine.actions.is_empty());
+            engine.process(touch("tick", 0., 326.));
+            assert!(engine.offsets["files:0"] > 300.);
+            engine.process(touch("down", 120., 331.));
+            assert!(engine.velocity.is_empty());
+        }
+    }
+    #[test]
+    fn stationary_release_stops_and_wheel_keeps_merged_notches() {
+        let mut engine = list();
+        engine.process(touch("down", 350., 1.));
+        engine.process(touch("move", 90., 200.));
+        engine.process(touch("up", 90., 380.));
+        assert!(engine.velocity.is_empty());
+        engine.process(Input {
+            delta: 1200.,
+            ..touch("wheel", 100., 395.)
+        });
+        assert_eq!(engine.offsets["files:0"], 1460.);
     }
 }

@@ -50,8 +50,19 @@ Android 在请求首帧前记录一次启动标记，正常返回后清除。如
 5. macOS 的 scripts/testing/macos-workspace-check.sh 只在名称匹配 RHFiles-workspace.* 的一次性项目副本中运行，临时注入隐藏窗口测试入口，结束后还原。
 6. Android 调试 APK 须在模拟器或授权设备上另测首帧、滑动、选中和重新进入。桌面离屏测试无法覆盖移动驱动或 Activity 的生命周期。
 
-### Android 模拟器回归
+### 界面对照
 
+设置环境变量 `RHFILES_WORKSPACE_COMPARE=1` 后运行 `npm run test:workspace`。同一批合成数据会生成原版 WebView 的 `fixture-*-reference.png` 和原生绘制的 `fixture-*.png`，抽屉分别打开后截图。要保留改动前的画面，可以提前把对应的原生截图放入 `test-artifacts/workspace/before-parity/`。运行 `node scripts/testing/workspace-compare.mjs` 生成本地对照页 `test-artifacts/workspace/compare.html`。截图只取本地测试数据。
+
+移动端测试会检查首页、目录、设置、多选、分屏、旋转和模拟系统留白，比较导航按钮中心和实际点击区域。横滑设置分类也要能到达末尾并滑回。桌面检查导航模式和工具栏按钮。离屏测试不覆盖 Android 系统合成。下方模拟器回归在同一环境变量下会额外在测试应用中切换两种界面并采集带状态栏的系统截图，结束时切回原生界面。
+
+### Android 模拟器回归
 使用单独的 WorkspaceQA 模拟器，下载目录只放一个 WorkspaceTest 文件夹，内含 130 个生成的文本文件。启动已授权读取这些文件的 RHFiles 调试包后运行 `node scripts/testing/workspace-android-check.mjs emulator-5586`，按实际情况替换模拟器序列号。脚本只接受这个名称的模拟器，自动创建并移除本次测试的端口转发。
 
 脚本通过调试 WebView 发送触摸事件。它检查 Vulkan 首帧、目录列表、长按多选、取消选择、连续滑动、惯性滚动结束、回到首页和前后台切换。进程重启、切到兼容界面、渲染线程异常都会令测试失败。结果保存在 `test-artifacts/workspace/android-vulkan.json`。
+
+### Windows 安装包鼠标回归
+
+在交互式 Windows 桌面运行 `pwsh -File scripts/testing/workspace-win-interactive.ps1`，默认使用 Velopack 暂存目录。脚本在临时目录生成 300 个文件和两个子目录，使用进程独立的配置和 WebView 数据目录启动发布程序，输出进程号和测试路径。
+
+用系统鼠标主键点选 A-Sample，再点 B-Folder，确认高亮、预览和状态栏一起改变。双击 A-Sample 后应显示 Opened.txt。使用上一级按钮返回，用次键打开文件菜单。点击新建标签和旧标签，滚动多行并检查预览和选择。分别在原生和兼容界面操作，确保原生绘制开启时可以点击。记录可执行文件版本、实际渲染模式和交互结果。通过调试接口向 WebView 注入的事件会绕过 Windows 子窗口的命中测试，无法验证这一步。
