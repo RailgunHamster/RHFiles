@@ -202,7 +202,7 @@ const desktopWorkspaceBrowser = (() => {
       return {index,name:String(file.name),kind:String(fileTypeLabel(file)||''),folder,icon:kind,thumb,size,
         created:String(formatFileDate(file.created_ts,file.created)||''),modified:String(modified),
         detail:trash?String(file.original_path||'').replace(/[\\/][^\\/]*$/,''):folder?String(modified):[size,modified].filter(Boolean).join(' · '),selected:sel.has(order.original(index)),
-        hidden:!!(file.is_hidden||file.hidden),cut:G.clipboard?.op==='cut'&&!!G.clipboard?.paths?.includes(file.path),
+        hidden:!!(file.is_hidden||file.hidden),cut:G.clipboard?.op==='cut'&&!!G.clipboard.paths?.has(file.path),
         badge:String(file.git_status||'')};
     }
     async function image(key){

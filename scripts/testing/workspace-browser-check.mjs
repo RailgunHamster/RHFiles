@@ -69,6 +69,32 @@ try{
     await page.mouse.click(b.x+b.w*.35,b.y+b.h*.5);
     if(mod.shift)await page.keyboard.up('Shift');
   }
+  await click('file:0:2');
+  await settle(()=>getTab().sel.size===1&&getTab().sel.has(2));
+  await click('file:0:6',{shift:true});
+  await settle(()=>getTab().sel.size===5);
+  const expected=await page.evaluate(()=>getSelectedPaths(false).map(e=>e.path));
+  for(const [key,op] of [['Control+c','copy'],['Control+x','cut']]){
+    await page.keyboard.press(key);
+    await settle(()=>G.clipboard?.paths?.size===5);
+    await page.waitForFunction(op=>G.clipboard.op===op,op);
+    assert.deepEqual(await page.evaluate(()=>[...G.clipboard.paths]),expected);
+    await settle(()=>RHWorkspace.active());
+  }
+  await page.keyboard.press('Delete');
+  await settle(()=>!RHWorkspace.active()&&document.activeElement?.closest('.app-confirm-overlay'));
+  assert.match(await page.locator('.app-confirm-overlay').innerText(),/\b5\b/);
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.active());
+  await click('file:0:4');
+  await settle(()=>getTab().sel.size===1&&getTab().sel.has(4));
+  await page.keyboard.press('F2');
+  await settle(()=>!RHWorkspace.active()&&(document.activeElement?.tagName==='INPUT'||document.activeElement?.isContentEditable));
+  assert.equal(await page.evaluate(()=>document.activeElement.value),'Row 003.md');
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.active());
+  await page.evaluate(()=>{G.clipboard=null;RHWorkspace.invalidate();});
+  console.log('PASS multi-file clipboard, delete prompt and rename');
   await click('toolbar:settings');
   await settle(()=>document.getElementById('settings-dialog').getClientRects().length>0);
   await page.evaluate(()=>switchSettingsSection('general',false));
