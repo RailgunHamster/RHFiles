@@ -237,6 +237,7 @@
           pendingPages=false;
         }
         const inputEvents=events.splice(0);
+        adapter.motion?.advance(scrolls,inputEvents);
         if(tick){inputEvents.push({kind:'tick',time:now});tick=false}
         const bitmaps=[];let bytes=0;
         while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<10000000){
@@ -280,6 +281,7 @@
           }catch(error){adapter.report?.(String(error));invalidate();}
         }
         adapter.present?.(scrolls);
+        if(adapter.motion?.acknowledge(scrolls,inputEvents))tick=true;
       }catch(e){inspectRequest?.reject(e);pending?.reject(e);pending=null;stop(e);}
       finally{
         running=false;

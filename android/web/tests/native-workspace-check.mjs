@@ -174,6 +174,38 @@ try{
   await until(async()=>(await state()).layout[0].selected===2,'multiple selection');
   await tap('phone:0:sel-close');
   await until(async()=>(await state()).layout[0].selected===0,'clear selection');
+  const offset=async()=>(await state()).scrolls.find(v=>v.id==='files:0').offset;
+  const reset=async()=>{
+    await page.evaluate(()=>RHWorkspace.scroll('files:0',0));
+    await until(async()=>await offset()===0,'reset list');
+  };
+  async function swipe(duration,hold=0){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:140,y:610}]});
+    for(let i=1;i<=6;i++){
+      await page.waitForTimeout(duration/6);
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:140,y:610-i*46}]});
+    }
+    if(hold)await page.waitForTimeout(hold);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await page.waitForTimeout(390);
+    return await offset();
+  }
+  const held=await swipe(140,190);
+  assert.ok(Math.abs(held-276)<5,'hold stops at the release point '+held);
+  await reset();
+  const slow=await swipe(610);
+  assert.ok(slow>=272&&slow<480,'slow release '+slow);
+  await reset();
+  const fast=await swipe(85);
+  assert.ok(fast>slow+90&&fast<1800,'fast release '+fast+' vs slow '+slow);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:140,y:610}]});
+  await page.waitForTimeout(85);
+  const stopped=await offset();
+  await page.waitForTimeout(155);
+  assert.equal(await offset(),stopped,'touch stops motion immediately');
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+  checks.push('held '+held+' slow '+slow+' fast '+fast+' touch stops fling');
+  await reset();
   const view=await state();
   const files=view.scrolls.find(s=>s.id==='files:0');
   assert.ok(files.thumb&&files.end<50&&files.max>20000);

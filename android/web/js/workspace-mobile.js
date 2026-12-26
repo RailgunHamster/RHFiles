@@ -264,7 +264,78 @@
     root.rhfilesWorkspacePane={snapshot,blocked,list,ready,offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
     if(!workbench.child())host({frames:()=>[],mode:()=> 'single',active:()=>0,setActive:()=>{}});
   }
+  // Estimate velocity from the last part of the actual gesture, before the
+  // frame transport coalesces moves. Integrate by elapsed time, never by frame
+  // count. Only file lists participate. The host owns direct dragging.
+  function fileMotion(){
+    const fingers=new Map(),flights=new Map();
+    const clear=()=>{fingers.clear();flights.clear();};
+    function pointer(e,panes){
+      if(e.pointerType!=='touch')return;
+      const id=e.pointerId,t=e.timeStamp,x=e.clientX,y=e.clientY;
+      if(e.type==='pointerdown'){
+        fingers.delete(id);
+        const {scrolls,panels}=api().state();
+        if(panels.includes('overlay')||panels.includes('drawer'))return clear();
+        const view=scrolls.find(v=>v.id.startsWith('files:')&&v.max>0&&
+          x>=v.rect.x&&x<v.rect.x+v.rect.w&&y>=v.rect.y&&y<v.rect.y+v.rect.h);
+        if(!view)return;
+        flights.delete(view.id);
+        const b=view.thumb;
+        if(b&&x>=b.x-22&&y>=b.y-5&&y<=b.y+b.h+5)return;
+        const pane=panes[Number(view.id.slice(6))];
+        if(!pane?.current())return;
+        fingers.set(id,{id:view.id,pane,initial:view.offset,x,y,samples:[{y,t}],changed:t});
+        return;
+      }
+      const f=fingers.get(id);
+      if(!f||e.type==='pointerleave')return;
+      if(e.type==='pointercancel'){fingers.delete(id);return;}
+      const a=f.samples;
+      if(Math.abs(a.at(-1).y-y)>.5)f.changed=t;
+      if(t>a.at(-1).t)a.push({y,t});
+      while(a.length>2&&a[1].t<t-100)a.shift();
+      if(e.type!=='pointerup')return;
+      fingers.delete(id);
+      if(!f.pane.current()||Math.abs(y-f.y)<10||Math.abs(x-f.x)>=Math.abs(y-f.y))return;
+      // Ignore stationary tails and use a window instead of the last tiny
+      // pointer-up delta. A short flick and a slow drag should feel different.
+      const duration=t-a[0].t;
+      const v=duration>=8&&duration<=175&&t-f.changed<75?(a[0].y-y)/duration:0;
+      const speed=Math.abs(v)<.16?0:Math.max(-4.8,Math.min(4.8,v));
+      const tau=Math.min(435,155+Math.abs(speed)*103);
+      flights.set(f.id,{...f,speed,tau,pointer:id,released:t,start:null});
+    }
+    function acknowledge(scrolls,events){
+      for(const [id,f] of flights){
+        if(f.start!==null)continue;
+        if(!events.some(e=>e.kind==='up'&&e.pointer===f.pointer&&e.time===f.released))continue;
+        const v=scrolls.find(s=>s.id===id);
+        if(!v||Math.abs(v.offset-f.initial)<3||!f.pane.current()){flights.delete(id);continue;}
+        f.start=performance.now();
+        f.origin=v.offset;
+      }
+      return flights.size>0;
+    }
+    function advance(scrolls,events){
+      if(events.some(e=>['blur','wheel','scroll','key'].includes(e.kind)))return clear();
+      const time=performance.now();
+      for(const [id,f] of flights){
+        if(f.start===null){if(time-f.released>500)flights.delete(id);continue;}
+        const v=scrolls.find(s=>s.id===id);
+        if(!f.pane.current()||!v||v.rect.w<=0){flights.delete(id);continue;}
+        const elapsed=Math.max(0,time-f.start),decay=Math.exp(-elapsed/f.tau);
+        const delta=Math.min(v.max,Math.max(0,f.origin+f.speed*f.tau*(1-decay)));
+        // A scroll command replaces the shell's short fallback fling. Both
+        // animations must never run at the same time on the same pane.
+        events.push({kind:'scroll',id,delta,time});
+        if(delta<=0||delta>=v.max||Math.abs(f.speed)*decay<.035||elapsed>1750)flights.delete(id);
+      }
+    }
+    return {pointer,acknowledge,advance,clear};
+  }
   function host(controller){
+    const motion=fileMotion();
     if(!root.__TAURI_INTERNALS__?.invoke||root.RHWorkspace)return;
     let panes=[],providers=[];
     const sources=()=>{
@@ -328,6 +399,7 @@
     // settings gesture from being reinterpreted as a drawer gesture.
     const swipes=new Map();
     function pointer(e,send){
+      motion.pointer(e,panes);
       if(e.type==='pointerdown'){
         swipes.delete(e.pointerId);
         const {panels}=api().state();
@@ -357,10 +429,12 @@
       invalidate();
       return true;
     }
-    RHWorkspaceRuntime.create({pointer,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot,present,suspend(){
+    RHWorkspaceRuntime.create({pointer,motion,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot,present,suspend(){
+      motion.clear();
       providers.forEach(p=>p.restoreScroll());
     },report(reason){console.warn('[workspace]',reason);},install(api){
       api.observe(document.body);RHWorkspaceRuntime.register(api);
+      RHFilesUI.listen(root,'resize',motion.clear,undefined,'workspace.mobile.motion');
       RHFilesUI.listen(root,'rhfiles-window-layout',api.invalidate,undefined,'workspace.mobile.layout');
     }});
   }
