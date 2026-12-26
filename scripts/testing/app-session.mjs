@@ -103,6 +103,12 @@ export async function launchApp({emulateFocus=false,desktopId='e2e-isolated',pro
       const relative=path.relative(profileRoot,directory||'');
       if(path.isAbsolute(relative)||relative==='..'||relative.startsWith('..'+path.sep))throw Error('Unsafe profile: '+JSON.stringify(profile));
     }
+    // The WebView2 suite uses DOM hit targets. Select that surface explicitly
+    // after verifying isolation. Native input has its own workspace suite.
+    if(process.env.RHFILES_TEST_WORKSPACE==='web'){
+      await evaluate("RHWorkspace.setMode('web')");
+      await until(()=>evaluate("!RHWorkspace.enabled() && !RHWorkspace.active() && RHWorkspace.input.hidden"),'isolated WebView workspace');
+    }
     await evaluate('G.settings.autoUpdateEnabled=false;G.settings.adaptiveLayout=false;G.settings.previewEnabled=false;true');
     const screenshot=async name=>{
       const result=await send('Page.captureScreenshot',{format:'png'});

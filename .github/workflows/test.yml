@@ -102,6 +102,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Protocol fixture dependencies failed' }
       - name: Real WebView2 file workflows including tab drag and delete confirmations
         env:
+          RHFILES_TEST_WORKSPACE: 'web'
           RHFILES_NATIVE_PLAYER_QA: '1'
           RHFILES_REQUIRE_NATIVE_DRAG_QA: '1'
           # CI has no physical GPU/display: actual decode and bounded GDI frames,
@@ -111,7 +112,12 @@ jobs:
           RHFILES_EXPECT_RENDERER: 'gdi-compatibility'
         run: npm run test:e2e
       - name: Markdown PDF built-in and external converter workflows
+        env:
+          RHFILES_TEST_WORKSPACE: 'web'
         run: npm run test:pdf
+      - name: Native desktop and Android workspace input, scrolling and drawing
+        if: ${{ !cancelled() }}
+        run: npm run test:workspace
       - name: Preserve failure evidence and workflow report
         if: always()
         uses: actions/upload-artifact@v4
