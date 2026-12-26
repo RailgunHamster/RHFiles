@@ -43,7 +43,9 @@ try {
         $archive=Join-Path $scratch ($tree[0]+'.tar')
         $inputs=@($assetRoot)
         if ($Platform -eq 'android') { $inputs+=@('android/reader','android/surface-assets.json','src') }
-        git -C $repo archive --format=tar "--output=$archive" $tree[1] -- @inputs
+        # Reconstruct the same baseline on every publisher, including releases
+        # predating the LF attributes for the Android reader and media licenses.
+        git -C $repo -c core.autocrlf=false -c core.eol=lf archive --format=tar "--output=$archive" $tree[1] -- @inputs
         tar -xf $archive -C $dest
         if ($Platform -eq 'android') {
             cargo run --quiet --locked --manifest-path $manifestPath -p rhfiles-plugin-updates --bin cordis-pack -- stage-android-surfaces $dest (Join-Path $dest $assetRoot)

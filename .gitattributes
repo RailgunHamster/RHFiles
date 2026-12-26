@@ -4,5 +4,11 @@
 # Offline PDF renderer and font/decoder data are checked against exact hashes.
 /src/vendor/pdfjs/** -text
 /android/web/vendor/pdfjs/** -text
+# These Android surface assets are hashed as bytes, including their line endings.
+/android/reader/**/*.txt text eol=lf
+/android/reader/**/LICENSE text eol=lf
+/src/vendor/pinyin-pro/LICENSE text eol=lf
+/src/vendor/pinyin-pro/PROVENANCE.txt text eol=lf
+/src/vendor/rhvideo/LICENSE text eol=lf
 *.sh text eol=lf
 *.plist text eol=lf
