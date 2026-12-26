@@ -10,18 +10,53 @@ const componentUpdates = (() => {
     en: {label:'Use new plugins in this window',busy:'Finish active file tasks before reloading this window.'},
   };
   let actions, language, root, offer, running, message, activeRevision, lastCheck=0, lastSource='', pendingRestart=false, bootConfirmed=false, rawInvoke=null;
-  let liveRevision='';
-  function needsReload(){
-    const pinned = new URL(document.baseURI).pathname.match(/^\/__rhfiles_cordis\/([^/]+)\//);
-    return activeRevision && activeRevision!==liveRevision && pinned && pinned[1] !== activeRevision;
+  let liveRevision='',currentSequence=0;
+  // Android mounts a file pane inside the window which owns input and drawing.
+  // A reload inside just the iframe would leave gestures on the old generation.
+  function workbench(){
+    try{
+      const frame=globalThis.frameElement,host=globalThis.parent;
+      if(frame?.matches('iframe.file-pane')&&host?.RHFilesWorkbench&&
+        host.document.getElementById('workbench')?.contains(frame))return host;
+    }catch{/* Foreign documents never control navigation. */}
+    return null;
   }
+  const revisionOf=doc=>new URL(doc.baseURI).pathname.match(/^\/__rhfiles_cordis\/(bundled|[0-9a-f]{64})\//)?.[1];
+  function needsReload(){
+    const host=workbench(),pane=revisionOf(document);
+    return !!(activeRevision && activeRevision!==liveRevision && pane &&
+      (pane!==activeRevision || (host&&revisionOf(host.document)!==activeRevision)));
+  }
+  function reloadWindow(){
+    const destination=workbench()?.location||location;
+    const url=new URL(destination.href);
+    url.pathname=url.pathname.replace(/^\/__rhfiles_cordis\/(?:bundled|[0-9a-f]{64})\//,'/');
+    url.searchParams.set('rhfiles-revision',activeRevision);
+    setTimeout(()=>destination.replace(url.href),0);
+  }
+  async function finishLegacyActivation(){
+    // Old APKs unpin only the child on "activate". A normally created pane
+    // always has a pinned path. Repair just that explicit, single-pane handoff.
+    const host=workbench();
+    if(!host||new URL(location.href).pathname!=='/index.html'||host.RHFilesWorkbench.dual(globalThis))return false;
+    const revision=revisionOf(document);
+    if(!revision||revision==='bundled'||revision===revisionOf(host.document)||
+       new URL(host.location.href).searchParams.get('rhfiles-revision')===revision)return false;
+    const state=await rawInvoke('component_status',{});
+    if(state.pendingRestart||state.revision!==revision)return false;
+    return !!(await actions.invoke('plugins.update.activate')).reloading;
+  }
+
   function paint() {
     if (!root?.isConnected) return;
     const w=words[language()]||words.en;
     const controls=root.ownerDocument.createElement('div');
     controls.className='settings-actions button-row';
     const title=document.createElement('h3');title.textContent=w.title;
-    const status=document.createElement('p');status.setAttribute('role','status');status.textContent=message||'';
+    const status=document.createElement('p');status.setAttribute('role','status');
+    const verified=activeRevision===revisionOf(document)&&!needsReload();
+    status.textContent=message===w.current&&needsReload()?w.applied:
+      message===w.current&&verified&&currentSequence?w.current+' · '+w.generation+' '+currentSequence:message||'';
     const button=(label,fn,site)=>{
       const b=document.createElement('button');b.type='button';b.className='dialog-btn';b.textContent=label;b.disabled=!!running;
       RHFilesUI.listen(b,'click',()=>fn().catch(()=>{}),undefined,site);
@@ -81,10 +116,8 @@ const componentUpdates = (() => {
         paint();
         return {reloading:false,busy:true};
       }
-      const url=new URL(location.href);
-      url.pathname=url.pathname.replace(/^\/__rhfiles_cordis\/(?:bundled|[0-9a-f]{64})\//,'/');
       if(saveWindow)saveWindow();
-      setTimeout(()=>location.replace(url.href),0);
+      reloadWindow();
       return {reloading:true,revision:activeRevision};
     },{params:schema(),risk:'ui'});
     api.register('plugins.update.restart',async()=>{
@@ -104,6 +137,7 @@ const componentUpdates = (() => {
     if(!rawInvoke||bootConfirmed)return {confirmed:false};
     bootConfirmed=true;
     try{
+      if(await finishLegacyActivation())return {confirmed:false,reloading:true};
       const ok=await rawInvoke('component_boot_ok',{});
       return {confirmed:!!ok};
     }catch{return {confirmed:false};}
@@ -113,7 +147,7 @@ const componentUpdates = (() => {
     paint();
     try{
       const state=await actions.invoke('plugins.update.status'),w=words[language()]||words.en;
-      activeRevision=state.revision;
+      activeRevision=state.revision;currentSequence=state.sequence||0;
       pendingRestart=!!state.pendingRestart;
       if(!message){
         message=pendingRestart?w.restartPending:state.rolledBack?(state.diagnostic||w.rolledBack):state.diagnostic||(state.sequence?w.generation+' '+state.sequence:w.bundled);

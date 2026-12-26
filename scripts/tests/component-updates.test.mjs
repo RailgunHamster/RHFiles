@@ -30,7 +30,7 @@ test('plugin updates use the selected source, defer busy files and reload only t
   assert.equal(saved,false);
   assert.equal((await api.invoke('plugins.update.activate')).reloading,true);
   assert.equal(saved,true);
-  assert.deepEqual(navigation,['https://tauri.localhost/index.html?pane=second']);
+  assert.deepEqual(navigation,['https://tauri.localhost/index.html?pane=second&rhfiles-revision='+revision]);
 });
 
 test('boot confirmation is idempotent and restart-required updates wait for idle file tasks',async()=>{
@@ -74,3 +74,29 @@ test('boot confirmation is idempotent and restart-required updates wait for idle
   assert.equal(calls.filter(c=>c.method==='component_boot_ok').length,1);
   assert.equal(calls.filter(c=>c.method==='component_restart').length,1);
 });
+
+for(const scenario of ['explicit','legacy','busy','split','already active']){
+  test('Android host and file pane activate together / '+scenario,async()=>{
+    const rev='d'.repeat(64),base='http://tauri.localhost/';
+    const nav=[],commands=new Map();
+    const frame={matches:s=>s==='iframe.file-pane'};
+    const hostPinned=scenario==='already active'?rev:'bundled';
+    const host={document:{baseURI:base+'__rhfiles_cordis/'+hostPinned+'/',getElementById:id=>id==='workbench'?{contains:f=>f===frame}:null},
+      location:{href:base+'?layout=wide',replace:s=>nav.push(s)},RHFilesWorkbench:{dual:()=>scenario==='split'}};
+    const prev=scenario==='explicit';
+    const pane=base+'__rhfiles_cordis/'+(prev?'bundled':rev)+'/index.html?pane=first';
+    const api={register:(id,f)=>commands.set(id,f),invoke:(id,p)=>commands.get(id)(p)};
+    let confirmed=0;
+    const raw=async k=>{if(k==='component_status')return {revision:rev};if(k==='component_boot_ok'){confirmed++;return true;}throw Error(k);};
+    const sandbox=vm.createContext({URL,document:{baseURI:pane},location:{href:prev?pane:base+'index.html?pane=first',replace:()=>assert.fail('must reload owner')},
+      parent:host,frameElement:frame,api,raw,idle:()=>scenario!=='busy',setTimeout:f=>f()});
+    vm.runInContext(readFileSync(new URL('../../android/web/js/component-updates.js',import.meta.url),'utf8'),sandbox);
+    vm.runInContext("componentUpdates.register(api,raw,()=>({}),()=>'zh',idle)",sandbox);
+    if(prev)await api.invoke('plugins.update.activate');
+    else await vm.runInContext('componentUpdates.confirmBoot()',sandbox);
+    if(prev||scenario==='legacy'){
+      assert.deepEqual(nav,[base+'?layout=wide&rhfiles-revision='+rev]);
+      assert.equal(confirmed,0);
+    }else assert.deepEqual(nav,[]);
+  });
+}
