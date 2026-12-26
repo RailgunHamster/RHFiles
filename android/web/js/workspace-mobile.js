@@ -270,6 +270,48 @@
   function fileMotion(){
     const fingers=new Map(),flights=new Map();
     const clear=()=>{fingers.clear();flights.clear();};
+    // Android OverScroller distance law in logical px/ms. A power ease-out
+    // with this duration starts exactly at the release velocity and reaches
+    // rest without a cutoff. Use slightly less friction than stock Android.
+    const power=Math.log(.78)/Math.log(.9);
+    const drag=.011*9.80665*39.37*160*.84;
+    function trajectory(v){
+      if(!Number.isFinite(v)||Math.abs(v)<.16)return {speed:0,distance:0,duration:1};
+      const speed=Math.max(-8,Math.min(8,v));
+      const range=drag*Math.pow(350*Math.abs(speed)/drag,power/(power-1));
+      const duration=Math.min(1800,power*range/Math.abs(speed));
+      return {speed,duration,distance:speed*duration/power};
+    }
+    const remaining=(f,time)=>f.start==null?1:Math.max(0,1-Math.max(0,time-f.start)/f.duration);
+    function sample(f,y,t){
+      const a=f.samples,last=a.at(-1);
+      if(t<=last.t)return;
+      if(Math.abs(last.y-y)>.5)f.changed=t;
+      a.push({y,t});
+      while(a.length>2&&a[1].t<t-100)a.shift();
+    }
+    function velocity(f,t){
+      const a=f.samples;
+      // A stationary UP can arrive one or more display frames after the
+      // final move. Keep the last moving sample, but reject a deliberate hold.
+      if(t-f.changed>=75)return 0;
+      let n=a.length;
+      while(n>2&&a[n-1].t>f.changed)n--;
+      const duration=a[n-1].t-a[0].t;
+      if(duration<8||duration>175)return 0;
+      // Fit the slope across the sample window so a tiny last delta or
+      // batched pointermove doesn't erase a fast flick.
+      let x=0,y=0,xx=0,xy=0;
+      for(let i=0;i<n;i++){
+        const dt=a[i].t-a[0].t;
+        x+=dt;y+=a[i].y;xx+=dt*dt;xy+=dt*a[i].y;
+      }
+      const v=(x*y-n*xy)/(n*xx-x*x);
+      const same=v*f.carry>0;
+      const rapid=t-f.down<=270&&Math.abs(v)>=.8;
+      return same&&rapid?v+Math.sign(v)*Math.min(Math.abs(v)*.65,Math.abs(f.carry)*.7):v;
+    }
+
     function pointer(e,panes){
       if(e.pointerType!=='touch')return;
       const id=e.pointerId,t=e.timeStamp,x=e.clientX,y=e.clientY;
@@ -280,31 +322,29 @@
         const view=scrolls.find(v=>v.id.startsWith('files:')&&v.max>0&&
           x>=v.rect.x&&x<v.rect.x+v.rect.w&&y>=v.rect.y&&y<v.rect.y+v.rect.h);
         if(!view)return;
+        const previous=flights.get(view.id);
+        const carry=previous?.pane.current()?previous.speed*remaining(previous,t)**(power-1):0;
         flights.delete(view.id);
         const b=view.thumb;
         if(b&&x>=b.x-22&&y>=b.y-5&&y<=b.y+b.h+5)return;
         const pane=panes[Number(view.id.slice(6))];
         if(!pane?.current())return;
-        fingers.set(id,{id:view.id,pane,initial:view.offset,x,y,samples:[{y,t}],changed:t});
+        fingers.set(id,{id:view.id,pane,initial:view.offset,x,y,down:t,carry,samples:[{y,t}],changed:t});
         return;
       }
       const f=fingers.get(id);
       if(!f||e.type==='pointerleave')return;
       if(e.type==='pointercancel'){fingers.delete(id);return;}
-      const a=f.samples;
-      if(Math.abs(a.at(-1).y-y)>.5)f.changed=t;
-      if(t>a.at(-1).t)a.push({y,t});
-      while(a.length>2&&a[1].t<t-100)a.shift();
+      if(e.type==='pointermove'){
+        for(const point of e.getCoalescedEvents?.()||[])sample(f,point.clientY,point.timeStamp);
+      }
+      sample(f,y,t);
       if(e.type!=='pointerup')return;
       fingers.delete(id);
-      if(!f.pane.current()||Math.abs(y-f.y)<10||Math.abs(x-f.x)>=Math.abs(y-f.y))return;
-      // Ignore stationary tails and use a window instead of the last tiny
-      // pointer-up delta. A short flick and a slow drag should feel different.
-      const duration=t-a[0].t;
-      const v=duration>=8&&duration<=175&&t-f.changed<75?(a[0].y-y)/duration:0;
-      const speed=Math.abs(v)<.16?0:Math.max(-4.8,Math.min(4.8,v));
-      const tau=Math.min(435,155+Math.abs(speed)*103);
-      flights.set(f.id,{...f,speed,tau,pointer:id,released:t,start:null});
+      if(!f.pane.current())return;
+      if(Math.abs(f.carry)>.16&&Math.hypot(x-f.x,y-f.y)<9)return 'brake';
+      if(Math.abs(y-f.y)<10||Math.abs(x-f.x)>=Math.abs(y-f.y))return;
+      flights.set(f.id,{pane:f.pane,initial:f.initial,...trajectory(velocity(f,t)),pointer:id,released:t,start:null});
     }
     function acknowledge(scrolls,events){
       for(const [id,f] of flights){
@@ -324,12 +364,12 @@
         if(f.start===null){if(time-f.released>500)flights.delete(id);continue;}
         const v=scrolls.find(s=>s.id===id);
         if(!f.pane.current()||!v||v.rect.w<=0){flights.delete(id);continue;}
-        const elapsed=Math.max(0,time-f.start),decay=Math.exp(-elapsed/f.tau);
-        const delta=Math.min(v.max,Math.max(0,f.origin+f.speed*f.tau*(1-decay)));
+        const left=remaining(f,time);
+        const delta=Math.min(v.max,Math.max(0,f.origin+f.distance*(1-left**power)));
         // A scroll command replaces the shell's short fallback fling. Both
         // animations must never run at the same time on the same pane.
         events.push({kind:'scroll',id,delta,time});
-        if(delta<=0||delta>=v.max||Math.abs(f.speed)*decay<.035||elapsed>1750)flights.delete(id);
+        if(delta<=0||delta>=v.max||left===0||!f.speed)flights.delete(id);
       }
     }
     return {pointer,acknowledge,advance,clear};
@@ -399,7 +439,10 @@
     // settings gesture from being reinterpreted as a drawer gesture.
     const swipes=new Map();
     function pointer(e,send){
-      motion.pointer(e,panes);
+      if(motion.pointer(e,panes)==='brake'){
+        send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
+        return true;
+      }
       if(e.type==='pointerdown'){
         swipes.delete(e.pointerId);
         const {panels}=api().state();
