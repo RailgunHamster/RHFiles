@@ -74,6 +74,18 @@ impl Capture {
     }
 }
 impl Engine {
+    // Capture keeps the initial position for drag deltas. Paint feedback on the
+    // current thumb instead, even if the finger has moved outside the rail.
+    pub(crate) fn held_thumb_at(&self, x: f32, y: f32) -> bool {
+        self.captures.values().any(|capture| {
+            capture.mode == Mode::Thumb
+                && capture.region.as_ref().is_some_and(|region| {
+                    self.scene.scrolls.iter().any(|current| {
+                        current.id == region.id && current.thumb.is_some_and(|t| t.has(x, y))
+                    })
+                })
+        })
+    }
     fn pane_at(&self, x: f32, y: f32) -> usize {
         self.scene
             .slots
@@ -563,6 +575,28 @@ mod tests {
             time,
             touch: true,
             ..Default::default()
+        }
+    }
+    #[test]
+    fn drawer_thumb_tracks_the_finger_and_releases_on_cancel_or_up() {
+        for end in ["cancel", "up"] {
+            let mut engine = list();
+            let region = &mut engine.scene.scrolls[0];
+            region.id = "drawer:0".into();
+            region.thumb = Some(rect(341., 0., 9., 96.));
+            engine.drawer = Some((0, 1.));
+            let mut event = touch("down", 25., 0.);
+            event.x = 320.; // Outside the visible line, within the original finger target.
+            engine.process(event);
+            assert!(engine.held_thumb_at(349., 25.));
+            engine.process(touch("move", 329., 60.));
+            assert_eq!(engine.offsets["drawer:0"], 10000.);
+            engine.scene.scrolls[0].thumb = Some(rect(341., 304., 9., 96.));
+            assert!(!engine.held_thumb_at(349., 25.));
+            assert!(engine.held_thumb_at(349., 329.));
+            engine.process(touch(end, 329., 70.));
+            assert!(!engine.held_thumb_at(349., 329.));
+            assert!(engine.actions.is_empty());
         }
     }
     #[test]

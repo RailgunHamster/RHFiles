@@ -3370,6 +3370,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
+ "ttf-parser",
  "wgpu",
  "windows-sys 0.61.2",
 ]

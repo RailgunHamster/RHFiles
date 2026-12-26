@@ -34,7 +34,16 @@ fn fonts() -> e::FontDefinitions {
             let mut normal = fonts.families[&FontFamily::Proportional].clone();
             let mut strong = normal.clone();
             let mut load = |key: &str, paths: &[&str], index: u32| -> bool {
-                let Some(bytes) = paths.iter().find_map(|name| std::fs::read(name).ok()) else {
+                let Some((bytes, index)) = paths.iter().find_map(|name| {
+                    let bytes = std::fs::read(name).ok()?;
+                    #[cfg(any(target_os = "android", target_os = "linux"))]
+                    let index = if key == "cjk" {
+                        crate::cjk::simplified_face(&bytes)?
+                    } else {
+                        index
+                    };
+                    Some((bytes, index))
+                }) else {
                     return false;
                 };
                 let mut fd = e::FontData::from_owned(bytes);
@@ -311,7 +320,13 @@ impl Painter {
                         }
                         Paint::Box(b, r, fill, stroke) => {
                             let rect = bounds(*b);
-                            if !fill.is_empty() {
+                            if m.phone && fill == "scroll" && engine.held_thumb_at(b.cx(), b.cy()) {
+                                painter.rect_filled(
+                                    rect.expand2(vec2(1., 0.)),
+                                    *r + 1.,
+                                    color(m, "dim"),
+                                );
+                            } else if !fill.is_empty() {
                                 painter.rect_filled(rect, *r, color(m, fill));
                             }
                             if !stroke.is_empty() {

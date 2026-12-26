@@ -11,6 +11,7 @@ serde_json = "1"
 rhfiles-ui-kit = { path = "../rhfiles-ui-kit" }
 rhfiles-modules = {path="../rhfiles-modules"}
 egui = "=0.31.1"
+ttf-parser = "0.25"
 egui-wgpu = {version="=0.31.1", default-features=false}
 wgpu = "24.0"
 pollster = "0.4"
