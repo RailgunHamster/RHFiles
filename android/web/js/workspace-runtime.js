@@ -8,6 +8,24 @@
   const mode = () => { try { return localStorage.getItem(KEY) === 'web' ? 'web' : 'native'; } catch { return 'native'; } };
   const visible = node => !!(node && !node.hidden && node.getClientRects().length);
   const trim = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+  // Android WebView and desktop browsers expose rounded integer innerWidth.
+  // At DPR 3, 1916 physical pixels become 639 CSS pixels. A 1917 px buffer
+  // then gets bilinearly resampled across every glyph by the compositor.
+  function surfaceSize(width,height,scale,viewport,screenKey){
+    const near=(a,b)=>Number.isFinite(a)&&a>0&&Math.abs(a-b)<=Math.max(1,scale*.5);
+    const physical=(logical,visual)=>{
+      const rounded=Math.round(logical*scale),exact=Math.round(visual*scale);
+      return viewport?.scale===1&&near(exact,rounded)?exact:rounded;
+    };
+    let w=physical(width,viewport?.width),h=physical(height,viewport?.height);
+    const key=/^screen-([0-9]{2,5})x([0-9]{2,5})$/.exec(screenKey||'');
+    if(key){
+      const x=Number(key[width<=height?1:2]),y=Number(key[width<=height?2:1]);
+      // Never stretch an app window or a keyboard-resized view to the display.
+      if(near(x,w)&&near(y,h)){w=x;h=y;}
+    }
+    return {width:w/scale,height:h/scale,scale};
+  }
   function icon(name,folder) {
     if(folder) return 'folder';
     const ext=String(name||'').split('.').pop().toLowerCase();
@@ -85,7 +103,7 @@
     let recovered=false;
     try{recovered=!!guard&&!!localStorage.getItem(guard);}catch{}
     let enabled=mode()==='native'&&!recovered, stopped=false, shown=false, blocked=false, inspection=false;
-    let sequence=0, revision=0, backend='', reason='', last=null, pending=null, running=false,panels=[];
+    let surface=null, sequence=0, revision=0, backend='', reason='', last=null, pending=null, running=false,panels=[];
     let dirty=true, needsHide=false, tick=false, requested=0, pendingPages=false, pageEpoch=0;
     let events=[], images=[], pages=[], scrolls=[], hits=[], frames=0, lastDuration=0;
     const waiting=new Set(),queue=[];
@@ -98,7 +116,7 @@
     input.style.cssText='position:fixed;inset:0;z-index:2147483646;touch-action:none;user-select:none;outline:none;overscroll-behavior:contain';
     document.body.appendChild(input);
     const listen=(node,name,handler,options)=>RHFilesUI.listen(node,name,handler,options,'workspace.'+name);
-    const state=()=>({mode:enabled?'native':'web',active:shown,backend,reason,revision,frames,scrolls,sequence,panels,
+    const state=()=>({mode:enabled?'native':'web',active:shown,backend,reason,revision,frames,scrolls,sequence,panels,surface,
       layout:last?.model.panes.map(p=>({layout:p.layout,count:p.count,selected:p.selected,home:p.home})),frameMs:lastDuration});
     function observe(node) {
       const observer=new MutationObserver(changes=>{
@@ -225,7 +243,8 @@
           const entry=images.shift();bytes+=entry.data.length;bitmaps.push(entry);
         }
         inspectRequest=pending;pending=null;
-        const frame={schema:SCHEMA,session,sequence:++sequence,width:innerWidth,height:innerHeight,scale:devicePixelRatio||1,
+        surface=surfaceSize(innerWidth,innerHeight,devicePixelRatio||1,root.visualViewport,adapter.screenKey?.());
+        const frame={schema:SCHEMA,session,sequence:++sequence,...surface,
           model:needsModel?snapshot.model:undefined,selections:needsModel?snapshot.selections:undefined,
           events:inputEvents,pages:batch,images:bitmaps,inspect:inspection||!!inspectRequest};
         const begin=performance.now();
@@ -322,5 +341,5 @@
     registry.register('workspace.controls',api.inspect,{params:empty,risk:'read',description:'Visible native action IDs and logical hit bounds'});
     registry.register('workspace.mode.set',p=>api.setMode(p.mode),{params:{...empty,properties:{mode:{type:'string',enum:['native','web']}},required:['mode']},risk:'ui',description:'Change file workspace renderer on this device'});
   }
-  root.RHWorkspaceRuntime={create,visible,icon,trim,palette,mode,register,glyph,glyphImage};
+  root.RHWorkspaceRuntime={create,surfaceSize,visible,icon,trim,palette,mode,register,glyph,glyphImage};
 })(window);

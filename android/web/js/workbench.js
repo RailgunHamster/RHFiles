@@ -144,7 +144,7 @@ const workbench=(()=>{
     addFrame('first');if(active===1)addFrame('second');layout();setActive(active);
     androidAutomation.host({frames:()=>frames,active:()=>active,layout:()=>({mode,preference,screen,orientation}),setLayout:chooseLayout});
     window.rhfilesHandleBack=()=>{if(ui.isSheetOpen()){ui.closeSheet();return true;}if(window.RHMobileWorkspace?.back())return true;return frames[active]?.contentWindow?.rhfilesHandleBack?.()??true;};
-    window.RHMobileWorkspace?.host({frames:()=>frames,active:()=>active,mode:()=>mode,setActive,openLayout});
+    window.RHMobileWorkspace?.host({frames:()=>frames,screenKey:()=>screen,active:()=>active,mode:()=>mode,setActive,openLayout});
     window.addEventListener('resize',layout);
     window.addEventListener('rhfiles-storage-changed',()=>broadcast('rhfiles-storage-changed'));
       window.addEventListener('rhfiles-locations-changed',()=>broadcast('rhfiles-locations-changed'));

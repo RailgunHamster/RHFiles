@@ -85,8 +85,8 @@
   function snapshot(){
     const map=new Map();
     const bind=(id,el)=>{map.set(id,el);return id;};
-    const panes=[browser.read(0,bind)];
-    if(G.dualOn)panes.push(browser.read(1,bind));
+    const panes=[browser.read(0,bind,currentPanes[0]?.tab)];
+    if(G.dualOn)panes.push(browser.read(1,bind,currentPanes[1]?.tab));
     currentPanes=panes;
     const commands=selector=>Array.from($('command-bar').querySelectorAll(selector)).filter(visible).map(el=>command(el,bind));
     const active=browser.active();

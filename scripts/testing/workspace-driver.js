@@ -59,11 +59,17 @@ async function testNativeWorkspace(fixture, dispatch = null) {
     await at('layout:details');
     await until(()=>api().state().layout[0].layout==='details','details');
     const oldId=getTab().id;
+    const scrollAt=()=>api().state().scrolls.find(v=>v.id==='files:0')?.offset;
+    api().scroll('files:0',645);
+    await until(()=>scrollAt()===645,'scroll before tab switch');
     await at('newtab:0');
     await until(()=>getTab().id!==oldId,'open tab');
     const newId=getTab().id;
     await at('tab:0:'+oldId);
     await until(()=>getTab().id===oldId&&api().state().layout[0].count>=320,'restore previous tab');
+    await until(()=>scrollAt()===645,'restore previous tab offset');
+    api().scroll('files:0',0);
+    await until(()=>scrollAt()===0,'scroll back after restoring tab');
     await at('tabclose:0:'+newId);
     await until(()=>!getTab(newId),'close specified tab');
     await at('toolbar:dual');

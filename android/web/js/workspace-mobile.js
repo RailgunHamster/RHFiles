@@ -192,6 +192,9 @@
       }
       const symbols=new Map();
       function symbol(entry){
+        // A generic document SVG would hide the native type label. Keep the
+        // original typed icon and avoid scheduling a bitmap for every type.
+        if(!entry.isDir&&!entry.isRecycleEntry&&['txt','md','pdf','apk','code'].includes(icon(entry.name,false)))return '';
         const kind=entry.isRecycleEntry?'trash':app.entryVolumeSpace(entry)?'storage':entry.isDir?'folder':entry.kind;
         if(!symbols.has(kind)){
           const ink=({folder:'#d29b3a',image:'#9463bd',audio:'#268d88',video:'#c96669',document:'#528dc1',code:'#528dc1',archive:'#ad8255',apk:'#27877f'})[kind]||'#7b8795';
@@ -354,7 +357,7 @@
       invalidate();
       return true;
     }
-    RHWorkspaceRuntime.create({pointer,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot,present,suspend(){
+    RHWorkspaceRuntime.create({pointer,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot,present,suspend(){
       providers.forEach(p=>p.restoreScroll());
     },report(reason){console.warn('[workspace]',reason);},install(api){
       api.observe(document.body);RHWorkspaceRuntime.register(api);

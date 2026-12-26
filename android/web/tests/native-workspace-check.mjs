@@ -20,6 +20,10 @@ try{
     const file=(name,dir=false)=>({name,path:root+'/'+name,kind:dir?'folder':'document',isDir:dir,size:46,modifiedMs:1700000000000});
     const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
     window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
+      if(cmd==='workspace_frame'){
+        const text=args.frame.pages.flatMap(p=>p.items).find(row=>row.name==='测试-0.txt');
+        if(text)window.fixtureTextIcon=[text.icon,text.thumb];
+      }
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,args);
       switch(cmd){
         case 'get_permission_status':return {manageExternalStorage:true,sharedStorageReadable:true,sharedStorageWritable:true};
@@ -60,6 +64,21 @@ try{
     assert.ok(res.width>500&&res.height>500&&Math.max(res.width,res.height)>1000);checks.push(res.backend);
   };
   await until(async()=>(await state())?.active,'first native frame');
+  const surfaces=await page.evaluate(()=>{
+    const dims=(...args)=>{
+      const {width,height,scale}=RHWorkspaceRuntime.surfaceSize(...args);
+      return [Math.round(width*scale),Math.round(height*scale)];
+    };
+    return [
+      dims(639,720,3,null,'screen-1916x2160'),
+      dims(720,639,3,null,'screen-1916x2160'),
+      dims(639,415,3,{width:638.6667,height:415,scale:1},'screen-1916x2160'),
+      dims(322,720,3,{width:161,height:360,scale:2},'screen-1916x2160'),
+      dims(1115,728,1.25,{width:1115.2,height:728,scale:1}),
+    ];
+  });
+  assert.deepEqual(surfaces,[[1916,2160],[2160,1916],[1916,1245],[966,2160],[1394,910]]);
+  checks.push('physical surface dimensions');
   await capture('phone');
   async function checkNavigation(label){
     const diffs=await page.evaluate(async()=>{
@@ -136,6 +155,7 @@ try{
   await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from settings');
   await tap('phone:0:tile-storage-0');
   await until(async()=>(await state()).layout[0].count===1002,'open storage');
+  assert.deepEqual(await page.evaluate(()=>window.fixtureTextIcon),['txt',''],'generic icons must not cover the TXT label');
   await capture('folder');
   await checkNavigation('path navigation');
   await tap('rowmenu:0:2');

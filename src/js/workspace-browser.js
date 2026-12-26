@@ -109,7 +109,7 @@ const desktopWorkspaceBrowser = (() => {
     }
     return out;
   }
-  function read(i,bind){
+  function read(i,bind,previousTab){
     const state=paneAt(i),right=!!i,tab=tabAt(i);
     const entries=state.entries||[];
     const sel=state.sel||new Set();
@@ -196,7 +196,8 @@ const desktopWorkspaceBrowser = (() => {
       columnViews.set(column.node,{start:view.start,end:view.end,offset:view.offset,focus:column.focus});
       if(view.start<column.start||view.end>column.end)RHWorkspace.invalidate();
     }
-    if(previous?.path===path && previous.epoch!==token && previous.layout===model.layout)model.resetScroll=previous.offset;
+    if(previous?.path===path && previous.layout===model.layout &&
+       (previous.epoch!==token || previousTab!==tab))model.resetScroll=previous.offset;
     const reveal=state._workspaceReveal;
     if(Number.isInteger(reveal)){model.reveal=Math.max(0,order.view(reveal));delete state._workspaceReveal;}
     const current=()=>state===paneAt(i)&&tab===tabAt(i)&&path===String(state.path||'')&&token===epoch(state,i);
