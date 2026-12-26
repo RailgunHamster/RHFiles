@@ -271,6 +271,14 @@ const ui = (() => {
   }
 
   let setDrawerOpen=()=>{};
+  // Physical drag distance stays 1:1. Only settling uses the flick velocity.
+  function drawerRelease(closing,dx,width,velocity) {
+    const travel=closing?-dx:dx;
+    const fling=closing?-velocity:velocity;
+    // Tiny reverse movements on lift must not undo a completed drag.
+    if (travel>=Math.min(width/5,48) || (travel>=18&&fling>=.45)) return !closing;
+    return closing;
+  }
   function bindDrawerSwipe({canOpen, isOpen, prepare}) {
     const drawer=document.getElementById('drawer'),overlay=scrim();
     let gesture=null,progress=0,settleTimer,suppressClick=false;
@@ -294,7 +302,7 @@ const ui = (() => {
     RHFilesUI.listen(document,'touchstart', event => {
       gesture = null;
       suppressClick=false;
-      if (event.touches.length !== 1 || isSheetOpen()) return;
+      if (event.touches.length !== 1 || isSheetOpen() || event.target.id==='rh-workspace-input') return;
       if(document.body.classList.contains('wide-layout'))return;
       const closing = isOpen();
       if (closing ? !event.target.closest('#drawer') && event.target!==overlay : !canOpen() || event.target.closest('input,textarea,select,[contenteditable=true],[role=tablist],[data-horizontal-scroll],[data-swipe-open]')) return;
@@ -307,7 +315,7 @@ const ui = (() => {
       if (event.touches.length !== 1) {if(gesture.horizontal)setDrawerOpen(gesture.closing);gesture=null;return;}
       const touch = event.touches[0], dx = touch.clientX-gesture.x, dy = touch.clientY-gesture.y;
       if (!gesture.horizontal && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) { gesture = null; return; }
-      if(!gesture.horizontal && Math.abs(dx)>8 && Math.abs(dx)>Math.abs(dy)*1.5 && (gesture.closing?dx<0:dx>0)){
+      if(!gesture.horizontal && Math.abs(dx)>8 && Math.abs(dx)>Math.abs(dy)*1.2 && (gesture.closing?dx<0:dx>0)){
         gesture.horizontal=true;clearTimeout(settleTimer);if(!gesture.closing)prepare();
       }
       if(gesture.horizontal){
@@ -324,8 +332,8 @@ const ui = (() => {
       const dx = event.changedTouches[0].clientX-current.x;
       if (event.cancelable) event.preventDefault();
       suppressClick=true;
-      const fast=performance.now()-current.lastTime<120 && Math.abs(current.velocity)>.45 && Math.abs(dx)>20;
-      setDrawerOpen(fast?current.velocity>0:current.closing?progress>.8:progress>=.2);
+      const velocity=performance.now()-current.lastTime<100?current.velocity:0;
+      setDrawerOpen(drawerRelease(current.closing,dx,width(),velocity));
     }, {passive:false},"android.web.js.ui.bindDrawerSwipe.35d8499c54a0");
     RHFilesUI.listen(document,'touchcancel', () => {if(gesture?.horizontal)setDrawerOpen(gesture.closing);gesture=null;}, {passive:true},"android.web.js.ui.bindDrawerSwipe.758cf78135a0");
     RHFilesUI.listen(document,'click',event=>{if(suppressClick){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();}},{capture:true},"android.web.js.ui.bindDrawerSwipe.bfe5feccd472");
@@ -437,6 +445,6 @@ const ui = (() => {
     }
     return root.removable?'sd':'storage';
   }
-  return { icon, el, toast, openSheet, closeSheet, isSheetOpen, setPreviewFullscreen, isPreviewFullscreen, onPreviewFullscreen, prompt, confirm, bindScrim, bindDrawerSwipe, bindFileGestures, serviceAction, storageSymbol, setDrawerOpen:opened=>setDrawerOpen(opened), copyText, ICONS,
+  return { icon, el, toast, openSheet, closeSheet, isSheetOpen, setPreviewFullscreen, isPreviewFullscreen, onPreviewFullscreen, prompt, confirm, bindScrim, drawerRelease, bindDrawerSwipe, bindFileGestures, serviceAction, storageSymbol, setDrawerOpen:opened=>setDrawerOpen(opened), copyText, ICONS,
     setCloseGuard: fn => { closeGuard = fn; }, onClosed: fn => { cleanup = fn; } };
 })();

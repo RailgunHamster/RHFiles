@@ -1148,16 +1148,21 @@
     catch{button.hidden=help.hidden=true;}
   }
   function setSettingsSection(section){
+    const previous=settingsSection;
     settingsSection=['display','index','storage','updates','sync','backup','about','plugins'].includes(section)?section:'display';
     if(state.route.tool==='settings')state.route.section=settingsSection;
     if(settingsSection==='plugins')pluginSettings.show($('plugin-status'),'zh');
     for(const panel of document.querySelectorAll('[data-settings-panel]'))panel.hidden=panel.dataset.settingsPanel!==settingsSection;
     for(const tab of document.querySelectorAll('[data-settings-section]')){const active=tab.dataset.settingsSection===settingsSection;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;tab.classList.toggle('active',active);}
+    if(previous!==settingsSection)$('tool-page').scrollTop=0;
     rememberNavigation();
   }
-  async function rebuildIndex() {
+  async function rebuildIndex({automatic=false}={}) {
     await api.indexStart({ roots: state.roots.filter(root=>!api.isVirtual(root.path)).map(root=>root.path) });
-    state.index = { ...state.index, indexing: true }; ui.toast('开始建立索引，可继续浏览文件'); pollIndex();
+    state.index = { ...state.index, indexing: true };
+    if (state.route.tool==='settings') $('index-status').textContent='正在更新索引…';
+    else if (!automatic && state.route.screen!=='home') ui.toast('开始建立索引，可继续浏览文件');
+    pollIndex();
     if (state.route.screen === 'home') renderHome();
   }
   function pollIndex() {
@@ -1168,8 +1173,11 @@
         $('index-status').textContent = status.indexing ? '正在索引：' + fmt.count(status.scannedDirs) + ' 个文件夹' : '已索引 ' + fmt.count(status.entryCount) + ' 个名称';
         if (!status.indexing) {
           clearInterval(indexTimer); indexTimer = null;
-          if (status.error) error(status.error); else ui.toast('文件索引已更新');
-          if (['home','library','search'].includes(state.route.screen)) await go(state.route,{replace:true});
+          if (status.error) error(status.error);
+          // Update the existing card in place. A background refresh must not
+          // navigate, interrupt an active drawer drag or put a toast above it.
+          if (state.route.screen === 'home') renderHome();
+          else if (['library','search'].includes(state.route.screen)) await go(state.route,{replace:true});
         }
       } catch { clearInterval(indexTimer); indexTimer=null; }
     },1500);
@@ -1387,7 +1395,7 @@
     await go({screen:'home'},{replace:true});
     if (api.featuresAvailable()) {
       if(workbench.primary())androidFeatures.receiveShares().catch(error);
-      if (workbench.primary()&&permissions.manageExternalStorage && !state.index?.indexing && (!state.index?.lastFinishedMs || Date.now()-state.index.lastFinishedMs>3600000)) rebuildIndex().catch(error);
+      if (workbench.primary()&&permissions.manageExternalStorage && !state.index?.indexing && (!state.index?.lastFinishedMs || Date.now()-state.index.lastFinishedMs>3600000)) rebuildIndex({automatic:true}).catch(error);
     }
   }
   async function boot() {

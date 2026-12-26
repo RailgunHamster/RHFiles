@@ -42,13 +42,9 @@
     let entries=[],saved=null,scene=0,route=null,display=null,restore,swiped=-1;
     const instance=crypto.getRandomValues(new Uint32Array(1))[0];
     const currentRoute=()=>state.route;
-    const toolKey=()=>{
-      if(state.route.screen!=='tool')return '';
-      if(state.route.tool==='history')return 'history';
-      if(state.route.tool!=='settings')return '';
-      const section=document.querySelector('[data-settings-panel]:not([hidden])')?.dataset.settingsPanel;
-      return ['display','index','backup','plugins'].includes(section)?section:'';
-    };
+    // All settings sections share the same Cordis form, including native
+    // keyboard, select and details controls. Never switch renderers per tab.
+    const toolKey=()=>state.route.screen==='tool'&&state.route.tool==='history'?'history':'';
     function list(value,requested,position){
       entries=value;scene++;swiped=-1;
       const same=display===state.view && route===currentRoute();
@@ -87,38 +83,15 @@
       if(key){
         const items=[];
         tool={kind:key,items};
-        if(key==='history'){
-          for(const node of $('tool-extra').querySelectorAll('.history-heading button,.visit-history-row,p')){
-            if(!visible(node))continue;
-            if(node.matches('button'))items.push(command('history-clear',node));
-            else if(node.matches('p'))items.push({title:text(node),disabled:true});
-            else{
-              const btn=node.querySelector('.visit-history-open');
-              items.push({id:attach('history-'+items.length,btn),title:text(node.querySelector('strong')),icon:getIcon(btn)||'folder',
-                sub:[text(node.querySelector('time')),text(node.querySelector('small'))].join('   '),
-                aux:attach('remove-history-'+items.length,node.querySelector('.icon-btn'))});
-            }
-          }
-        }else{
-          const nav=$('tool-settings').querySelector('.settings-nav');
-          tool.x=nav.scrollLeft;
-          tool.subtitle=text($('image-browse-mode')?.parentElement.firstChild);
-          for(const tab of $('tool-settings').querySelectorAll('[data-settings-section]')){
-            if(visible(tab))items.push({id:attach('section-'+tab.dataset.settingsSection,tab),group:true,icon:'section',title:text(tab),selected:key===tab.dataset.settingsSection});
-          }
-          const section=document.querySelector('[data-settings-panel="'+key+'"]');
-          for(const node of section.querySelectorAll('h2,h3,h4,p,button,li[data-plugin],.kv')){
-            if(!visible(node)||node.matches('li button'))continue;
-            if(node.matches('button')){
-              const c=command('config-'+(node.id||items.length),node);
-              c.selected=node.getAttribute('aria-pressed')==='true';
-              c.icon=node.dataset.gallerySetting?'gallery-mode':({'btn-theme':'theme','btn-hidden':'eye','btn-workspace':'grid','btn-reindex':'refresh','btn-clear-index':'trash'})[node.id]||'forward';
-              items.push(c);
-            }else if(node.matches('li')){
-              const toggle=node.querySelector('button');
-              items.push({title:node.dataset.plugin,sub:[text(node.querySelector('small')),text(toggle)].filter(Boolean).join('   '),
-                id:toggle?attach('plugin-'+items.length,toggle):'',disabled:!toggle||toggle.disabled,icon:'grid'});
-            }else if(text(node))items.push({title:text(node),group:node.matches('h2,h3,h4'),disabled:true});
+        for(const node of $('tool-extra').querySelectorAll('.history-heading button,.visit-history-row,p')){
+          if(!visible(node))continue;
+          if(node.matches('button'))items.push(command('history-clear',node));
+          else if(node.matches('p'))items.push({title:text(node),disabled:true});
+          else{
+            const btn=node.querySelector('.visit-history-open');
+            items.push({id:attach('history-'+items.length,btn),title:text(node.querySelector('strong')),icon:getIcon(btn)||'folder',
+              sub:[text(node.querySelector('time')),text(node.querySelector('small'))].join('   '),
+              aux:attach('remove-history-'+items.length,node.querySelector('.icon-btn'))});
           }
         }
       }
@@ -374,8 +347,71 @@
     }
     return {pointer,acknowledge,advance,clear};
   }
+  // Android 0.1.79/80: the host settles from the last move rather than
+  // pointerup. Preserve the final sample even on a one-frame flick. Only
+  // claim horizontal home/drawer gestures, never a file or scrollbar drag.
+  function drawerMotion(){
+    const fingers=new Map();
+    function pointer(e,panes,send){
+      if(e.pointerType!=='touch'||e.type==='pointerleave')return false;
+      const id=e.pointerId,x=e.clientX,y=e.clientY,time=e.timeStamp;
+      if(e.type==='pointerdown'){
+        fingers.delete(id);
+        const {panels,scrolls}=api().state();
+        if(panels.includes('overlay'))return false;
+        for(const [i,p] of panes.entries()){
+          const v=p.model.viewport;
+          if(p.rail||x<v.x||x>=v.x+v.w||y<v.y||y>=v.y+v.h)continue;
+          const drawer=scrolls.find(s=>s.id==='drawer:'+i);
+          if(!drawer&&!p.model.home)break;
+          const thumb=(drawer||scrolls.find(s=>s.id==='home:'+i))?.thumb;
+          if(thumb&&x>=thumb.x-22&&x<thumb.x+thumb.w&&y>=thumb.y-5&&y<=thumb.y+thumb.h+5)break;
+          fingers.set(id,{p,x,y,lastX:x,lastTime:time,velocity:0,closing:!!drawer,
+            width:Math.min(v.w*.84,320),hostWidth:Math.min(v.w*.84,335)});
+          break;
+        }
+        return false;
+      }
+      const f=fingers.get(id);
+      if(!f)return false;
+      const up=e.type==='pointerup';
+      if(up||e.type==='pointercancel')fingers.delete(id);
+      if(!f.p.current())return false;
+      if(e.type==='pointercancel'){
+        // The host rounds its last offset on cancellation. Restore the
+        // initial position before handing it the system cancel event.
+        if(f.horizontal)send({kind:'move',pointer:id,touch:true,x:f.x,y:f.y,time});
+        return false;
+      }
+      const dx=x-f.x,dy=y-f.y;
+      if(!f.horizontal){
+        if(Math.hypot(dx,dy)<=9)return !up;
+        if(Math.abs(dx)<=Math.abs(dy)*1.2||(f.closing?dx>0:dx<0)){
+          fingers.delete(id);
+          return false;
+        }
+        f.horizontal=true;
+      }
+      const dt=time-f.lastTime;
+      if(dt>0&&Math.abs(x-f.lastX)>=3){
+        f.velocity=(x-f.lastX)/dt;f.lastX=x;f.lastTime=time;
+      }
+      const direction=f.closing?-1:1;
+      let distance=Math.max(0,direction*dx/f.width);
+      if(up){
+        const open=ui.drawerRelease(f.closing,dx,f.width,time-f.lastTime<100?f.velocity:0);
+        // Map the decision across the legacy host's 20% settle threshold.
+        distance=open!==f.closing?Math.max(distance,.21):Math.min(distance,.16);
+      }
+      const point={pointer:id,touch:true,x:f.x+direction*(up?Math.max(10,f.hostWidth*distance):f.hostWidth*distance),y:f.y,time};
+      send({...point,kind:'move'});
+      if(up)send({...point,kind:'up'});
+      return true;
+    }
+    return {pointer,clear:()=>fingers.clear()};
+  }
   function host(controller){
-    const motion=fileMotion();
+    const motion=fileMotion(),drawer=drawerMotion();
     if(!root.__TAURI_INTERNALS__?.invoke||root.RHWorkspace)return;
     let panes=[],providers=[];
     const sources=()=>{
@@ -434,50 +470,23 @@
           return batch[a.pane].action(a);
         }};
     }
-    const present=scrolls=>{for(const v of scrolls)if(v.id.startsWith('files:'))panes[Number(v.id.split(':')[1])]?.save(v.offset);};
-    // Scroll the same settings strip as the WebView and prevent a horizontal
-    // settings gesture from being reinterpreted as a drawer gesture.
-    const swipes=new Map();
+    const present=scrolls=>{
+      for(const v of scrolls)if(v.id.startsWith('files:'))panes[Number(v.id.split(':')[1])]?.save(v.offset);
+    };
     function pointer(e,send){
+      if(drawer.pointer(e,panes,send))return true;
       if(motion.pointer(e,panes)==='brake'){
         send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
         return true;
       }
-      if(e.type==='pointerdown'){
-        swipes.delete(e.pointerId);
-        const {panels}=api().state();
-        if(panels.includes('overlay')||!panels.includes('tool'))return false;
-        for(const [i,p] of panes.entries()){
-          const t=p.model.tool,v=p.model.viewport;
-          if(!t||t.kind==='history'||v.w>=720||e.clientX<v.x||e.clientX>=v.x+v.w||
-              e.clientY<v.y+66||e.clientY>=v.y+130)continue;
-          const nav=sources()[i]?.win.document.querySelector('.settings-nav');
-          if(nav)swipes.set(e.pointerId,{nav,x:e.clientX,y:e.clientY,offset:nav.scrollLeft});
-        }
-        return false;
-      }
-      const state=swipes.get(e.pointerId);if(!state)return false;
-      if(e.type!=='pointermove'){
-        if(e.type!=='pointerleave')swipes.delete(e.pointerId);
-        return state.moving;
-      }
-      const dx=e.clientX-state.x,dy=e.clientY-state.y;
-      if(!state.moving){
-        if(Math.hypot(dx,dy)<7)return true;
-        if(Math.abs(dx)<=Math.abs(dy)){swipes.delete(e.pointerId);return false;}
-        state.moving=true;
-        send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
-      }
-      state.nav.scrollLeft=state.offset-dx;
-      invalidate();
-      return true;
+      return false;
     }
     RHWorkspaceRuntime.create({pointer,motion,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot,present,suspend(){
-      motion.clear();
+      motion.clear();drawer.clear();
       providers.forEach(p=>p.restoreScroll());
     },report(reason){console.warn('[workspace]',reason);},install(api){
       api.observe(document.body);RHWorkspaceRuntime.register(api);
-      RHFilesUI.listen(root,'resize',motion.clear,undefined,'workspace.mobile.motion');
+      RHFilesUI.listen(root,'resize',()=>{motion.clear();drawer.clear();},undefined,'workspace.mobile.motion');
       RHFilesUI.listen(root,'rhfiles-window-layout',api.invalidate,undefined,'workspace.mobile.layout');
     }});
   }

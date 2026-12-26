@@ -21,6 +21,7 @@ try{
     const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
     window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
       if(cmd==='workspace_frame'){
+        if(args.frame.model?.notice)(window.fixtureNotices??=[]).push(args.frame.model.notice);
         const text=args.frame.pages.flatMap(p=>p.items).find(row=>row.name==='测试-0.txt');
         if(text)window.fixtureTextIcon=[text.icon,text.thumb];
       }
@@ -29,17 +30,19 @@ try{
         case 'get_permission_status':return {manageExternalStorage:true,sharedStorageReadable:true,sharedStorageWritable:true};
         case 'get_storage_roots':return [{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}];
         case 'app_info':return {version:'0.1.0-test',platform:'android'};
-        case 'index_status':return {entryCount:entries.length,lastFinishedMs:1700000000000,indexing:false};
+        case 'index_start':window.fixtureIndexStarted=true;return null;
+        case 'index_status':return {entryCount:entries.length+(window.fixtureIndexStarted?1:0),lastFinishedMs:Date.now(),indexing:false};
         case 'list_dir':return {path:args.path,parent:args.path===root?null:root,entries:args.path===root?entries:[]};
         case 'read_thumbnail':return null;
         case 'get_logs':return {entries:[]};
         case 'plugin_catalog':return [];
+        case 'component_status':return {plugins:[{id:'workspace-bridge',scope:'components',state:'active',origin:'update'}]};
         default:return null;
       }
     }};
     window.RHFilesNative={postMessage(value){
       const {command,id}=JSON.parse(value);
-      const result=({capabilities:{dualPane:true,version:1,nativeBack:true},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false})[command]??null;
+      const result=({capabilities:{dualPane:true,version:1,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
   });
@@ -119,8 +122,17 @@ try{
   await page.setViewportSize({width:412,height:875});
   await page.waitForTimeout(320);
   await checkNavigation('rotate back to portrait');
+  const filePane=page.frameLocator('#workbench iframe').first();
+  await filePane.locator('.index-update').evaluate(button=>button.click());
+  await until(async()=>await filePane.locator('.index-update').isDisabled(),'index started');
   await tap('phone:0:btn-menu');
   await until(async()=>!!await hit('phone:0:nav-settings'),'tap drawer');
+  await until(async()=>!await filePane.locator('.index-update').isDisabled(),'index completed while drawer open');
+  assert.ok(await hit('phone:0:nav-settings'));
+  assert.match(await filePane.locator('.index-caption').textContent(),/1,?003 个已索引项目/);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureNotices||[]),[]);
+  assert.ok(!await filePane.locator('#toast').isVisible());
+  checks.push('index completion leaves drawer unobstructed');
   await capture('drawer');
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!(await state()).panels.includes('drawer'),'back closes drawer');
@@ -133,24 +145,86 @@ try{
     await frame.locator('#drawer-close').evaluate(btn=>btn.click());
     await until(async()=>!!await hit('phone:0:tile-settings'),'return from reference drawer');
   }
-  await tap('phone:0:tile-settings');
-  await until(async()=>!!await hit('phone:0:config-btn-workspace'),'display settings');
-  await capture('phone-settings');
-  await checkNavigation('settings navigation');
   const cdp=await page.context().newCDPSession(page);
+  const child=page.frameLocator('#workbench iframe').first();
+  // Exercise an actual touch stream with a slight diagonal, then use
+  // timestamped samples for cases that depend on the release speed.
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:104,y:413}]});
+  for(const [x,y] of [[108,415],[132,427],[168,445],[179,457]])
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await page.waitForTimeout(420);
+  assert.ok(await hit('phone:0:nav-settings'));
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!(await state()).panels.includes('drawer'),'diagonal swipe and back');
+  async function homeGesture(points,end='pointerup') {
+    await page.evaluate(({points,end})=>{
+      const surface=document.getElementById('rh-workspace-input');
+      const start=performance.now()-points.at(-1)[2];
+      for(const [i,[x,y,t]] of points.entries()){
+        const type=i===0?'pointerdown':i===points.length-1?end:'pointermove';
+        const event=new PointerEvent(type,{pointerType:'touch',pointerId:81,clientX:x,clientY:y,bubbles:true,cancelable:true});
+        Object.defineProperty(event,'timeStamp',{value:start+t});
+        surface.dispatchEvent(event);
+      }
+    },{points,end});
+    await page.waitForTimeout(420);
+    return (await state()).panels.includes('drawer');
+  }
+  assert.ok(await homeGesture([[120,400,0],[172,400,36],[198,400,52]]),'last horizontal movement');
+  assert.ok(!await homeGesture([[190,400,0],[175,400,25],[152,400,42]]),'quick close');
+  assert.ok(await homeGesture([[120,400,0],[144,402,36]]),'short flick without intermediate updates');
+  assert.ok(!await homeGesture([[200,401,0],[149,402,400],[136,402,550]]),'slow close');
+  assert.ok(!await homeGesture([[120,400,0],[198,400,90],[128,400,180],[128,400,220]]),'intentional return');
+  assert.ok(!await homeGesture([[120,400,0],[124,355,80],[128,301,150]]),'vertical');
+  assert.ok(!await homeGesture([[65,400,0],[285,400,175],[299,400,220]],'pointercancel'),'interrupted swipe');
+  assert.ok(!await homeGesture([[120,400,0],[135,401,20],[135,401,90]]),'short movement');
+  assert.ok(await homeGesture([[120,400,0],[182,400,170],[178,400,175]]),'minor reversal on release');
+  assert.ok(!await homeGesture([[196,400,0],[152,400,61]]),'close after interrupted swipe');
+  assert.ok(await homeGesture([[86,400,0],[125,400,320],[150,400,550]]),'one fifth slow drag');
+  checks.push('drawer direction, final input and speed');
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!(await state()).panels.includes('drawer'),'back closes after swipe');
+  await tap('phone:0:tile-settings');
+  await until(async()=>!(await state()).active&&await child.locator('#btn-workspace').isVisible(),'settings form');
+  assert.equal((await state()).mode,'native');
   const settingsSwipe=async(start,end)=>{
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y:92}]});
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:end,y:92}]});
+    const nav=await child.locator('.settings-nav').boundingBox();
+    const y=nav.y+nav.height/2;
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]});
+    for(let n=1;n<=8;n++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start+(end-start)*n/8,y}]});
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    await page.waitForTimeout(160);
-    assert.ok(!(await state()).panels.includes('drawer'));
+    await page.waitForTimeout(280);
+    assert.ok(!await child.locator('#drawer').isVisible());
   };
   await settingsSwipe(350,46);
-  await until(async()=>!!await hit('phone:0:section-plugins'),'swipe to last settings section');
+  assert.ok(await child.locator('.settings-nav').evaluate(el=>el.scrollLeft>100));
   await settingsSwipe(46,350);
-  await until(async()=>!!await hit('phone:0:section-display'),'return without opening drawer');
-  await tap('phone:0:section-index');
-  await until(async()=>!!await hit('phone:0:config-btn-reindex'),'index settings');
+  assert.ok(await child.locator('.settings-nav').evaluate(el=>el.scrollLeft<10));
+  checks.push('swipe settings strip both ways');
+  let previous;
+  const sections=await child.locator('.settings-nav button:visible').evaluateAll(nodes=>nodes.map(el=>el.dataset.settingsSection));
+  assert.ok(['display','index','storage','updates','sync','backup','about','plugins'].every(id=>sections.includes(id)));
+  for(const key of [...sections,'display']){
+    const tab=child.locator('[data-settings-section="'+key+'"]');
+    await tab.tap();
+    await until(async()=>await child.locator('[data-settings-panel="'+key+'"]').isVisible(),'settings '+key);
+    if(key==='plugins')await until(async()=>await child.locator('#plugin-status li[data-plugin="workspace-bridge"]').isVisible(),'plugin status rows');
+    const metrics=await tab.evaluate(el=>{
+      const t=getComputedStyle(el),n=el.parentElement.getBoundingClientRect(),r=el.getBoundingClientRect();
+      const content=document.querySelector('[data-settings-panel]:not([hidden])');
+      return [t.fontFamily,t.fontSize,t.fontWeight,t.lineHeight,n.height,n.y,r.height,getComputedStyle(content).fontSize];
+    });
+    if(previous)assert.deepEqual(metrics,previous,'settings metrics '+key);
+    assert.equal(metrics[1],'13px');assert.equal(metrics.at(-1),'15px');
+    previous=metrics;
+    await runtime.reference('fixture-settings-'+key);
+    assert.equal((await state()).active,false);
+    assert.equal((await state()).mode,'native');
+  }
+  checks.push('stable tab and content typography across '+sections.length+' settings sections');
+  await child.locator('[data-settings-section="index"]').tap();
+  await until(async()=>await child.locator('#btn-reindex').isVisible(),'index settings');
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from settings');
   await tap('phone:0:tile-storage-0');
