@@ -832,16 +832,26 @@ fn options(s: &mut Scene, b: Bounds, id: &str, items: &[Command], scroll: f32, p
         }
     }
     s.end_clip();
-    s.scroll(
-        Scroll {
-            id: id.into(),
-            rect: b,
-            max,
-            offset,
-            ..Default::default()
-        },
-        phone,
-    );
+    let mut region = Scroll {
+        id: id.into(),
+        rect: b,
+        max,
+        offset,
+        ..Default::default()
+    };
+    if !drawer {
+        s.scroll(region, phone);
+        return;
+    }
+    if max > 0. && b.h > 0. {
+        // A drawer often overflows by just one row. Avoid painting a nearly
+        // full-height divider. Keep the wide finger target independent of ink.
+        let h = (b.h * b.h / (max + b.h)).clamp(42., 96.).min(b.h * 0.9);
+        let y = b.y + (b.h - h) * (offset / max);
+        region.thumb = Some(rect(b.right() - 9., y, 9., h));
+        s.round(rect(b.right() - 2.5, y, 2.5, h), 1.25, "scroll", "");
+    }
+    s.scrolls.push(region);
 }
 fn overlay(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     if p.kind == "settings" {
@@ -952,6 +962,37 @@ fn overlay(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drawer_indicator_is_small_but_preserves_the_drag_target() {
+        let area = rect(8., 84., 304., 620.);
+        for count in [4, 12, 50, 500] {
+            let items = vec![Command::new("file", "directory", "folder"); count];
+            for offset in [0., 1e6] {
+                let mut s = Scene::new();
+                options(&mut s, area, "drawer:0", &items, offset, true);
+                s.validate().unwrap();
+                let region = &s.scrolls[0];
+                let ink = s.draw.iter().find_map(|p| match p {
+                    Paint::Box(b, _, key, _) if key == "scroll" => Some(*b),
+                    _ => None,
+                });
+                if count == 4 {
+                    assert!(ink.is_none() && region.thumb.is_none());
+                    continue;
+                }
+                let (thumb, ink) = (region.thumb.unwrap(), ink.unwrap());
+                assert_eq!(thumb.x, area.right() - 9.);
+                assert!(thumb.has(ink.cx(), ink.cy()) && ink.w <= 3.);
+                assert_eq!(thumb.h, ink.h);
+                assert!((42.0..=96.0).contains(&ink.h));
+                if offset == 0. {
+                    assert_eq!(ink.y, area.y);
+                } else {
+                    assert_eq!(ink.bottom(), area.bottom());
+                }
+            }
+        }
+    }
     #[test]
     fn utility_caption_wraps_at_a_word_boundary() {
         assert_eq!(
