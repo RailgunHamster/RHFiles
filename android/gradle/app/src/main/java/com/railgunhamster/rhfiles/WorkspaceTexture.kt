@@ -4,7 +4,6 @@ import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 
@@ -15,7 +14,6 @@ internal class WorkspaceTexture : TextureView.SurfaceTextureListener {
     private var view: TextureView? = null
     private var web: WebView? = null
     private var surface: Surface? = null
-    private val relayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
 
     fun attach(source: WebView): Surface? {
         if (source !== web || view?.parent == null) {
@@ -30,27 +28,15 @@ internal class WorkspaceTexture : TextureView.SurfaceTextureListener {
             target.alpha = 0f
             target.isClickable = false
             target.isFocusable = false
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            target.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
             target.surfaceTextureListener = this
             view = target
-            parent.addView(target, source.width.coerceAtLeast(1), source.height.coerceAtLeast(1))
-            source.addOnLayoutChangeListener(relayout)
-            align()
+            // Both are full-size siblings in the Activity's content frame. Mutating
+            // LayoutParams from WebView.onLayout can lose a resize during rotation
+            // or unfolding, leaving the texture one orientation behind its input.
+            parent.addView(target, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         return surface?.takeIf { it.isValid }
-    }
-
-    private fun align() {
-        val target = view ?: return
-        val source = web ?: return
-        val p = target.layoutParams ?: return
-        if (p.width != source.width || p.height != source.height) {
-            p.width = source.width.coerceAtLeast(1)
-            p.height = source.height.coerceAtLeast(1)
-            target.layoutParams = p
-        }
-        target.x = source.x
-        target.y = source.y
     }
 
     fun show(visible: Boolean): Boolean {
@@ -60,7 +46,6 @@ internal class WorkspaceTexture : TextureView.SurfaceTextureListener {
     }
 
     fun close() {
-        web?.removeOnLayoutChangeListener(relayout)
         web = null
         view?.let { target ->
             target.surfaceTextureListener = null

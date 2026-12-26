@@ -116,13 +116,9 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model) {
             visible.push((c, width));
             used += width;
         }
-        let mut left = if visible.len() < p.crumbs.len() {
-            area.right() - used
-        } else {
-            area.x
-        };
+        let mut left = area.x;
         for (j, (c, width)) in visible.into_iter().enumerate().rev() {
-            if j + 1 < p.crumbs.len() && left >= area.x + 10. {
+            if left >= area.x + 10. {
                 s.icon(rect(left - 10., path.cy() - 5., 10., 10.), "forward", "dim");
             }
             let span = rect(left, y, width, 45.);
@@ -350,6 +346,35 @@ mod tests {
             assert_eq!(root.x, 52.);
             assert!(root.right() < leaf.x && leaf.right() <= w - 52.);
         }
+    }
+    #[test]
+    fn overflowing_path_starts_at_home_and_keeps_leaf() {
+        let mut r = Request::default();
+        r.slot.rect = rect(0., 0., 320., 800.);
+        r.model.phone = true;
+        r.model.panes = vec![Pane {
+            crumbs: vec![
+                Command::new("root", &"long".repeat(24), ""),
+                Command::new("parent", "photos", ""),
+                Command::new("leaf", "today", ""),
+            ],
+            ..Default::default()
+        }];
+        let s = layout(&r);
+        let hits: Vec<_> = s
+            .draw
+            .iter()
+            .filter_map(|op| match op {
+                Paint::Hit(b, id, _) if matches!(id.as_str(), "root" | "parent" | "leaf") => {
+                    Some((id.as_str(), b.x))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0], ("parent", 52.));
+        assert_eq!(hits[1].0, "leaf");
+        assert!(hits[1].1 > 52.);
     }
     #[test]
     fn panes_on_either_side_of_hinge() {
