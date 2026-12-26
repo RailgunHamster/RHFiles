@@ -363,6 +363,7 @@
   "settings.grouping": "\u5206\u7ec4",
   "settings.defaultTerminal": "\u9ed8\u8ba4\u7ec8\u7aef",
   "settings.adaptiveLayout": "\u81ea\u9002\u5e94\u5e03\u5c40",
+  "settings.nativeWorkspace": "使用原生文件界面（实验性）",
   "settings.searchEngine": "\u641c\u7d22\u5f15\u64ce",
   "settings.iconStyle": "\u56fe\u6807\u98ce\u683c",
   "settings.customizeToolbar": "\u81ea\u5b9a\u4e49\u5de5\u5177\u680f",

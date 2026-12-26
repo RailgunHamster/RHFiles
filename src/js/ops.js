@@ -2131,6 +2131,7 @@ function removeContextMenu() {
   RHFilesUI.remove(window,"blur", _ctxCloseBlur);
 }
 function _ctxClosePtr(e) {
+  if (e.target === window.RHWorkspace?.input) return;
   if (contextMenu && !contextMenu.contains(e.target) && !e.target.closest('.ctx-submenu')) removeContextMenu();
 }
 function _ctxCloseBlur() {

@@ -1,0 +1,92 @@
+//! The recycle bin is a normal tab with a dedicated action strip. Permissions
+//! and confirmation stay with the same local or remote recycle controller.
+use rhfiles_ui_kit::*;
+fn columns(b: Bounds) -> [Bounds; 4] {
+    let w = (b.w - 16.).max(0.);
+    let mut x = b.x + 8.;
+    let proportions = if w >= 600. {
+        [0.32, 0.32, 0.22, 0.14]
+    } else if w >= 390. {
+        [0.51, 0., 0.3, 0.19]
+    } else {
+        [0.76, 0., 0., 0.24]
+    };
+    proportions.map(|portion| {
+        let c = rect(x, b.y, w * portion, b.h);
+        x += c.w;
+        c
+    })
+}
+pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
+    let p = r.pane();
+    let mut x = 10.;
+    let mut y = 7.;
+    for c in &p.commands {
+        let w = (advance(&c.title, 12.) + if c.icon.is_empty() { 20. } else { 41. })
+            .min((b.w - 20.).max(1.));
+        if x + w > b.w - 5. && x > 10. {
+            x = 10.;
+            y += 35.;
+        }
+        let btn = b.inner(x, y, w, 30.);
+        s.round(
+            btn,
+            6.,
+            if c.selected { "selected" } else { "soft" },
+            "divider",
+        );
+        s.button(btn, c, true);
+        x += w + 6.;
+    }
+    let bar = b.inner(0., y + 37., b.w, 32.);
+    s.fill(bar, "header");
+    for (col, key) in columns(bar)
+        .into_iter()
+        .zip(["name", "originalFolder", "deletedAt", "size"])
+    {
+        if col.w < 16. {
+            continue;
+        }
+        let sorted = p.sort == key;
+        let mut label = r.model.label(&format!("trash-{key}")).to_owned();
+        if sorted {
+            label.push_str(if p.desc { " ▼" } else { " ▲" });
+        }
+        s.text(
+            col.pad(5.),
+            &label,
+            11.5,
+            if sorted { "accent" } else { "muted" },
+            if key == "size" { 1 } else { -1 },
+            sorted,
+        );
+        s.hit(col, format!("sort:{}:{key}", r.slot.pane), 0.);
+    }
+    s.fill(bar.inner(0., bar.h - 1., bar.w, 1.), "divider");
+    b.inner(0., bar.bottom() - b.y, b.w, b.bottom() - bar.bottom())
+}
+pub(crate) fn row(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
+    let cells = columns(b);
+    super::file_icon(s, cells[0].inner(6., 0., 18., b.h).square(18.), row);
+    s.left(
+        cells[0].inner(31., 0., cells[0].w - 36., b.h),
+        &row.name,
+        12.5,
+        main,
+    );
+    for (j, value) in [&row.detail, &row.modified, &row.size]
+        .into_iter()
+        .enumerate()
+    {
+        if cells[j + 1].w > 10. {
+            s.text(
+                cells[j + 1].pad(5.),
+                value,
+                12.,
+                "muted",
+                if j == 2 { 1 } else { -1 },
+                false,
+            );
+        }
+    }
+}

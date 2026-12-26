@@ -12,6 +12,7 @@
     "rhvideo:preview": "node scripts/testing/rhvideo-shared-preview.mjs",
     "api": "node scripts/rhfiles-api.mjs",
     "test:automation-ui": "node scripts/testing/automation-ui-check.mjs",
+    "test:workspace": "node scripts/testing/workspace-suite.mjs",
     "test:android-sort-tasks": "node android/web/tests/sort-task-check.mjs",
     "test:mutations": "node scripts/testing/mutation-check.mjs",
     "test:gui": "node scripts/testing/gui-check.mjs",

@@ -657,6 +657,10 @@ function scrollToVisible(index, isRight) {
   const list = document.getElementById(listId);
   if (!list) return null;
   const pane = right ? G.rp : getTab();
+  if (pane && window.RHWorkspace?.active()) {
+    pane._workspaceReveal = index;
+    RHWorkspace.invalidate();
+  }
   const isRecycle = typeof isRecyclePath === 'function' && isRecyclePath(pane?.path);
   if (G.layout === 'details' && !isRecycle && typeof list._revealFileIndex === 'function') {
     return list._revealFileIndex(index);

@@ -332,6 +332,9 @@ function openSettings() {
   const general = '<div class="settings-card">' +
     '<div class="settings-row"><label>' + t('settings.language') + '</label>' +
     '<select onchange="setLang(this.value)">' + langOptions + '</select></div>' +
+    (window.RHWorkspace ? '<div class="settings-row"><label for="settings-native-workspace">' + t('settings.nativeWorkspace') + '</label>' +
+      '<input id="settings-native-workspace" type="checkbox" onchange="RHWorkspace.setMode(this.checked?&quot;native&quot;:&quot;web&quot;)"' +
+      (window.RHWorkspace.enabled() ? ' checked' : '') + '></div>' : '') +
     '<div class="settings-row"><label>' + t('settings.defaultTerminal') + '</label>' +
     '<select onchange="G.settings.terminal=this.value;saveSettings()"><option value="wt"' + ((G.settings.terminal||'wt')==='wt'?" selected":"") + '>' + t('settings.termWt') + '</option><option value="powershell"' + (G.settings.terminal==='powershell'?" selected":"") + '>' + t('settings.termPs') + '</option><option value="cmd"' + (G.settings.terminal==='cmd'?" selected":"") + '>' + t('settings.termCmd') + '</option></select></div>' +
     '<div class="settings-row"><label>' + t('settings.adaptiveLayout') + '</label>' +

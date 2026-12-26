@@ -1,6 +1,6 @@
 [package]
 name = "rhfiles-android"
-version = "0.1.77"
+version = "0.1.78"
 edition = "2021"
 license = "Apache-2.0"
 description = "RHFiles for Android — an ad-free, telemetry-free file manager with full storage access"
@@ -23,6 +23,7 @@ test = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+rhfiles-ui-host = { path = "../../crates/rhfiles-ui-host", features = ["tauri-host"] }
 rhfiles-module-abi = { path = "../../crates/rhfiles-module-abi" }
 rhfiles-plugin-updates = { path = "../../crates/rhfiles-plugin-updates", features = ["host"] }
 rhfiles-modules = { path = "../../crates/rhfiles-modules", features = ["tauri-host"] }
@@ -52,7 +53,8 @@ tauri = { version = "=2.11.6", features = ["protocol-asset", "test"] }
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+# The workspace catches a failed paint and restores the compatible view.
+panic = "unwind"
 strip = true
 
 [patch.crates-io]

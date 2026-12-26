@@ -1,0 +1,190 @@
+/* Desktop integration for the shared native workspace. Actions are resolved
+ * against the exact pane generation that produced their hit targets. */
+(function (root) {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const { trim, visible, palette } = RHWorkspaceRuntime;
+  const browser = desktopWorkspaceBrowser;
+  const preferences = desktopWorkspaceSettings;
+  const codes = {
+    new:'new', cut:'cut', copy:'copy', paste:'paste', rename:'rename', delete:'trash',
+    sort:'sort', hidden:'eye', group:'group', 'open-verso':'branch', 'disk-usage':'chart',
+    'media-waterfall':'image', preview:'preview', dual:'dual', theme:'theme', refresh:'refresh',
+    settings:'settings', nearby:'devices'
+  };
+  const editing = node => node?.matches('input:not([type="button"],[type="checkbox"],[type="radio"]),textarea,[contenteditable=true]');
+  const shown = selector => Array.from(document.querySelectorAll(selector)).some(visible);
+  let currentPanes=[], submenu=null, imageToken=0, previousImage='', menuOpen=false;
+  const nativeMenu = () => Array.from(document.querySelectorAll('.context-menu')).filter(visible).pop();
+  function blocked() {
+    if (!G.startupReady || !getTab() || (G.dualOn && !getRightTab())) return 'startup';
+    if (editing(document.activeElement) && visible(document.activeElement)) return 'editor';
+    if (document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
+    if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest,#search-help-popover')) return 'dialog';
+    if (visible($('settings-dialog'))) return preferences.open()?'':'settings-editor';
+    if (shown('#operation-center,.file-transfer-panel')) return 'transfers';
+    if (G.previewOn && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
+      shown('#preview-content :is(iframe,video,audio,canvas,object,.json-preview,.html-preview,.pdf-preview)'))) return 'document';
+    if (shown('.recycle-report:not([hidden]),.recycle-banner'))return 'recycle-report';
+    if (shown('.rename-input,.inline-rename,.renaming,.tab-rename-input')) return 'rename';
+    const menu=nativeMenu();
+    if (menu && !menu.querySelector('.ctx-item'))return 'popover';
+    return '';
+  }
+  function context(bind) {
+    const menu=nativeMenu();
+    if(!menu){submenu=null;menuOpen=false;return null;}
+    menuOpen=true;
+    if(!menu.contains(submenu))submenu=null;
+    const node=submenu||menu, items=[], rect=menu.getBoundingClientRect();
+    if(submenu)items.push({id:'menu-parent',title:trim(submenu.parentNode.querySelector('.ctx-label')?.textContent),icon:'back'});
+    for(const el of node.children){
+      if(el.matches('.ctx-sep')){items.push({group:true});continue;}
+      if(!el.matches('.ctx-item')||el.hidden)continue;
+      const title=trim(el.querySelector('.ctx-label')?.textContent||el.childNodes[0]?.textContent||el.textContent);
+      if(!title)continue;
+      const aux=el.querySelector(':scope > .ctx-submenu')?'submenu':'';
+      const shortcut=trim(el.querySelector(':scope > .ctx-shortcut')?.textContent);
+      const icon=el.querySelector('[data-icon]')?.dataset.icon||'';
+      items.push({id:bind('menu:'+items.length,el),title:title+(shortcut?'     '+shortcut:''),icon,aux,disabled:el.matches('.disabled'),selected:el.matches('.active')});
+    }
+    return {kind:'menu',items,x:rect.left,y:rect.top};
+  }
+  function preview(bind) {
+    if(!G.previewOn)return null;
+    const content=$('preview-content'), title=trim($('preview-file-name').textContent);
+    const img=content.querySelector('img');
+    const src=img?.src||'';
+    if(previousImage!==src){previousImage=src;imageToken++;}
+    const image=src.startsWith('data:image/')&&src.length<3840000?'preview:'+imageToken:'';
+    const items=[];
+    const raw=content.innerText||'';
+    if(!image && raw.length>80) {
+      for(const text of raw.slice(0,24000).split(/\r?\n/).slice(0,500))items.push({title:text,disabled:true});
+    }
+    for(const el of $('preview-quick-actions').querySelectorAll('button')){
+      if(visible(el))items.push({title:trim(el.textContent||el.title),id:bind('quick:'+items.length,el),disabled:el.disabled});
+    }
+    return {title,kind:'preview',subtitle:trim(raw),image,items};
+  }
+  function command(el,bind){
+    const name=el.id.replace(/^btn-/,'');
+    const layout=el.dataset.layout;
+    return {id:bind(layout?'layout:'+layout:'toolbar:'+name,el),title:trim(el.textContent)||trim(el.title),
+      icon:layout||codes[name]||'more',disabled:!!el.disabled||el.matches('.disabled,[aria-disabled=true]'),
+      selected:el.matches('.active,.selected,[aria-pressed=true]')};
+  }
+  function snapshot(){
+    const map=new Map();
+    const bind=(id,el)=>{map.set(id,el);return id;};
+    const panes=[browser.read(0,bind)];
+    if(G.dualOn)panes.push(browser.read(1,bind));
+    currentPanes=panes;
+    const commands=selector=>Array.from($('command-bar').querySelectorAll(selector)).filter(visible).map(el=>command(el,bind));
+    const active=browser.active();
+    const labels={preview:t('preview.title')};
+    for(const key of ['name','modified','created','type','size'])labels[key]=t('col.'+key);
+    if(panes.some(p=>p.model.layout==='recycle')){
+      for(const [field,key] of Object.entries({name:'name',originalFolder:'folder',deletedAt:'date',size:'size'}))labels['trash-'+field]=recycleText(key);
+    }
+    const sidebar=$('sidebar');
+    const search=$('filter-input');
+    const notice=Array.from(document.querySelectorAll('.toast,.status-message,.notification,#status-selection')).filter(visible).map(n=>trim(n.textContent)).join('    ');
+    const settings=preferences.open();
+    const model={
+      panes:panes.map(p=>p.model),labels,active,phone:false,language:_lang,
+      dark:document.body.classList.contains('dark')||document.documentElement.dataset.theme==='dark',
+      palette:palette(document.body,false),rows:G.settings?.dualPaneOrientation==='horizontal',
+      ratio:1-Number(localStorage.getItem('rhfiles-dual-split')||.5),
+      sidebarWidth:visible(sidebar)?sidebar.getBoundingClientRect().width:-1,previewWidth:$('preview-pane').getBoundingClientRect().width,
+      sidebar:browser.sidebar(bind),toolbar:commands('button.cmd'),tools:commands('button.tb'),
+      favorite:$(active?'btn-right-favorite':'btn-favorite-current')?.classList.contains('active')||false,
+      search:search.value,searchHint:search.placeholder,notice,overlay:settings?preferences.snapshot(bind):context(bind),preview:preview(bind)
+    };
+    const imageData=previousImage;
+    const paneFor=a=>/^(?:tab|tabclose|newtab|tablist|address|nav|favorite|file|selection|blank|sort|crumb):/.test(a.id)?Number(a.id.split(':')[1]):a.pane;
+    async function activate(a){
+      if(settings)return preferences.activate(a,map.get(a.id));
+      if(a.id==='dismiss'){submenu=null;removeContextMenu();return;}
+      if(a.id==='menu-parent'){submenu=submenu?.parentNode.closest('.ctx-submenu')||null;return;}
+      if(a.id==='toolbar-more')return showMenuAt(a.x,a.y,model.toolbar.map(t=>({label:t.title,disabled:t.disabled,action:()=>map.get(t.id).click()})));
+      if(a.id==='preview:expand')return togglePreviewFullscreen();
+      if(a.id==='preview:close')return togglePreviewPane();
+      if(a.id==='preview:open')return $('preview-open')?.click();
+      if(a.id==='search'){await RHWorkspace.suspend();search.focus();search.select();return;}
+      if(a.id.startsWith('search:'))return $('btn-search-'+a.id.split(':')[1])?.click();
+      if(a.id.startsWith('resize:')){
+        if(a.kind!=='drag')return;
+        if(a.id==='resize:sidebar'){
+          sidebar.style.width=Math.max(144,Math.min(innerWidth*.44,a.x))+'px';
+          sidebar.style.flexBasis=sidebar.style.width;
+        }else if(a.id==='resize:preview'){
+          const w=Math.max(200,Math.min(innerWidth-a.x,500));
+          $('preview-pane').style.width=w+'px';localStorage.setItem('rhfiles-preview-width',String(w));
+        }else{
+          const r=$('pane-container').getBoundingClientRect();
+          const value=model.rows?(r.bottom-a.y)/r.height:(r.right-a.x)/r.width;
+          localStorage.setItem('rhfiles-dual-split',String(Math.min(.75,Math.max(.25,value))));
+          restoreDualPaneSplit();
+        }
+        return;
+      }
+      if(map.has(a.id)){
+        const element=map.get(a.id);
+        if(!element.isConnected||element.disabled)return;
+        if(a.id.startsWith('menu:')){
+          const child=element.querySelector(':scope > .ctx-submenu');
+          if(child){submenu=child;return;}
+        }
+        return browser.displayChoice(element,a);
+      }
+      return panes[paneFor(a)]?.action(a);
+    }
+    return {model,activate,selections:panes.map(p=>p.chosen),rows:(i,from,to)=>panes[i].rows(from,to),
+      current(a){
+        if(blocked()||settings!==preferences.open())return false;
+        if(settings)return true;
+        if(/^(toolbar|quick|preview|menu|trash):/.test(a.id) || a.kind==='drop'){
+          if(browser.active()!==active||!panes[active]?.sameSelection())return false;
+        }
+        if(a.kind==='drop'&&a.target?.startsWith('file:')&&!panes[Number(a.target.split(':')[1])]?.current())return false;
+        if(/^(?:tab|tabclose|tablist|newtab):/.test(a.id))return !!panes[paneFor(a)]&&!nativeMenu();
+        return panes[a.pane]?.model.epoch===a.epoch&&panes[a.pane].current()&&panes[paneFor(a)]?.current();
+      },
+      image(key){if(key.startsWith('preview:'))return imageData;const token=key.split(':')[1];return panes.find(p=>p.model.epoch===token)?.image(key);}};
+  }
+  function present(scrolls){
+    preferences.present();
+    for(const view of scrolls)if(view.id.startsWith('miller:'))currentPanes[Number(view.id.split(':')[1])]?.columnScroll(view);
+    for(const view of scrolls)if(view.id.startsWith('files:'))currentPanes[Number(view.id.split(':')[1])]?.save(view);
+  }
+  function suspend(scrolls){
+    for(const view of scrolls){
+      const node=$(({'files:0':'file-list','files:1':'right-file-list','sidebar':'sidebar','home:0':'home-page'})[view.id]);
+      if(node)node.scrollTop=view.offset;
+    }
+  }
+  function key(e,send){
+    // Let keyboard navigation reach the visible HTML controls. While a control
+    // owns keyboard focus the native layer remains suspended.
+    if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){void RHWorkspace.suspend();return false;}
+    if(preferences.open()){
+      if(e.key==='Escape'){send({kind:'key',key:e.key,time:e.timeStamp});return true;}
+      return false;
+    }
+    if(!menuOpen&&G.layout==='columns')return false;
+    if(e.altKey||e.metaKey&&e.key!=='ArrowDown')return false;
+    if(menuOpen?e.key!=='Escape':!['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','PageUp','PageDown','Home','End'].includes(e.key))return false;
+    send({kind:'key',key:e.key,ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey,time:e.timeStamp});
+    return true;
+  }
+  root.mountDesktopWorkspace=()=>{
+    if(root.RHWorkspace||!root.__TAURI_INTERNALS__?.invoke)return;
+    const adapter={blocked,snapshot,present,suspend,key,install(api){
+      api.observe(document.body);
+      for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);
+      RHWorkspaceRuntime.register(api);
+    },report:reason=>{console.warn('[workspace]',reason);reportStartupIssue('workspace',reason)}};
+    RHWorkspaceRuntime.create(adapter);
+  };
+})(window);

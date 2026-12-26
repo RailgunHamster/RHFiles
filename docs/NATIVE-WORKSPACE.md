@@ -1,0 +1,57 @@
+# RHFiles 原生文件界面
+
+本分支在 Windows、macOS 和 Android 的主文件窗口中使用 egui 和 wgpu。桌面在「设置 → 常规 → 使用原生文件界面」切换，快捷键为 Ctrl+Shift+F12。手机在「设置 → 浏览与显示 → 文件界面」切换。偏好保存在当前设备。切换不需要重新打开文件夹。
+
+## 用户操作经过哪些模块
+
+| 层 | 代码 | 职责 |
+|---|---|---|
+| 设备端适配 | src/js/workspace-desktop.js、workspace-browser.js、workspace-settings.js、android/web/js/workspace-mobile.js | 从现有标签页、目录、设置和移动端路由读取状态，并调用原有操作实现 |
+| 通信 | src/js/workspace-runtime.js、android/web/js/workspace-runtime.js | 合并指针输入、按需申请帧、分页提交文件、限量提交缩略图、切换兼容界面 |
+| 宿主 | crates/rhfiles-ui-host | 管理系统窗口、GPU、字体、纹理、滚动和手势状态，保存一帧使用的 Cordis 代次 |
+| 共享协议 | crates/rhfiles-ui-kit | 定义视图、绘制命令、点击区域、选择和分页规则 |
+| ui-desktop | crates/rhfiles-ui-desktop | 桌面标签、工具栏、地址栏、侧栏、双栏与状态栏 |
+| ui-mobile | crates/rhfiles-ui-mobile | 手机顶栏、路径、分屏、粘贴和选择操作 |
+| ui-files | crates/rhfiles-ui-files | 列表、网格、缩略图、分组、分栏和回收站操作 |
+| ui-panels | crates/rhfiles-ui-panels | 首页、抽屉、菜单、普通预览和已迁移的设置面板 |
+
+宿主通过 rh-cordis 和 crates/cordis-components.json 加载当前平台的布局插件。插件使用 workspace.layout.v1 返回布局、绘制命令和操作标识。文件读写、权限确认、回收站和后台任务仍由原控制器和平台实现处理。文件行绑定到生成它的窗格和目录版本，处理点击前再次检查目标是否有效。
+
+文件列表只请求视口附近的行。一个帧包允许两个窗格，各自保留选择、滚动和输入状态。窗口隐藏时停止绘制。桌面使用原生子窗口或 Metal 图层，Android 用 TextureView 接收 Vulkan 输出。输入由 WebView 送入宿主，原生画面本身不争抢焦点。
+
+## 渲染后端与故障定位
+
+Android 仅请求 Vulkan。模拟器的 ranchu 驱动在调试版本设置对象名时曾崩溃，因此 Android 关闭 wgpu 的 DEBUG 实例标记，保留其他实例标记。Windows 使用 Vulkan 或 Direct3D 12，macOS 使用 Metal。应用不尝试 OpenGL 或 GLES 后端。
+
+Android 在请求首帧前记录一次启动标记，正常返回后清除。如果首帧之前进程异常结束，下次启动先显示兼容界面，可在设置中手动重试。普通初始化错误直接显示兼容界面。系统 WebView 和其他系统控件的渲染方式由操作系统决定。
+
+自动化接口沿用应用原有权限和窗口范围。
+
+| 接口 | 用途 |
+|---|---|
+| workspace.state | 检查 active、backend、reason、frames、frameMs 和各窗格状态 |
+| workspace.controls | 取得当前可见控件的标识和逻辑坐标 |
+| workspace.mode.set | 参数 mode 可为 native 或 web |
+
+验证 GPU 绘制时，应同时检查 active 为真、frames 大于零且 backend 与平台一致。只看到文件列表无法证明原生层已经工作。
+
+## 更新与边界
+
+宿主在每帧开始时取得同一个原生插件代次，绘制结束前保持引用。插件代次变更后丢弃未完成的点击和拖动，重新布局。纯 UI 原生插件通过既有签名更新流程验证并激活，窗口在下一帧使用新实现。混合更新中若包含网页脚本则沿用窗口刷新流程。宿主、GPU 平台代码、Kotlin 和不兼容的协议变更需要新底包。首次从旧版本切换到本架构也需要新底包。
+
+目前仍由原有控制器和部分 DOM 提供状态。输入法、重命名、复杂菜单、敏感表单、部分设置、任务中心、RHVideo 和多媒体或文档阅读器继续使用原有界面。外部应用拖放、各平台辅助技术和全部网络提供方的端到端操作需要另行验证。
+
+## 本地验证
+
+1. 安装项目锁定的 Rust 工具链与 Node 依赖，准备 Chromium，必要时设置 CHROMIUM_PATH。
+2. 运行 npm test 检查控制器、插件更新、平台资源与集成测试。RHVideo 源码对照使用本地源码和生成的数据。
+3. 运行 npm run test:workspace 构建六个 Rust 包、运行单元和代次切换测试，并以真实插件在合成数据上测试桌面和移动端。图片输出到 test-artifacts/workspace。
+4. 在已构建的 Windows 调试宿主上运行 node scripts/testing/workspace-check.mjs。该脚本使用隔离配置和生成的文件。
+5. macOS 的 scripts/testing/macos-workspace-check.sh 只在名称匹配 RHFiles-workspace.* 的一次性项目副本中运行，临时注入隐藏窗口测试入口，结束后还原。
+6. Android 调试 APK 须在模拟器或授权设备上另测首帧、滑动、选中和重新进入。桌面离屏测试无法覆盖移动驱动或 Activity 的生命周期。
+
+### Android 模拟器回归
+
+使用单独的 WorkspaceQA 模拟器，下载目录只放一个 WorkspaceTest 文件夹，内含 130 个生成的文本文件。启动已授权读取这些文件的 RHFiles 调试包后运行 `node scripts/testing/workspace-android-check.mjs emulator-5586`，按实际情况替换模拟器序列号。脚本只接受这个名称的模拟器，自动创建并移除本次测试的端口转发。
+
+脚本通过调试 WebView 发送触摸事件。它检查 Vulkan 首帧、目录列表、长按多选、取消选择、连续滑动、惯性滚动结束、回到首页和前后台切换。进程重启、切到兼容界面、渲染线程异常都会令测试失败。结果保存在 `test-artifacts/workspace/android-vulkan.json`。

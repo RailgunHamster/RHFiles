@@ -39,7 +39,7 @@ test('differential: vertical ends stop, horizontal rows wrap independently at th
   const rows=[{id:'a',scrollLeft:989,scrollTop:490,scrollWidth:1400,clientWidth:200,scrollHeight:700,clientHeight:200},{id:'b',scrollLeft:1495,scrollWidth:1900,clientWidth:200}],context=rhvideoReferenceContext({picStripAutoOn:true,picStripAutoLastTs:0,picStripVMode:vertical,picStripSpeed:speed/200,picStripLoopOffsets:{a:1000,b:1500},picStripVContent:()=>rows[0],picStripRows:()=>rows,psUpdateWindows(){},requestAnimationFrame:()=>1,setPicStripScroll:(row,x)=>row.scrollLeft=Math.min(row.scrollWidth-row.clientWidth,x),togglePicStripAuto(value){context.picStripAutoOn=value;}});
   context.picStripMode=vertical?'vertical':'horizontal';
   context.performance={now:()=>100};
-  vm.runInContext(['picStripIsVertical','picStripAutoTick'].map(name=>functions.get(name)).filter(Boolean).join('\n'),context);
+  vm.runInContext(['maybeLoadTelegramMasonry','picStripIsVertical','picStripAutoTick'].map(name=>functions.get(name)).filter(Boolean).join('\n'),context);
   context.picStripAutoTick(100);
   const first=I.stripAdvance(vertical?490:989,speed*.1,{vertical,maximum:vertical?500:1200,loopOffset:vertical?0:1000});assert.equal(first.position,vertical?rows[0].scrollTop:rows[0].scrollLeft);assert.equal(first.running,context.picStripAutoOn);
   if(!vertical)assert.equal(I.stripAdvance(1495,speed*.1,{maximum:1700,loopOffset:1500}).position,rows[1].scrollLeft);

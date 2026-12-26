@@ -688,11 +688,13 @@ function renderColumnLayout(list, entries, sel, isRight, tabOrPane, listId, curr
       // Root indices and Shift ranges must follow the visible pane sort.
       if (!suppliedEntries) colEntries = sortEntriesList(colEntries, tabOrPane.sortF || 'name', tabOrPane.sortAsc !== false);
       const columnState = {path:colPath, entries:colEntries, sel:new Set(), lastIdx:-1};
+      col._workspaceState=columnState;
+      const rootIndices=colIdx===0?new Map(entries.map((e,i)=>[e.path,i])):null;
       const heading = displayPath(colPath).split('/').filter(Boolean).pop() || displayPath(colPath);
       col.innerHTML = `<div class="column-heading" title="${esc(displayPath(colPath))}">${esc(heading)}</div>`;
       colEntries.forEach((entry, columnIndex) => {
         const item = document.createElement("div");
-        const rootIndex = colIdx === 0 ? entries.findIndex(candidate => candidate.path === entry.path) : -1;
+        const rootIndex = rootIndices?.get(entry.path)??-1;
         item.className = "column-item" + (rootIndex >= 0 && sel.has(rootIndex) ? " selected" : "") + (rootIndex >= 0 ? typeSearchRowClass(rootIndex, isRight) : '');
         item.dataset.path = entry.path;
         item.dataset.isDir = entry.is_dir ? 'true' : 'false';

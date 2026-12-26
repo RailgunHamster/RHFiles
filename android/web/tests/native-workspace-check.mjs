@@ -1,0 +1,138 @@
+import {browserFixture} from './browser-fixture.mjs';
+import {runProtocol} from '../../../scripts/testing/workspace-protocol.mjs';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+
+const web=fileURLToPath(new URL('../',import.meta.url)).replace(/[\\/]$/,'');
+const fixture=await browserFixture(web);
+const runtime=runProtocol();
+let page;
+const checks=[];
+const errors=[];
+try{
+  page=await fixture.browser.newPage({viewport:{width:412,height:875},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+  page.on('pageerror',e=>errors.push(String(e)));
+  page.on('console',m=>{if(m.text().includes('[workspace]'))errors.push(m.text())});
+  await runtime.bind(page);
+  await page.addInitScript(()=>{
+    localStorage.setItem('rhfiles.panes','single');
+    const root='/storage/emulated/0';
+    const file=(name,dir=false)=>({name,path:root+'/'+name,kind:dir?'folder':'document',isDir:dir,size:46,modifiedMs:1700000000000});
+    const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
+    window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
+      if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,args);
+      switch(cmd){
+        case 'get_permission_status':return {manageExternalStorage:true,sharedStorageReadable:true,sharedStorageWritable:true};
+        case 'get_storage_roots':return [{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}];
+        case 'app_info':return {version:'0.1.0-test',platform:'android'};
+        case 'index_status':return {entryCount:entries.length,lastFinishedMs:1700000000000,indexing:false};
+        case 'list_dir':return {path:args.path,parent:args.path===root?null:root,entries:args.path===root?entries:[]};
+        case 'read_thumbnail':return null;
+        case 'get_logs':return {entries:[]};
+        case 'plugin_catalog':return [];
+        default:return null;
+      }
+    }};
+    window.RHFilesNative={postMessage(value){
+      const {command,id}=JSON.parse(value);
+      const result=({capabilities:{dualPane:true,version:1,nativeBack:true},permission:true,'window.layout':{},'fileServer.requested':false})[command]??null;
+      queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
+    }};
+  });
+  await page.goto(fixture.url);
+  const state=()=>page.evaluate(()=>window.RHWorkspace?.state());
+  const until=async(test,label)=>{
+    for(let i=0;i<90;i++){
+      if(await test()){checks.push(label);return;}
+      await page.waitForTimeout(55);
+    }
+    throw Error('Timeout: '+label);
+  };
+  const hit=id=>page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
+  const tap=async id=>{
+    const rect=await hit(id);
+    if(!rect)throw Error('Missing target '+id);
+    await page.touchscreen.tap(rect.x+rect.w*.4,rect.y+rect.h*.5);
+    await page.waitForTimeout(140);
+  };
+  const capture=async name=>{
+    const res=await runtime.capture('fixture-'+name);
+    assert.ok(res.width>500&&res.height>1000);checks.push(res.backend);
+  };
+  await until(async()=>(await state())?.active,'first native frame');
+  await capture('phone');
+  await tap('phone:0:btn-menu');
+  await until(async()=>!!await hit('phone:0:nav-settings'),'tap drawer');
+  await capture('drawer');
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!(await state()).panels.includes('drawer'),'back closes drawer');
+  await tap('phone:0:tile-settings');
+  await until(async()=>!!await hit('phone:0:config-btn-workspace'),'display settings');
+  await capture('phone-settings');
+  await tap('phone:0:section-index');
+  await until(async()=>!!await hit('phone:0:config-btn-reindex'),'index settings');
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from settings');
+  await tap('phone:0:tile-storage-0');
+  await until(async()=>(await state()).layout[0].count===1002,'open storage');
+  await capture('folder');
+  await tap('rowmenu:0:2');
+  await until(async()=>!!(await hit('choice:0')),'item menu');
+  await capture('choices');
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!(await hit('choice:0')),'dismiss menu');
+  const point=await hit('file:0:2');
+  const {x,y}={x:point.x+point.w*.3,y:point.y+point.h*.45};
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+  await page.waitForTimeout(660);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await until(async()=>(await state()).layout[0].selected===1,'long press');
+  await tap('file:0:3');
+  await until(async()=>(await state()).layout[0].selected===2,'multiple selection');
+  await tap('phone:0:sel-close');
+  await until(async()=>(await state()).layout[0].selected===0,'clear selection');
+  const view=await state();
+  const files=view.scrolls.find(s=>s.id==='files:0');
+  assert.ok(files.thumb&&files.end<50&&files.max>20000);
+  const sx=files.thumb.x+files.thumb.w*.5,sy=files.thumb.y+8;
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:sx,y:sy}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:sx,y:files.rect.y+files.rect.h-2}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await until(async()=>!!(await hit('file:0:1001')),'drag to end');
+  await tap('phone:0:btn-home');
+  await until(async()=>!!(await hit('phone:0:tile-downloads')),'navigate home');
+  await tap('phone:0:tile-downloads');
+  await until(async()=>(await state()).layout[0].count===0&&!(await state()).layout[0].home,'empty downloads');
+  assert.equal((await state()).scrolls.find(s=>s.id==='files:0').thumb,null);
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>(await state()).layout[0].home,'single back from Downloads');
+  await page.evaluate(()=>window.RHFilesWorkbench.openLayout(document.querySelector('#workbench iframe').contentWindow));
+  await until(async()=>!!await hit('choice:2'),'split menu');
+  await tap('choice:2');
+  await until(async()=>(await state()).layout.length===2,'two panes');
+  await tap('phone:0:tile-storage-0');await tap('phone:1:tile-storage-0');
+  await until(async()=>(await state()).layout.every(p=>p.count===1002),'two storage panes');
+  await capture('two');
+  const views=(await state()).scrolls.filter(v=>v.id.startsWith('files:'));
+  const touches=views.map(({rect},id)=>({id,x:rect.x+rect.w*.5,y:rect.y+rect.h*.75}));
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:touches});
+  for(let i=1;i<7;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:touches.map(t=>({...t,y:t.y-18*i}))});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await until(async()=>(await state()).scrolls.filter(v=>v.id.startsWith('files:')&&v.offset>0).length===2,'independent concurrent scrolling');
+  await page.evaluate(()=>localStorage.setItem('rhfiles.workspace.first-frame','interrupted-session'));
+  await page.reload();
+  await until(async()=>(await state())?.reason==='startup-recovery','interrupted start enters compatibility mode');
+  assert.equal((await state()).active,false);
+  await page.evaluate(()=>window.RHWorkspace.setMode('native'));
+  await until(async()=>(await state())?.active,'explicit recovery');
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({pass:true,checks}));
+}catch(error){
+  console.error(error.message,JSON.stringify(errors.slice(0,4)));
+  if(page)console.error(JSON.stringify(await page.evaluate(async()=>({state:window.RHWorkspace?.state(),hits:(await window.RHWorkspace?.inspect())?.slice(0,34).map(h=>h.id),surface:document.querySelector('iframe')?.contentDocument?.body?.innerText?.slice(0,100)}))));
+  process.exitCode=1;
+}finally{
+  await fixture.close();
+  await runtime.close();
+}

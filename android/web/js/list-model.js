@@ -31,16 +31,22 @@
     const cache=new Map(),pending=new Map();let active=0,generation=0;const queue=[];
     function remember(key,value){cache.delete(key);cache.set(key,{value,at:now()});while(cache.size>capacity)cache.delete(cache.keys().next().value);}
     function pump(){while(active<limit&&queue.length){const job=queue.shift();job.targets=job.targets.filter(t=>t.alive());if(!job.targets.length){pending.delete(job.key);continue;}active++;
-      Promise.resolve().then(()=>read(job.entry)).then(result=>{if(job.generation!==generation)return;const value=typeof result==='string'?result:result?.dataUrl;remember(job.key,value||'');for(const target of job.targets)if(target.alive()&&value)target.apply(value);},()=>{if(job.generation===generation)remember(job.key,'');}).finally(()=>{if(pending.get(job.key)===job)pending.delete(job.key);active--;pump();});
+      Promise.resolve().then(()=>read(job.entry)).then(result=>{if(job.generation!==generation)return;const value=typeof result==='string'?result:result?.dataUrl;remember(job.key,value||'');for(const target of job.targets)if(target.alive()&&value)target.apply(value);},()=>{if(job.generation===generation)remember(job.key,'');}).finally(()=>{for(const target of job.targets)target.done?.();if(pending.get(job.key)===job)pending.delete(job.key);active--;pump();});
     }}
-    function request(entry,apply,alive){const key=[entry.path,entry.modifiedMs,entry.size,entry.coverShowHidden,entry.coverEpoch].join(':');const hit=cache.get(key);
-      if(hit&&(hit.value||now()-hit.at<60000)){cache.delete(key);cache.set(key,hit);if(hit.value)apply(hit.value);return;}
-      const target={apply,alive};const existing=pending.get(key);if(existing){existing.targets.push(target);return;}
+    function request(entry,apply,alive,done){const key=[entry.path,entry.modifiedMs,entry.size,entry.coverShowHidden,entry.coverEpoch].join(':');const hit=cache.get(key);
+      if(hit&&(hit.value||now()-hit.at<60000)){cache.delete(key);cache.set(key,hit);if(hit.value)apply(hit.value);done?.();return;}
+      const target={apply,alive,done};const existing=pending.get(key);if(existing){existing.targets.push(target);return;}
       const job={key,entry,targets:[target],generation};pending.set(key,job);queue.push(job);queueMicrotask(pump);
     }
     function prune(){for(let i=queue.length-1;i>=0;i--){queue[i].targets=queue[i].targets.filter(t=>t.alive());if(!queue[i].targets.length){pending.delete(queue[i].key);queue.splice(i,1);}}}
-    function clear(){generation++;cache.clear();pending.clear();queue.length=0;}
-    return {request,prune,clear};
+    function clear(){generation++;cache.clear();for(const job of pending.values())for(const target of job.targets)target.done?.();pending.clear();queue.length=0;}
+    function load(entry,alive){
+      return new Promise(resolve=>{
+        const finish=()=>resolve('');
+        request(entry,resolve,()=>{if(alive())return true;finish();return false;},finish);
+      });
+    }
+    return {request,prune,clear,load};
   }
   function layout(width,height,hinge){
     let left=0,top=0,right=width,bottom=height,rail=width>=840?232:0;

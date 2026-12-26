@@ -184,6 +184,7 @@ Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Joi
 Sync-File -Source (Join-Path $repoRoot 'src\js\directory-batch.js') -Target (Join-Path $repoRoot 'android\web\js\directory-batch.js')
 Sync-File -Source (Join-Path $repoRoot 'src\js\plugin-settings.js') -Target (Join-Path $repoRoot 'android\web\js\plugin-settings.js')
 Sync-File -Source (Join-Path $repoRoot 'src\js\component-updates.js') -Target (Join-Path $repoRoot 'android\web\js\component-updates.js')
+Sync-File -Source (Join-Path $repoRoot 'src\js\workspace-runtime.js') -Target (Join-Path $repoRoot 'android\web\js\workspace-runtime.js')
 Sync-File -Source (Join-Path $repoRoot 'src\css\plugin-settings.css') -Target (Join-Path $repoRoot 'android\web\css\plugin-settings.css')
 Sync-File -Source (Join-Path $repoRoot 'src\js\automation-core.js') -Target (Join-Path $repoRoot 'android\reader\automation-core.js')
 # Include the unmodified project license and source attribution in every APK.

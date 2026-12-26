@@ -1,0 +1,487 @@
+//! Bounded window over a local, device, archive, search, recycle or network listing.
+//! The provider is stateless. Swapping its Cordis library cannot drop a selection.
+use rhfiles_ui_kit::{virtual_list::Grid, *};
+use std::collections::BTreeMap;
+plugin!("ui-files", layout);
+mod columns;
+mod recycle;
+
+fn columns(b: Bounds) -> [Bounds; 5] {
+    let space = (b.w - 20.).max(0.);
+    let mut widths = if space > 720. {
+        [space - 525., 140., 140., 140., 105.]
+    } else if space > 550. {
+        [space - 360., 140., 0., 119., 101.]
+    } else if space > 370. {
+        [space - 210., 130., 0., 0., 80.]
+    } else if space > 210. {
+        [space - 75., 0., 0., 0., 75.]
+    } else {
+        [space, 0., 0., 0., 0.]
+    };
+    let mut x = b.x + 10.;
+    widths.each_mut().map(|w| {
+        let r = rect(x, b.y, *w, b.h);
+        x += *w;
+        r
+    })
+}
+fn header(s: &mut Scene, b: Bounds, r: &Request) {
+    let p = r.pane();
+    s.fill(b, "header");
+    for (key, col) in ["name", "modified", "created", "type", "size"]
+        .iter()
+        .zip(columns(b))
+    {
+        if col.w < 20. {
+            continue;
+        }
+        let sorted = *key == p.sort;
+        let mut text = r.model.label(key).to_owned();
+        if sorted {
+            text.push_str(if p.desc { " ▼" } else { " ▲" });
+        }
+        s.hit(col, format!("sort:{}:{key}", r.slot.pane), 0.);
+        s.text(
+            col.inner(6., 0., col.w - 12., col.h),
+            &text,
+            11.5,
+            if sorted { "sub" } else { "muted" },
+            if *key == "size" { 1 } else { -1 },
+            sorted,
+        );
+    }
+    s.fill(b.inner(0., b.h - 1., b.w, 1.), "divider");
+}
+fn file_icon(s: &mut Scene, b: Bounds, row: &Row) {
+    let icon = if row.folder {
+        "folder"
+    } else if row.icon.is_empty() {
+        "file"
+    } else {
+        &row.icon
+    };
+    if !row.thumb.is_empty() {
+        s.image(b, &row.thumb, icon)
+    } else {
+        s.icon(
+            b,
+            icon,
+            if row.color.is_empty() {
+                "file"
+            } else {
+                &row.color
+            },
+        );
+    }
+}
+fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
+    let c = columns(b);
+    let leading = c[0];
+    file_icon(s, leading.inner(6., 0., 18., b.h).square(18.), row);
+    let badge = if row.badge.is_empty() { 0. } else { 24. };
+    s.text(
+        leading.inner(31., 0., leading.w - 38. - badge, b.h),
+        &row.name,
+        12.5,
+        main,
+        -1,
+        row.folder,
+    );
+    if badge > 0. {
+        s.center(
+            leading.inner(leading.w - badge, 0., badge, b.h),
+            &row.badge,
+            11.,
+            "accent",
+        )
+    }
+    for (j, value) in [&row.modified, &row.created, &row.kind, &row.size]
+        .iter()
+        .enumerate()
+    {
+        let col = c[j + 1];
+        if col.w > 12. {
+            s.text(
+                col.inner(6., 0., col.w - 12., col.h),
+                value,
+                12.,
+                "muted",
+                if j == 3 { 1 } else { -1 },
+                false,
+            )
+        }
+    }
+}
+fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize) {
+    let narrow = b.w < 235.;
+    let leading = if narrow { 43. } else { 68. };
+    file_icon(
+        s,
+        b.inner(0., 0., leading, b.h)
+            .square(if narrow { 23. } else { 29. }),
+        row,
+    );
+    let content = (b.w - leading - 42.).max(1.);
+    s.text(
+        b.inner(leading, 7., content, 25.),
+        &row.name,
+        if narrow { 13. } else { 15. },
+        main,
+        -1,
+        false,
+    );
+    let description = if row.detail.is_empty() {
+        &row.kind
+    } else {
+        &row.detail
+    };
+    s.left(
+        b.inner(leading, 33., content, 21.),
+        description,
+        11.5,
+        "muted",
+    );
+    let menu = b.inner(b.w - 44., 2., 40., b.h - 4.);
+    s.hit(menu, format!("rowmenu:{pane}:{}", row.index), 9.);
+    s.icon(
+        menu.square(18.),
+        if row.selected { "checked" } else { "kebab" },
+        if row.selected { "accent" } else { "muted" },
+    );
+    s.fill(
+        b.inner(leading, b.h - 1., b.w - leading - 12., 1.),
+        "divider",
+    );
+}
+fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool) {
+    let label = if card { 50. } else { 32. };
+    let frame = b.inner(7., 5., b.w - 14., b.h - label - 5.);
+    let large = if row.thumb.is_empty() {
+        frame.square(frame.h.min(frame.w) * 0.7)
+    } else {
+        frame
+    };
+    file_icon(s, large, row);
+    s.text(
+        b.inner(6., b.h - label, b.w - 12., if card { 24. } else { 30. }),
+        &row.name,
+        if phone { 13. } else { 12.5 },
+        main,
+        0,
+        row.folder,
+    );
+    if card {
+        let meta = if row.detail.is_empty() {
+            &row.size
+        } else {
+            &row.detail
+        };
+        s.center(b.inner(6., b.h - 26., b.w - 12., 20.), meta, 11., "muted");
+    }
+    if row.selected {
+        s.icon(b.inner(6., 6., 19., 19.), "checked", "accent");
+    }
+}
+pub fn layout(req: &Request) -> Scene {
+    let mut s = Scene::new();
+    let p = req.pane();
+    let i = req.slot.pane;
+    let phone = req.model.phone;
+    let mut b = req.slot.rect;
+    s.fill(b, "card");
+    let tiles = matches!(p.layout.as_str(), "grid" | "cards" | "thumbnails");
+    let card = p.layout == "cards";
+    let miller = p.layout == "columns";
+    if miller && !p.columns.is_empty() {
+        columns::paint(&mut s, b, req);
+        return s;
+    }
+    let trash = p.layout == "recycle";
+    if trash {
+        b = recycle::heading(&mut s, b, req);
+    } else if !phone && !tiles && !miller {
+        header(&mut s, b.inner(0., 0., b.w, 32.), req);
+        b = b.inner(0., 32., b.w, b.h - 32.);
+    }
+    s.hit(b, format!("blank:{i}"), -1.);
+    if p.count == 0 {
+        s.center(b.pad(12.), &p.empty, 14., "dim");
+        s.scroll(
+            Scroll {
+                id: format!("files:{i}"),
+                rect: b,
+                ..Default::default()
+            },
+            phone,
+        );
+        return s;
+    }
+    let padding = if tiles {
+        if phone {
+            8.
+        } else {
+            12.
+        }
+    } else {
+        0.
+    };
+    let area = b.pad(padding);
+    let cell = if tiles {
+        if p.tile_size > 0. {
+            p.tile_size.clamp(60., 450.)
+        } else if phone {
+            104.
+        } else if card {
+            187.
+        } else {
+            125.
+        }
+    } else {
+        area.w
+    };
+    let height = if tiles {
+        if card {
+            158.
+        } else if phone {
+            132.
+        } else {
+            cell + 20.
+        }
+    } else if phone {
+        64.
+    } else if p.row_height > 0. {
+        p.row_height.clamp(20., 128.)
+    } else {
+        30.
+    };
+    let gap = if tiles {
+        if phone {
+            7.
+        } else {
+            10.
+        }
+    } else {
+        0.
+    };
+    // Section labels consume visual rows, never entry IDs. Gesture ranges,
+    // keyboard selection, data paging and drag targets all use file indices.
+    let groups = if !phone && p.layout == "details" {
+        p.groups.as_slice()
+    } else {
+        &[]
+    };
+    let headers: Vec<_> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| i + g.start)
+        .collect();
+    let visual = |idx: usize| idx.saturating_add(groups.partition_point(|g| g.start <= idx));
+    let data = |v: usize| v.saturating_sub(headers.partition_point(|&h| h < v));
+    let grid = Grid::new(area.w, cell, height, gap, p.count + groups.len());
+    let max = grid.max_scroll(area.h);
+    let offset = if let Some(focus) = p.reveal {
+        if focus == 0 {
+            0.
+        } else {
+            grid.reveal(visual(focus), req.offset, area.h)
+        }
+    } else {
+        req.offset.clamp(0., max)
+    };
+    let visible = grid.visible(offset, area.h, 1);
+    let overscan = grid.visible(offset, area.h, 8);
+    let rows: BTreeMap<_, _> = req.items.iter().map(|v| (v.index, v)).collect();
+    s.clip(b);
+    for v in visible {
+        let Some([x, y, w, h]) = grid.item(v) else {
+            continue;
+        };
+        let row_bounds = area.inner(x, y - offset, w, h);
+        if row_bounds.y >= b.bottom() || row_bounds.bottom() < b.y {
+            continue;
+        }
+        if let Ok(n) = headers.binary_search(&v) {
+            s.fill(row_bounds, "soft");
+            s.text(
+                row_bounds.inner(14., 0., w - 28., h),
+                &groups[n].title,
+                12.,
+                "accent",
+                -1,
+                true,
+            );
+            continue;
+        }
+        let idx = data(v);
+        let Some(row) = rows.get(&idx) else {
+            // Never issue a stale action on a row whose page hasn't arrived.
+            let loading = row_bounds.inner(12., (h - 8.) / 2., (w * 0.47).min(148.), 8.);
+            s.round(loading, 4., "soft", "");
+            continue;
+        };
+        if row.group {
+            s.fill(row_bounds, "soft");
+            s.text(
+                row_bounds.inner(12., 0., w - 24., h),
+                &row.name,
+                12.,
+                "muted",
+                -1,
+                true,
+            );
+            continue;
+        }
+        let selected = row.selected;
+        let r = if tiles { 9. } else { 0. };
+        if selected || tiles {
+            s.round(
+                row_bounds,
+                r,
+                if selected { "selected" } else { "card" },
+                if selected && tiles {
+                    "accent"
+                } else if tiles {
+                    "border"
+                } else {
+                    ""
+                },
+            );
+        }
+        if p.focus == Some(idx) && !selected {
+            s.round(row_bounds.pad(0.5), r, "", "accent");
+        }
+        s.hit(row_bounds, format!("file:{i}:{idx}"), r);
+        if selected && !tiles {
+            s.fill(row_bounds.inner(0., 0., 3., h), "accent");
+        }
+        let main = if row.hidden || row.cut {
+            "dim"
+        } else if row.folder || phone {
+            "text"
+        } else {
+            "sub"
+        };
+        if trash {
+            recycle::row(&mut s, row_bounds, row, main)
+        } else if tiles {
+            tile(&mut s, row_bounds, row, main, card, phone);
+            if phone {
+                let menu = row_bounds.inner(w - 34., 0., 34., 36.);
+                s.round(menu.square(25.), 12.5, "card", "divider");
+                s.icon(
+                    menu.square(15.),
+                    if row.selected { "checked" } else { "kebab" },
+                    "muted",
+                );
+                s.hit(menu, format!("rowmenu:{i}:{idx}"), 10.);
+            }
+        } else if phone {
+            mobile_row(&mut s, row_bounds, row, main, i)
+        } else if miller {
+            file_icon(&mut s, row_bounds.inner(9., 0., 18., h).square(18.), row);
+            s.left(row_bounds.inner(34., 0., w - 54., h), &row.name, 12.5, main);
+            if row.folder {
+                s.icon(
+                    row_bounds.inner(w - 20., 0., 16., h).square(12.),
+                    "forward",
+                    "muted",
+                );
+            }
+        } else {
+            detail(&mut s, row_bounds, row, main)
+        }
+        if phone && p.swiped == Some(idx) && p.selected == 0 {
+            let remove = row_bounds.inner(w - 70., 2., 68., h - 4.);
+            s.round(remove, 10., "danger", "");
+            s.hit(remove, format!("delete:{i}:{idx}"), 8.);
+            s.icon(
+                remove
+                    .inner(0., remove.h / 2. - 24., remove.w, 25.)
+                    .square(18.),
+                "trash",
+                "white",
+            );
+            s.center(
+                remove.inner(0., remove.h / 2. + 1., remove.w, 20.),
+                "删除",
+                12.5,
+                "white",
+            );
+        }
+    }
+    s.end_clip();
+    let start = data(overscan.start);
+    s.scroll(
+        Scroll {
+            id: format!("files:{i}"),
+            rect: b,
+            offset,
+            max,
+            columns: grid.columns,
+            stride: grid.stride,
+            start,
+            end: data(overscan.end).min(start + MAX_WINDOW),
+            ..Default::default()
+        },
+        phone,
+    );
+    s
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request(layout: &str, count: usize) -> Request {
+        Request {
+            schema: SCHEMA,
+            slot: Slot {
+                kind: "files".into(),
+                rect: rect(0., 0., 780., 520.),
+                pane: 0,
+            },
+            model: Model {
+                panes: vec![Pane {
+                    layout: layout.into(),
+                    count,
+                    epoch: "1".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn every_layout_is_bounded_and_reveals_last_item() {
+        for mode in ["details", "thumbnails", "cards", "grid", "columns"] {
+            let mut r = request(mode, 100_000);
+            r.model.panes[0].reveal = Some(99_999);
+            r.items.push(Row {
+                index: 99999,
+                name: "a".into(),
+                selected: true,
+                ..Default::default()
+            });
+            let s = layout(&r);
+            s.validate().unwrap();
+            let a = &s.scrolls[0];
+            assert_eq!(a.end, 100_000);
+            assert!(a.start > 99_500);
+            assert!(s
+                .draw
+                .iter()
+                .any(|op| matches!(op,Paint::Hit(_,id,_) if id=="file:0:99999")));
+            assert!(s.draw.len() < 500);
+        }
+    }
+    #[test]
+    fn no_stale_hit_or_single_page_scrollbar() {
+        let r = request("details", 2);
+        let s = layout(&r);
+        assert!(s.scrolls[0].thumb.is_none());
+        assert!(!s
+            .draw
+            .iter()
+            .any(|op| matches!(op,Paint::Hit(_,id,_) if id.starts_with("file:"))));
+    }
+}

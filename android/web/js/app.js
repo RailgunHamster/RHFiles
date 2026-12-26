@@ -28,10 +28,11 @@
   let checkedServerAutoStart=false;
   let refreshPromise = null, refreshAgain = false;
   let navigationTimer,lastNavigationSnapshot='';
+  function currentListScroll(){return window.rhfilesWorkspacePane?.offset?.()??$('filelist').scrollTop;}
   function rememberNavigation(){
     if(!state.permissions||document.hidden)return;
     try{
-      const value={version:1,root:state.root,route:{...state.route,scroll:$('filelist').scrollTop},stack:state.stack.slice(-128),selected:[...state.selected],clipboard:state.clipboard};
+      const value={version:1,root:state.root,route:{...state.route,scroll:currentListScroll()},stack:state.stack.slice(-128),selected:[...state.selected],clipboard:state.clipboard};
       const json=JSON.stringify(value);if(json!==lastNavigationSnapshot){cache(navigationKey,json);lastNavigationSnapshot=json;}
     }catch{} // A full/disabled cache never prevents browsing or file operations.
   }
@@ -422,7 +423,7 @@
     if(route.screen!=='tool'||route.tool!=='nearby')androidNearby.leave();
     if(route.screen!=='tool'||route.tool!=='usage')androidUsage.leave();
     if (route.screen === 'home') state.stack = [];
-    else if (!options.replace) state.stack = androidNavStack.push(state.stack, { ...state.route, scroll: $('filelist').scrollTop }, route);
+    else if (!options.replace) state.stack = androidNavStack.push(state.stack, { ...state.route, scroll: currentListScroll() }, route);
     else state.stack = androidNavStack.clean(state.stack, route);
     if (route.screen === 'folder' && route.parentPath && route.path !== route.parentPath) folderParents.set(route.path,route.parentPath);
     const id = ++navigationId;
@@ -575,6 +576,7 @@
   function renderList(scrollOverride,position=null) {
     if (!isList() || $('filelist').hidden) return;
     const container = $('filelist'), list = currentEntries();
+    window.rhfilesWorkspacePane?.list(list, scrollOverride,position);
     container.dispatchEvent(new Event('rhfiles-list-reset'));
     const rowSig=entry=>rowSignature(entry,state.route.screen==='favorites'?pathLabel(entry.path):state.route.screen!=='folder'?pathLabel(fmt.parentOf(entry.path)):'');
     const existing=new Map([...container.querySelectorAll('[data-path]')].map(node=>[node.dataset.path,node]));
@@ -1399,7 +1401,10 @@
     androidUsage.init({state,go,button,action,error,pathLabel,copyablePath});
     androidWaterfall.init({state,go,folderRoute,button,action,error,pathLabel,folderDisplayName,copyablePath,setClipboard,remove,openMedia:openWaterfallMedia});
     androidUpdates.init({go,error});
-    window.rhfilesHandleBack = () => state.permissions ? back() : true;
+    window.rhfilesHandleBack = () => (!workbench.child() && window.RHMobileWorkspace?.back()) || (state.permissions ? back() : true);
+    window.RHMobileWorkspace?.pane({state,ready:()=>bootReady,renderDrawer,activate,entryMenu,paintSelection,
+      startSelection,toggleSelection,clearSelection,remove,thumbnails,entryVolumeSpace,pathLabel,favoriteLabel,
+      currentEntries,go,promptDeviceWindowsPath});
     window.rhfilesPane={snapshot:()=>({route:{...state.route},busy:state.busy,ready:bootReady}),refresh:()=>refreshCurrent().catch(error)};
     androidAutomation.install({state,go,back,ready:()=>bootReady,refresh:refreshCurrent,refreshLocations,refreshGroupDevices,paintSelection,activate,setClipboard,paste,remove,rename,batchRenamePlan,startBatchRename,currentDirectory,createEntry,search:runSearch,setSort,refreshServer,startServer,stopServer,chooseServerRoots,serverRoots,serverAutoStart,setServerAutoStart,saveServerShare,removeServerShare,jumpToDeviceWindowsPath,defaultDownloadDir,setDefaultDownloadDir,openWaterfall});
     window.addEventListener('rhfiles-panes-changed',renderShell);
@@ -1526,6 +1531,7 @@
       if(paneHost())state.clipboard=paneHost().currentClipboard(window);
     } catch(err){showPlaceholder('启动失败：'+err,bootStorage);}finally{
       bootReady=true;
+      window.rhfilesWorkspacePane?.ready();
       if(typeof componentUpdates!=='undefined')void componentUpdates.confirmBoot();
       launchSavedServer().catch(error);
       api.native('fileServer.requested').then(requested=>{if(requested)return go({screen:'tool',tool:'server'});}).catch(error);

@@ -1,0 +1,268 @@
+/* Transport for the native egui workspace. Windows, Mac and Android use exactly
+ * this file. The shell is still the owner of platform commands, IME, modal web
+ * surfaces and accessibility. No filenames in global storage or debug traces. */
+(function (root) {
+  'use strict';
+  const KEY = 'rhfiles.workspace.mode';
+  const SCHEMA = 1;
+  const mode = () => { try { return localStorage.getItem(KEY) === 'web' ? 'web' : 'native'; } catch { return 'native'; } };
+  const visible = node => !!(node && !node.hidden && node.getClientRects().length);
+  const trim = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+  function icon(name,folder) {
+    if(folder) return 'folder';
+    const ext=String(name||'').split('.').pop().toLowerCase();
+    for (const [group,members] of [
+      ['image','png jpg gif svg bmp ico webp jpeg heic avif tif tiff'],
+      ['video','mp4 webm mkv mpeg mov avi m4v ts wmv flv'],
+      ['archive','zip 7z rar tar tgz bz2 gz zst xz'],
+      ['audio','mp3 m4a wav flac ogg opus aac'],
+      ['code','html htm sh ps1 rs js ts jsx css cpp cs py java kt xml yml yaml toml json'],
+      ['txt','txt log csv ini'],['md','md markdown'],['pdf','pdf'],['apk','apk apks']
+    ]) if(members.split(' ').includes(ext))return group;
+    return 'file';
+  }
+  function palette(element,phone) {
+    const style=element.ownerDocument.defaultView.getComputedStyle(element);
+    const names=phone ? {background:'page',card:'bg',input:'bg',soft:'surface',border:'line',divider:'line',text:'text',muted:'muted',selected:'selected',accent:'accent'} :
+      {background:'bg',card:'bg-card',input:'bg-input',sidebar:'bg-sidebar',soft:'bg-soft',border:'border',divider:'divider',text:'text',sub:'text-2',muted:'text-3',dim:'text-4',selected:'select-bg',accent:'accent',hover:'hover'};
+    const result={};
+    for(const [key,name] of Object.entries(names)){
+      const value=style.getPropertyValue('--'+name).trim();
+      if(/^#[0-9a-f]{6}$/i.test(value))result[key]=value;
+    }
+    return result;
+  }
+  function create(adapter) {
+    const invoke=(cmd,args)=>root.__TAURI_INTERNALS__.invoke(cmd,args);
+    const session=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    const guard=adapter.guardKey;
+    let recovered=false;
+    try{recovered=!!guard&&!!localStorage.getItem(guard);}catch{}
+    let enabled=mode()==='native'&&!recovered, stopped=false, shown=false, blocked=false, inspection=false;
+    let sequence=0, revision=0, backend='', reason='', last=null, pending=null, running=false,panels=[];
+    let dirty=true, needsHide=false, tick=false, requested=0, pendingPages=false, pageEpoch=0;
+    let events=[], images=[], pages=[], scrolls=[], hits=[], frames=0, lastDuration=0;
+    const waiting=new Set(),queue=[];
+    let jobs=0;
+    const input=document.createElement('div');
+    input.id='rh-workspace-input';
+    input.tabIndex=-1;
+    input.hidden=true;
+    input.setAttribute('role','presentation');
+    input.style.cssText='position:fixed;inset:0;z-index:2147483646;touch-action:none;user-select:none;outline:none;overscroll-behavior:contain';
+    document.body.appendChild(input);
+    const listen=(node,name,handler,options)=>RHFilesUI.listen(node,name,handler,options,'workspace.'+name);
+    const state=()=>({mode:enabled?'native':'web',active:shown,backend,reason,revision,frames,scrolls,sequence,panels,
+      layout:last?.model.panes.map(p=>({layout:p.layout,count:p.count,selected:p.selected,home:p.home})),frameMs:lastDuration});
+    function observe(node) {
+      const observer=new MutationObserver(changes=>{
+        if(changes.some(m=>m.target!==input && !input.contains(m.target)))invalidate();
+      });
+      observer.observe(node,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','disabled','aria-selected','data-theme','src','open']});
+      return ()=>observer.disconnect();
+    }
+    function markStartup(pending){
+      if(!guard)return;
+      try{if(pending)localStorage.setItem(guard,session);else if(localStorage.getItem(guard)===session)localStorage.removeItem(guard);}catch{}
+    }
+    function schedule(){
+      if(!requested&&!running&&!stopped)requested=requestAnimationFrame(flush);
+    }
+    function invalidate(){dirty=true;if(enabled||shown)schedule();}
+    function send(event){
+      if(!enabled||stopped)return;
+      const prev=events.at(-1);
+      if(event.kind==='move'&&prev?.kind==='move'&&event.pointer===prev.pointer)events[events.length-1]=event;
+      else if(event.kind==='wheel'&&prev?.kind==='wheel'&&Math.abs(event.y-prev.y)<8&&Math.abs(event.x-prev.x)<8)prev.delta+=event.delta;
+      else events.push(event);
+      if(events.length>512)events=[{kind:'blur',time:performance.now()}];
+      schedule();
+    }
+    async function hide(release=false){
+      input.hidden=true;
+      if(!shown&&!needsHide&&!release)return;
+      shown=false;needsHide=false;events=[];tick=false;pendingPages=false;
+      adapter.suspend?.(scrolls);
+      try{await invoke('workspace_hide',{session,release});}catch(e){reason=String(e);}
+    }
+    function stop(e){
+      markStartup(false);
+      stopped=true;
+      reason=String(e?.message||e||'Native workspace unavailable');
+      void hide(true);
+      adapter.report?.(reason);
+    }
+    function setMode(next){
+      if(next!=='native'&&next!=='web')throw Error('Expected native or web');
+      try{if(guard)localStorage.removeItem(guard);localStorage.setItem(KEY,next)}catch{}
+      recovered=false;
+      stopped=false;enabled=next==='native';reason='';last=null;pages=[];dirty=true;events=[];
+      if(!enabled)input.hidden=true;
+      schedule();return state();
+    }
+    function pageFor(snapshot,i,start,end) {
+      const pane=snapshot.model.panes[i];
+      const rows=snapshot.rows(i,start,end);
+      if(!Array.isArray(rows)||rows.length>end-start)throw Error('Invalid visible row page');
+      const page={pane:i,epoch:pane.epoch,start,items:rows};pages[i]=page;return page;
+    }
+    function missing(view){
+      const index=Number(view.id.split(':')[1]),page=pages[index],p=last?.model.panes[index];
+      return p&&view.id.startsWith('files:')&&view.end>view.start&&
+        (!page||page.epoch!==p.epoch||page.start>view.start||page.start+page.items.length<view.end);
+    }
+    function pump(){
+      while(jobs<3&&queue.length){
+        const item=queue.shift();
+        if(item.epoch!==pageEpoch||!last||!enabled){waiting.delete(item.key);continue}
+        jobs++;
+        Promise.resolve().then(()=>item.snapshot.image?.(item.key)).catch(()=>null).then(data=>{
+          if(item.epoch===pageEpoch&&enabled&&shown){
+            images.push({key:item.key,data:typeof data==='string'&&data.length<3840000?data:''});
+            schedule();
+          }
+        }).finally(()=>{jobs--;waiting.delete(item.key);pump()});
+      }
+    }
+    async function flush(now) {
+      requested=0;if(running||stopped)return;running=true;
+      let snapshot,inspectRequest;
+      try {
+        const blockedReason=!enabled?(recovered?'startup-recovery':'web'):document.hidden?'hidden':adapter.blocked();
+        if(blockedReason||!innerWidth||!innerHeight){
+          blocked=true;reason=blockedReason||'zero-size';
+          dirty=false;events=[];
+          if(shown||needsHide)await hide(!enabled||document.hidden);
+          pending?.resolve([]);pending=null;
+          return;
+        }
+        if(blocked){blocked=false;dirty=true;pages=[];last=null}
+        // Deliver queued input against the frame the user actually saw. The
+        // adapter rejects stale targets. Refresh on the following frame.
+        const needsModel=!last||(dirty&&!events.length);
+        if(needsModel)dirty=false;
+        if(needsModel){
+          snapshot=adapter.snapshot(scrolls);
+          const epochs=snapshot.model.panes.map(x=>x.epoch).join('/');
+          if(epochs!==last?.epochs){pageEpoch++;images=[];queue.splice(0).forEach(i=>waiting.delete(i.key))}
+          snapshot.epochs=epochs;
+          last=snapshot;
+        }else snapshot=last;
+        const batch=[];
+        if(needsModel||pendingPages){
+          for(let i=0;i<snapshot.model.panes.length;i++){
+            const p=snapshot.model.panes[i];if(!p||p.home||!p.count||p.columns?.length)continue;
+            const old=pages[i],v=scrolls.find(v=>v.id==='files:'+i);
+            const current=old?.epoch===p.epoch;
+            if(!needsModel&&v&&!missing(v))continue;
+            const first=current&&v?Math.max(0,Math.min(v.start-48,p.count-1)):0;
+            const lastIndex=Math.min(p.count,first+4096,Math.max(first+160,current&&v?v.end+64:0));
+            batch.push(pageFor(snapshot,i,first,lastIndex));
+          }
+          pendingPages=false;
+        }
+        const inputEvents=events.splice(0);
+        if(tick){inputEvents.push({kind:'tick',time:now});tick=false}
+        const bitmaps=[];let bytes=0;
+        while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<10000000){
+          const entry=images.shift();bytes+=entry.data.length;bitmaps.push(entry);
+        }
+        inspectRequest=pending;pending=null;
+        const frame={schema:SCHEMA,session,sequence:++sequence,width:innerWidth,height:innerHeight,scale:devicePixelRatio||1,
+          model:needsModel?snapshot.model:undefined,selections:needsModel?snapshot.selections:undefined,
+          events:inputEvents,pages:batch,images:bitmaps,inspect:inspection||!!inspectRequest};
+        const begin=performance.now();
+        needsHide=true;
+        if(!shown)markStartup(true);
+        const result=await invoke('workspace_frame',{frame});
+        if(!shown)markStartup(false);
+        lastDuration=Math.round((performance.now()-begin)*10)/10;
+        if(!enabled||stopped||document.hidden||adapter.blocked()){
+          inspectRequest?.resolve([]);blocked=true;
+          await hide(!enabled||stopped||document.hidden);return
+        }
+        if(!shown){input.hidden=false;shown=true;}
+        reason='';frames=result.frame;backend=result.backend;revision=result.revision;scrolls=result.scrolls||[];
+        panels=result.panels||[];
+        if(result.hits)hits=result.hits;
+        inspectRequest?.resolve(hits);
+        if(input.style.cursor!==result.cursor)input.style.cursor=result.cursor;
+        pendingPages=scrolls.some(missing);
+        for(const key of result.images||[]){
+          if(waiting.has(key)||queue.length>96||images.some(i=>i.key===key))continue;
+          waiting.add(key);queue.push({key,snapshot,epoch:pageEpoch});
+        }
+        pump();
+        tick=result.wantsTick;
+        for(const action of result.actions||[]){
+          try {
+            if(snapshot.current(action)) {
+              const result=snapshot.activate(action);
+              if(result&&typeof result.then==='function')result.catch(e=>adapter.report?.(String(e))).finally(invalidate);
+              invalidate();
+            }else invalidate();
+          }catch(error){adapter.report?.(String(error));invalidate();}
+        }
+        adapter.present?.(scrolls);
+      }catch(e){inspectRequest?.reject(e);pending?.reject(e);pending=null;stop(e);}
+      finally{
+        running=false;
+        if(!stopped&&(dirty||images.length&&!blocked||events.length||tick||pendingPages||pending))schedule();
+      }
+    }
+    function inspect(){
+      if(!enabled||stopped)return Promise.resolve([]);
+      if(pending)return pending.promise;
+      const task={};task.promise=new Promise((resolve,reject)=>Object.assign(task,{resolve,reject}));pending=task;schedule();return task.promise;
+    }
+    function pointer(e){
+      if(!shown)return;
+      if(e.cancelable)e.preventDefault();
+      e.stopPropagation();
+      if(e.type==='pointerdown'){
+        try{input.setPointerCapture(e.pointerId)}catch{}
+        input.focus({preventScroll:true});
+      }
+      send({kind:e.type.slice(7),pointer:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,time:e.timeStamp,
+        touch:e.pointerType==='touch'||e.pointerType==='pen',ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey,alt:e.altKey});
+    }
+    for(const key of ['pointerdown','pointermove','pointerup','pointercancel','pointerleave'])listen(input,key,pointer,{passive:false});
+    for(const key of ['click','contextmenu','dblclick','auxclick'])listen(input,key,e=>{e.preventDefault();e.stopPropagation()});
+    listen(input,'wheel',e=>{
+      if(!shown||e.ctrlKey)return;
+      e.preventDefault();e.stopPropagation();
+      const multiplier=e.deltaMode===1?30:e.deltaMode===2?innerHeight:1;
+      send({kind:'wheel',x:e.clientX,y:e.clientY,time:e.timeStamp,delta:e.deltaY*multiplier});
+    },{passive:false});
+    listen(root,'keydown',e=>{
+      if(e.ctrlKey&&e.shiftKey&&e.key==='F12'){e.preventDefault();e.stopImmediatePropagation();setMode(enabled?'web':'native');return}
+      if(!shown||e.defaultPrevented||e.isComposing||adapter.blocked())return;
+      if(adapter.key?.(e,send)!==true)return;
+      e.preventDefault();e.stopImmediatePropagation();
+    },true);
+    listen(root,'resize',invalidate);
+    listen(root,'storage',e=>{if(e.key==='rhfiles.workspace.generation')invalidate();});
+    listen(root,'blur',()=>{if(shown)send({kind:'blur',time:performance.now()})});
+    listen(root,'pagehide',()=>{markStartup(false);stopped=true;void hide(true)});
+    listen(root,'pageshow',e=>{if(e.persisted){stopped=false;invalidate()}});
+    listen(document,'visibilitychange',invalidate);
+    listen(root,'rhfiles-workspace-lost',()=>{void hide(true).finally(()=>{stopped=false;blocked=true;invalidate()});});
+    const publicAPI={invalidate,observe,inspect,state,setMode,send,input,
+      active:()=>shown,enabled:()=>enabled&&!stopped,
+      scroll:(id,delta)=>send({kind:'scroll',id,delta,time:performance.now()}),
+      suspend:()=>{blocked=true;return hide(false)}};
+    root.RHWorkspace=publicAPI;
+    adapter.install?.(publicAPI);
+    if(root.__TAURI_INTERNALS__?.invoke)schedule();else{stopped=true;reason='no-native-bridge';}
+    return publicAPI;
+  }
+  function register(api) {
+    const registry=root.RHFilesAPI;
+    if(!registry?.register)return;
+    const empty={type:'object',properties:{},additionalProperties:false};
+    registry.register('workspace.state',api.state,{params:empty,risk:'read',description:'Current renderer, generation, viewports and fallback reason'});
+    registry.register('workspace.controls',api.inspect,{params:empty,risk:'read',description:'Visible native action IDs and logical hit bounds'});
+    registry.register('workspace.mode.set',p=>api.setMode(p.mode),{params:{...empty,properties:{mode:{type:'string',enum:['native','web']}},required:['mode']},risk:'ui',description:'Change file workspace renderer on this device'});
+  }
+  root.RHWorkspaceRuntime={create,visible,icon,trim,palette,mode,register};
+})(window);

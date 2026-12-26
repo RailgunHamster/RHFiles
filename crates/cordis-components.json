@@ -1,4 +1,8 @@
 [
+  {"id":"ui-desktop","crate":"rhfiles-ui-desktop","platforms":["windows","macos"]},
+  {"id":"ui-mobile","crate":"rhfiles-ui-mobile","platforms":["android"]},
+  {"id":"ui-files","crate":"rhfiles-ui-files","platforms":["windows","macos","android"]},
+  {"id":"ui-panels","crate":"rhfiles-ui-panels","platforms":["windows","macos","android"]},
   {"id":"desktop-file-server","crate":"rhfiles-desktop-server","platforms":["windows","macos"]},
   {"id":"phone-files","crate":"rhfiles-phone-files","platforms":["android"]},
   {"id":"phone-core","crate":"rhfiles-phone-core","platforms":["android"]},

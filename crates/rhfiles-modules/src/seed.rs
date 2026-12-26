@@ -22,6 +22,19 @@ impl Seed {
         if let Some(factory) = native::mounted(self.id) {
             return Ok(factory);
         }
+        self.bundled_factory()
+    }
+
+    /// Resolve this particular snapshot even if another thread applies a
+    /// plugin update between the chrome and file-list passes.
+    pub fn for_generation(&'static self, generation: Option<&native::Generation>) -> Result<Factory, String> {
+        if let Some(factory) = generation.and_then(|g| g.get(self.id)).or_else(|| native::mounted_core(self.id)) {
+            return Ok(factory);
+        }
+        self.bundled_factory()
+    }
+
+    fn bundled_factory(&'static self) -> Result<Factory, String> {
         let name = format!(
             "{}{}.{}",
             std::env::consts::DLL_PREFIX,
@@ -42,7 +55,7 @@ impl Seed {
                     roots.insert(0, contents.join("Resources/cordis"));
                 }
                 #[cfg(debug_assertions)]
-                if dir.ends_with("deps") {
+                if dir.ends_with("deps") || dir.ends_with("examples") {
                     roots.extend(dir.parent().map(std::path::Path::to_owned));
                 }
                 let path = roots
@@ -74,7 +87,7 @@ impl Seed {
                 return Err(format!("Incompatible Cordis plugin: {}", self.id));
             }
             native::rhfiles_module_register_v1(Some(factory));
-            Ok(native::mounted(self.id).unwrap_or(factory))
+            Ok(native::mounted_core(self.id).unwrap_or(factory))
         }
     }
 }

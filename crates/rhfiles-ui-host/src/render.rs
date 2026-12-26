@@ -1,0 +1,444 @@
+use crate::engine::{Bitmap, Engine};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use egui::{self as e, pos2, vec2, Color32 as Color, FontFamily, FontId, Rect, TextureHandle};
+use rhfiles_ui_kit::{Bounds, Model, Paint};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
+
+pub struct Painting {
+    pub size: [u32; 2],
+    pub scale: f32,
+    pub jobs: Vec<e::ClippedPrimitive>,
+    pub textures: e::TexturesDelta,
+}
+struct CachedImage {
+    handle: TextureHandle,
+    seen: u64,
+    bytes: usize,
+}
+pub struct Painter {
+    ctx: e::Context,
+    clock: std::time::Instant,
+    images: HashMap<String, CachedImage>,
+    failed: HashMap<String, u64>,
+    frame: u64,
+}
+fn fonts() -> e::FontDefinitions {
+    static FONTS: OnceLock<e::FontDefinitions> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = e::FontDefinitions::default();
+            let mut normal = fonts.families[&FontFamily::Proportional].clone();
+            let mut strong = normal.clone();
+            let mut load = |key: &str, paths: &[&str], index: u32| -> bool {
+                let Some(bytes) = paths.iter().find_map(|name| std::fs::read(name).ok()) else {
+                    return false;
+                };
+                let mut fd = e::FontData::from_owned(bytes);
+                fd.index = index;
+                fonts.font_data.insert(key.to_string(), Arc::new(fd));
+                true
+            };
+            #[cfg(windows)]
+            {
+                let root = std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".into());
+                if load(
+                    "system",
+                    &[
+                        &format!("{root}/Fonts/msyh.ttc"),
+                        &format!("{root}/Fonts/simhei.ttf"),
+                    ],
+                    0,
+                ) {
+                    normal.insert(0, "system".into());
+                    strong.insert(0, "system".into());
+                }
+                if load("strong", &[&format!("{root}/Fonts/msyhbd.ttc")], 0) {
+                    strong.insert(0, "strong".into());
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                if load(
+                    "cjk",
+                    &[
+                        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                        "/System/Library/Fonts/STHeiti Light.ttc",
+                    ],
+                    0,
+                ) {
+                    normal.insert(0, "cjk".into());
+                    strong.insert(0, "cjk".into());
+                }
+                if load("latin", &["/System/Library/Fonts/SFNS.ttf"], 0) {
+                    normal.insert(0, "latin".into());
+                    strong.insert(0, "latin".into());
+                }
+            }
+            #[cfg(target_os = "android")]
+            {
+                if load(
+                    "cjk",
+                    &[
+                        "/system/fonts/NotoSansCJK-Regular.ttc",
+                        "/system/fonts/NotoSansCJKsc-Regular.otf",
+                        "/system/fonts/DroidSansFallback.ttf",
+                    ],
+                    0,
+                ) {
+                    normal.insert(0, "cjk".into());
+                    strong.insert(0, "cjk".into());
+                }
+                if load(
+                    "latin",
+                    &[
+                        "/system/fonts/Roboto-Regular.ttf",
+                        "/system/fonts/RobotoStatic-Regular.ttf",
+                    ],
+                    0,
+                ) {
+                    normal.insert(0, "latin".into());
+                    strong.insert(0, "latin".into());
+                }
+                if load(
+                    "strong",
+                    &[
+                        "/system/fonts/Roboto-Medium.ttf",
+                        "/system/fonts/RobotoStatic-Medium.ttf",
+                    ],
+                    0,
+                ) {
+                    strong.insert(0, "strong".into());
+                }
+            }
+            #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
+            if load(
+                "cjk",
+                &[
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+                ],
+                0,
+            ) {
+                normal.insert(0, "cjk".into());
+                strong.insert(0, "cjk".into());
+            }
+            fonts.families.insert(FontFamily::Proportional, normal);
+            fonts
+                .families
+                .insert(FontFamily::Name("strong".into()), strong);
+            fonts
+        })
+        .clone()
+}
+impl Default for Painter {
+    fn default() -> Self {
+        let ctx = e::Context::default();
+        ctx.set_fonts(fonts());
+        Self {
+            ctx,
+            images: HashMap::new(),
+            failed: HashMap::new(),
+            frame: 0,
+            clock: std::time::Instant::now(),
+        }
+    }
+}
+pub(crate) fn bounds(b: Bounds) -> Rect {
+    Rect::from_min_size(pos2(b.x, b.y), vec2(b.w, b.h))
+}
+fn parse(s: &str) -> Option<Color> {
+    let h = s.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let value = u32::from_str_radix(h, 16).ok()?;
+    Some(Color::from_rgb(
+        (value >> 16) as u8,
+        (value >> 8) as u8,
+        value as u8,
+    ))
+}
+pub(crate) fn color(m: &Model, key: &str) -> Color {
+    if let Some(c) = m
+        .palette
+        .get(key)
+        .and_then(|v| parse(v))
+        .or_else(|| parse(key))
+    {
+        return c;
+    }
+    let (light, dark) = match key {
+        "" => return Color::TRANSPARENT,
+        "veil" => return Color::from_black_alpha(82),
+        "background" => (if m.phone { 0xf4f7fc } else { 0xf6f7f9 }, 0x17191d),
+        "card" | "input" => (0xffffff, 0x1f2228),
+        "header" => (0xfbfcfe, 0x23272d),
+        "sidebar" => (0xf3f5f8, 0x1a1d22),
+        "soft" => (0xeef1f5, 0x272b33),
+        "border" => (0xe1e5ec, 0x323742),
+        "divider" => (0xeaeef4, 0x2d313a),
+        "text" => (if m.phone { 0x34425e } else { 0x1a1d24 }, 0xeef0f4),
+        "sub" => (0x424854, 0xc9ced8),
+        "muted" => (if m.phone { 0x687895 } else { 0x68707e }, 0xa2adbe),
+        "dim" => (0x8e96a4, 0x8792a3),
+        "accent" => (if m.phone { 0x5572d8 } else { 0x146ef5 }, 0x58a6ff),
+        "accentSoft" => (0xc7d5f2, 0x50638c),
+        "selected" => (0xe8f1ff, 0x233a59),
+        "hover" => (0xeaeef4, 0x343943),
+        "scroll" => (0xc2cbd8, 0x566375),
+        "gold" => (0xe4a521, 0xffc24a),
+        "danger" => (0xd04054, 0xff8892),
+        "file" => (0x4e8bc7, 0x7eaff8),
+        "white" => (0xffffff, 0xffffff),
+        _ => (0x68707e, 0x99a1b0),
+    };
+    let c = if m.dark { dark } else { light };
+    Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+fn decode_image(data: &str) -> Option<e::ColorImage> {
+    let encoded = data.split_once(',').map_or(data, |(_, bytes)| bytes);
+    let bytes = STANDARD.decode(encoded).ok()?;
+    let mut read = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut lim = image::Limits::default();
+    lim.max_image_width = Some(4096);
+    lim.max_image_height = Some(4096);
+    lim.max_alloc = Some(48 * 1024 * 1024);
+    read.limits(lim);
+    let mut rgba = read.decode().ok()?;
+    if rgba.width() > 640 || rgba.height() > 640 {
+        rgba = rgba.thumbnail(640, 640)
+    }
+    let pixels = rgba.to_rgba8();
+    Some(e::ColorImage::from_rgba_unmultiplied(
+        [pixels.width() as usize, pixels.height() as usize],
+        pixels.as_raw(),
+    ))
+}
+impl Painter {
+    pub fn ingest(&mut self, images: Vec<Bitmap>) {
+        for Bitmap { key, data } in images {
+            if self.images.contains_key(&key) {
+                continue;
+            }
+            if let Some(im) = decode_image(&data) {
+                let bytes = im.pixels.len() * 4;
+                let handle = self
+                    .ctx
+                    .load_texture("rhfiles-thumb", im, e::TextureOptions::LINEAR);
+                self.images.insert(
+                    key,
+                    CachedImage {
+                        handle,
+                        seen: self.frame,
+                        bytes,
+                    },
+                );
+            } else {
+                self.failed.insert(key, self.frame);
+            }
+        }
+        let mut cost: usize = self.images.values().map(|c| c.bytes).sum();
+        let limit = if cfg!(target_os = "android") { 24 } else { 64 } * 1024 * 1024;
+        while cost > limit || self.images.len() > 512 {
+            let Some((id, c)) = self.images.iter().min_by_key(|(_, i)| i.seen) else {
+                break;
+            };
+            cost -= c.bytes;
+            self.images.remove(&id.clone());
+        }
+        self.failed
+            .retain(|_, t| self.frame.saturating_sub(*t) < 800);
+        if self.failed.len() > 1024 {
+            self.failed.clear()
+        }
+    }
+    pub fn paint(
+        &mut self,
+        engine: &Engine,
+        scale: f32,
+        limit: u32,
+        wanted: &mut Vec<String>,
+    ) -> Painting {
+        self.frame += 1;
+        let screen = bounds(engine.screen);
+        let mut raw = e::RawInput {
+            screen_rect: Some(screen),
+            // RAF and pointer event timestamps may arrive out of order, and a
+            // WebView navigation resets its time origin while this context lives.
+            time: Some(self.clock.elapsed().as_secs_f64()),
+            max_texture_side: Some((limit as usize).min(8192)),
+            ..Default::default()
+        };
+        if let Some(info) = raw.viewports.get_mut(&e::ViewportId::ROOT) {
+            info.native_pixels_per_point = Some(scale);
+        }
+        raw.events
+            .push(engine.pointer.map_or(e::Event::PointerGone, |[x, y]| {
+                e::Event::PointerMoved(pos2(x, y))
+            }));
+        let m = &engine.model;
+        let highlight = engine
+            .pointer
+            .and_then(|[x, y]| engine.hit(x, y))
+            .map(|v| &v.id);
+        let output = self.ctx.run(raw, |ctx| {
+            let panel = e::CentralPanel::default().frame(e::Frame::NONE);
+            panel.show(ctx, |ui| {
+                let mut clips = vec![screen];
+                let mut painter = ui.painter().clone();
+                for op in &engine.scene.draw {
+                    match op {
+                        Paint::Clip(b) => {
+                            let clip = clips.last().unwrap().intersect(bounds(*b));
+                            clips.push(clip);
+                            painter = ui.painter().with_clip_rect(clip);
+                        }
+                        Paint::EndClip => {
+                            clips.pop();
+                            painter = ui.painter().with_clip_rect(*clips.last().unwrap());
+                        }
+                        Paint::Box(b, r, fill, stroke) => {
+                            let rect = bounds(*b);
+                            if !fill.is_empty() {
+                                painter.rect_filled(rect, *r, color(m, fill));
+                            }
+                            if !stroke.is_empty() {
+                                painter.rect_stroke(
+                                    rect,
+                                    *r,
+                                    e::Stroke::new(1., color(m, stroke)),
+                                    e::StrokeKind::Inside,
+                                );
+                            }
+                        }
+                        Paint::Text(b, sz, key, text, align, bold) => {
+                            let r = bounds(*b);
+                            if !r.intersects(painter.clip_rect()) {
+                                continue;
+                            }
+                            let family = if *bold {
+                                FontFamily::Name("strong".into())
+                            } else {
+                                FontFamily::Proportional
+                            };
+                            let c = color(m, key);
+                            let mut job = e::text::LayoutJob::simple_singleline(
+                                text.clone(),
+                                FontId::new(*sz, family),
+                                c,
+                            );
+                            job.wrap = e::text::TextWrapping {
+                                max_width: b.w,
+                                max_rows: 1,
+                                break_anywhere: true,
+                                overflow_character: Some('…'),
+                            };
+                            let galley = painter.layout_job(job);
+                            let x = match align {
+                                0 => r.center().x - galley.size().x / 2.,
+                                1 => r.right() - galley.size().x,
+                                _ => r.left(),
+                            };
+                            let pos = pos2(x, r.center().y - galley.size().y * 0.5);
+                            painter
+                                .with_clip_rect(r.intersect(painter.clip_rect()))
+                                .galley(pos, galley, c);
+                        }
+                        Paint::Icon(b, name, key) => {
+                            crate::icons::draw(&painter, bounds(*b), name, color(m, key), m.dark)
+                        }
+                        Paint::Image(b, key, icon) => {
+                            if let Some(im) = self.images.get_mut(key) {
+                                im.seen = self.frame;
+                                let dim = im.handle.size_vec2();
+                                let area = bounds(*b);
+                                let size = dim * (b.w / dim.x).min(b.h / dim.y);
+                                painter.image(
+                                    im.handle.id(),
+                                    Rect::from_center_size(area.center(), size),
+                                    Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                                    Color::WHITE,
+                                );
+                            } else {
+                                if wanted.len() < 64
+                                    && !wanted.contains(key)
+                                    && !self.failed.contains_key(key)
+                                {
+                                    wanted.push(key.clone())
+                                }
+                                let icon_rect = b.square(b.w.min(b.h).min(64.));
+                                crate::icons::draw(
+                                    &painter,
+                                    bounds(icon_rect),
+                                    icon,
+                                    color(m, "file"),
+                                    m.dark,
+                                );
+                            }
+                        }
+                        Paint::Hit(b, id, radius) => {
+                            let rect = bounds(*b).intersect(painter.clip_rect());
+                            if rect.is_positive() {
+                                // Use a stable egui ID for inspection and accessibility; pointer
+                                // capture and gestures belong to the per-window input policy.
+                                let _ = ui.interact(
+                                    rect,
+                                    ui.make_persistent_id((id, b.x.to_bits(), b.y.to_bits())),
+                                    e::Sense::hover(),
+                                );
+                                if *radius >= 0. && highlight == Some(id) && !m.phone {
+                                    painter.rect_filled(
+                                        rect,
+                                        *radius,
+                                        color(m, "hover").gamma_multiply(0.56),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        Painting {
+            size: [
+                (screen.width() * scale).round() as u32,
+                (screen.height() * scale).round() as u32,
+            ],
+            scale: output.pixels_per_point,
+            jobs,
+            textures: output.textures_delta,
+        }
+    }
+}
+
+#[test]
+fn out_of_order_touch_and_reloaded_webview_keep_the_painter_clock_monotonic() {
+    use crate::input::Input;
+    let mut painter = Painter::default();
+    let mut previous = 0.;
+    for start in [90_000., 5.] {
+        // A navigation can reset the engine without replacing the GPU surface.
+        let mut engine = Engine::default();
+        engine.screen = rhfiles_ui_kit::rect(0., 0., 360., 640.);
+        for (kind, time) in [("move", start), ("tick", start - 3.), ("move", start + 4.)] {
+            engine.process(Input {
+                kind: kind.to_owned(),
+                time,
+                x: 40.,
+                y: 80.,
+                ..Default::default()
+            });
+            assert!(engine.last_time >= start);
+            painter.paint(&engine, 1., 4096, &mut Vec::new());
+            let painted = painter.ctx.input(|i| i.time);
+            assert!(painted >= previous);
+            previous = painted;
+        }
+    }
+}

@@ -330,6 +330,12 @@ pub unsafe extern "C" fn rhfiles_module_register_v1(factory: Option<Factory>) ->
         .map_or(BAD_ABI, |_| 1)
 }
 
+/// Pin a complete set of signed providers for a composite operation. In
+/// particular, the workspace must never paint a frame with a mixed generation.
+pub fn generation() -> Option<Arc<Generation>> {
+    UPDATES.get()?.read().ok().map(|v| Arc::clone(&v))
+}
+
 pub fn mounted(name: &str) -> Option<Factory> {
     if let Some(factory) = UPDATES.get().and_then(|lock| lock.read().ok()?.get(name)) {
         return Some(factory);

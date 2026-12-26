@@ -363,6 +363,7 @@
   "settings.grouping": "Grouping",
   "settings.defaultTerminal": "Default Terminal",
   "settings.adaptiveLayout": "Adaptive Layout",
+  "settings.nativeWorkspace": "Use native file workspace (experimental)",
   "settings.searchEngine": "Search Engine",
   "settings.iconStyle": "Icon Style",
   "settings.customizeToolbar": "Customize Toolbar",

@@ -68,17 +68,47 @@ test('differential: compare the actual reference shouldRotate across source/view
   for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))for(const node of parse(match[1],{ecmaVersion:'latest',sourceType:'script'}).body)if(node.type==='FunctionDeclaration'&&node.id.name==='shouldRotate')fn=match[1].slice(node.start,node.end);
   assert(fn,'The actual reference oracle must remain available');const viewport={clientWidth:1,clientHeight:1},context=rhvideoReferenceContext({document:{getElementById:()=>viewport},Math});vm.runInContext(fn,context);
   for(const [w,h]of [[360,640],[640,360],[100,100],[100,101],[100,106],[1080,1920],[1920,1080],[0,0]])for(const [cw,ch]of [[1600,900],[900,1600],[1000,1000],[100,101],[100,106],[320,900],[1600,400]]){
-    Object.assign(viewport,{clientWidth:cw,clientHeight:ch});context.video={videoWidth:w,videoHeight:h};const expected=vm.runInContext('shouldRotate(video)',context);
+    Object.assign(viewport,{clientWidth:cw,clientHeight:ch});context.video={parentElement:viewport,videoWidth:w,videoHeight:h};const expected=vm.runInContext('shouldRotate(video)',context);
     assert.equal(model.rotation(w,h,cw,ch,true).angle,expected?90:0,`${w}x${h} in ${cw}x${ch}`);
   }
 });
 
-test('reference viewport resize refits the selected rotation rather than silently choosing a new angle',{skip:!fs.existsSync(reference)},()=>{
+test('reference viewport resize refits the video and keeps the smart rotation preference',{skip:!fs.existsSync(reference)},()=>{
   const html=rhvideoReferenceDocument(reference),functions=[];
   for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))for(const node of parse(match[1],{ecmaVersion:'latest',sourceType:'script'}).body)if(node.type==='FunctionDeclaration'&&['shouldRotate','applyVideoRotate'].includes(node.id.name))functions.push(match[1].slice(node.start,node.end));
   assert.equal(functions.length,2);const viewport={clientWidth:1600,clientHeight:900},classes=new Set(),listeners=new Map();
   const video={videoWidth:360,videoHeight:640,parentNode:{},style:{},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)}};
+  video.parentElement=viewport;
   const context=rhvideoReferenceContext({video,Math,_rotResizeBound:null,document:{getElementById:id=>{assert.equal(id,'media-content');return viewport;}},window:{addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);}}});
+  if(functions.some(fn=>fn.includes('RHVideoControls.setRotation'))){
+    // Recent web builds observe the parent and choose the best fit while the
+    // preference remains enabled. Older builds use the window handler below.
+    const tokens=set=>({contains:key=>set.has(key),toggle:(key,on)=>on?set.add(key):set.delete(key)});
+    const hostClasses=new Set();
+    Object.assign(video,{classList:tokens(classes),isConnected:true,addEventListener(){}});
+    Object.assign(viewport,{classList:tokens(hostClasses),querySelector:()=>classes.has('rotated')?video:null});
+    Object.assign(context,{AbortController,ResizeObserver:class {
+      constructor(fn){this.refresh=fn}
+      observe(node){assert.equal(node,viewport);listeners.set('resize',this.refresh)}
+      disconnect(){listeners.delete('resize')}
+    }});
+    vm.runInContext(functions.join('\n'),context);
+    assert.equal(context.shouldRotate(video),true);
+    assert.equal(context.applyVideoRotate(video,true),true);
+    assert(classes.has('rotated'));
+    Object.assign(viewport,{clientWidth:900,clientHeight:1600});
+    listeners.get('resize')();
+    assert(!classes.has('rotated'));
+    assert(context.RHVideoControls.rotationEnabled(video));
+    Object.assign(viewport,{clientWidth:1600,clientHeight:900});
+    listeners.get('resize')();
+    assert(classes.has('rotated'));
+    context.applyVideoRotate(video,false);
+    assert(!classes.has('rotated'));assert.equal(listeners.size,0);
+    context.applyVideoRotate(video,true);video.isConnected=false;
+    listeners.get('resize')();assert.equal(listeners.size,0);
+    return;
+  }
   vm.runInContext(functions.join('\n'),context);assert.equal(vm.runInContext('shouldRotate(video)',context),true);vm.runInContext('applyVideoRotate(video,true)',context);
   Object.assign(viewport,{clientWidth:900,clientHeight:1600});assert.equal(vm.runInContext('shouldRotate(video)',context),false,'The new viewport would choose another angle for a newly opened video');
   listeners.get('resize')();assert(classes.has('rotated'),'Resizing an existing viewer must not make that new-source choice');assert.equal(video.style.width,'1600px');assert.equal(video.style.height,'900px');

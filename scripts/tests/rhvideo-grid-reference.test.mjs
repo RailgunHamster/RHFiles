@@ -61,7 +61,10 @@ test('differential: start resets cell state, restores only an exact ordered grou
   assert.deepEqual(plain(ctx.gridPlayAllVideos).map(v=>[v.id,v.title,v.aspectRatio]),entries.map(v=>[v.id,v.title,v.aspectRatio]));
   assert.equal(ctx.gridPlayGroupIdx,groups.length-1);assert.deepEqual(plain(ctx.gridPlayControlStates),{},'fresh viewer must not persist old cell mute/time/pause');
   const video={closest:()=>({getAttribute:()=>entries[0].id}),muted:true,playbackRate:1.5,currentTime:6,paused:true};ctx.video=video;
-  const state=plain(vm.runInContext('gridVideoState(video)',ctx));assert.deepEqual(state,{volume:1,muted:false,playbackRate:1,currentTime:0,paused:false,lastVolume:1});
+  const state=plain(vm.runInContext('gridVideoState(video)',ctx));
+  const initial={volume:1,muted:false,playbackRate:1,currentTime:0,paused:false,lastVolume:1};
+  if(ctx.gridVideoState.toString().includes('rotated'))initial.rotated=false;
+  assert.deepEqual(state,initial);
   vm.runInContext('gridCaptureVideoState(video)',ctx);
   assert.deepEqual(plain(vm.runInContext('gridVideoState(video)',ctx)),{...state,muted:true,playbackRate:1.5,currentTime:6,paused:true});
   Object.assign(video,{duration:5,addEventListener(){},pause(){this.paused=true;}});

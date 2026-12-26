@@ -22,6 +22,29 @@ export function rhvideoReferenceDocument(file){
 }
 export function rhvideoReferenceContext(values={}){
   const scope=vm.createContext(values);
+  // Isolated extracts of app.js rely on the same initial globals as the page.
+  // Keep the actual counter and page cancellation code in the differential.
+  scope.window??=scope;
+  scope.mediaPageSource??=null;
+  scope.mediaPageRequest??=null;
+  scope.mediaRotated??=false;
+  scope.telegramMasonryPager??=null;
+  const directory=path.dirname(rhvideoFrontendReference);
+  const controls=path.join(directory,'video-controls.js');
+  if(!scope.window.RHVideoControls&&fs.existsSync(controls)){
+    vm.runInContext(fs.readFileSync(controls,'utf8'),scope,{filename:controls});
+  }
+  scope.RHVideoControls??=scope.window.RHVideoControls;
+  if(scope.mediaItems||scope.gridMedia){
+    const app=path.join(directory,'app.js');
+    if(fs.existsSync(app)){
+      const code=fs.readFileSync(app,'utf8');
+      for(const name of ['cancelMediaPageRequest','updateMediaCounter']){
+        const fn=code.match(new RegExp('^([ \\t]*)function '+name+'\\(\\) *\\{[\\s\\S]*?^\\1\\}', 'm'));
+        if(fn&&!scope[name])vm.runInContext(fn[0],scope,{filename:app});
+      }
+    }
+  }
   // The web adapter is deliberately an identity media mapper. Native adapters
   // are covered by separate real-host tests, not substituted in differentials.
   scope.RHVideoHost={native:false,asset:value=>value,setVideoSource(node,value){node.src=value;},get storage(){return scope.localStorage;}};

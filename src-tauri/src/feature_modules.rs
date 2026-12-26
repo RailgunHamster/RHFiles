@@ -97,6 +97,10 @@ pub fn component_restart(app: tauri::AppHandle) -> Result<(), String> {
 pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
     let mut modules = rhfiles_modules::tauri_host::registry::<tauri::Wry>();
     rhfiles_modules::tauri_modules! { modules;
+        "workspace" requires ["application"] => [
+            rhfiles_ui_host::workspace_frame,
+            rhfiles_ui_host::workspace_hide,
+        ],
         "application" => [
             crate::profile::get_instance_profile,
             crate::feature_modules::module_catalog,

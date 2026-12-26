@@ -79,6 +79,6 @@ test('reference showApp starts its gallery read without awaiting it or blocking 
   assert(original);const calls=[],scope=rhvideoReferenceContext({token:'fixture',localStorage:{getItem:()=>null},document:{getElementById:()=>({classList:{add(){},remove(){}},checked:false})},
     queueMicrotask,openNovelFromAddress:()=>{},
     loadGrid:reset=>{calls.push(['gallery',reset]);return new Promise(()=>{});},loadVideos:()=>calls.push(['videos'])});
-  for(const name of ['loadPageVolumePreference','loadRotationPref','loadMediaTagFilter','loadGridTagPrefs','renderGridTagTabs','renderNovelTagTabs','loadFolders','loadFavoriteIds','syncGlobalQueueVisibility','startQueuePolling','startProgressPolling','loadReplacementJobs'])scope[name]=()=>{};
+  for(const name of ['loadPageVolumePreference','loadRotationPref','loadVideoSortPreference','loadMediaTagFilter','loadGridTagPrefs','renderGridTagTabs','renderNovelTagTabs','loadFolders','loadFavoriteIds','syncGlobalQueueVisibility','startQueuePolling','startProgressPolling','loadReplacementJobs'])scope[name]=()=>{};
   vm.runInContext(original,scope);assert.equal(scope.showApp(),undefined);assert.deepEqual(calls,[['gallery',false],['videos']]);
 });

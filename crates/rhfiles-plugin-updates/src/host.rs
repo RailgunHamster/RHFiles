@@ -1278,6 +1278,68 @@ mod tests {
 
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
+    fn installs_signed_workspace_provider_without_restarting() {
+        use rhfiles_modules::native;
+        use std::process::Command;
+        let _isolated = HOST_TEST.lock().unwrap();
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = crate_dir.join("../..").canonicalize().unwrap();
+        let out = root.join("target/cordis-ui-fixture");
+        assert!(Command::new("cargo")
+            .current_dir(&root)
+            .args(["build", "--offline", "--locked", "-p", "rhfiles-ui-files", "--target-dir"])
+            .arg(&out)
+            .status().unwrap().success());
+        let temp = tempfile::tempdir().unwrap();
+        let base = fixture(temp.path(), "base", "same");
+        let next = fixture(temp.path(), "next", "same");
+        let id = format!("native-{}-ui-files", crate::native::architecture());
+        let ext = std::env::consts::DLL_EXTENSION;
+        let lib = format!("{}rhfiles_ui_files.{ext}", std::env::consts::DLL_PREFIX);
+        fs::create_dir(next.join("native")).unwrap();
+        fs::copy(out.join("debug").join(lib), next.join("native").join(format!("{id}.{ext}"))).unwrap();
+        let packages = temp.path().join("release");
+        let platform = std::env::consts::OS;
+        let manifest = package(&base, &next, &packages, platform, "1.0.0", 1).unwrap();
+        fs::write(packages.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(Command::new("node").arg(crate_dir.join("tests/sign-fixture.cjs"))
+            .arg(&packages).status().unwrap().success());
+        let key = fs::read_to_string(packages.join("qa.pub")).unwrap();
+        let envelope = fs::read(packages.join("catalog.json")).unwrap();
+        let host = with_inventory(&layout::inventory(&base).unwrap());
+        // Loaded DLLs stay mapped until the test process terminates.
+        let cache = out.join("loaded").join(std::process::id().to_string());
+        host.initialize(cache, platform, "1.0.0".into(), &key).unwrap();
+        let before = native::generation();
+        let download = |p: &Package| std::future::ready(
+            fs::read(packages.join(format!("{}.rhp", p.digest))).map_err(|e| e.to_string())
+        );
+        tauri::async_runtime::block_on(async {
+            let offer = update_from_catalog(&host, &envelope, None, &key, download).await.unwrap();
+            assert_eq!(offer.changed, [id]);
+            assert!(!offer.requires_restart);
+            let tampered = |_p: &Package| std::future::ready(Ok(b"corrupt provider".to_vec()));
+            assert!(update_from_catalog(&host, &envelope, Some(offer.revision.clone()), &key, tampered).await.is_err());
+            assert!(native::generation().and_then(|g| g.get("ui-files")).is_none());
+            let installed = update_from_catalog(&host, &envelope, Some(offer.revision), &key, download).await.unwrap();
+            assert!(installed.applied && !installed.requires_restart);
+        });
+        assert!(before.and_then(|g| g.get("ui-files")).is_none());
+        let factory = native::generation().unwrap().get("ui-files").unwrap();
+        let request = serde_json::json!({
+            "schema":1,"slot":{"kind":"files","pane":0,"rect":{"x":0,"y":0,"w":600,"h":500}},
+            "model":{"panes":[{"epoch":"test","count":1,"layout":"details"}]},
+            "items":[{"index":0,"name":"fixture.txt","icon":"txt"}],"drawer":0,"offset":0
+        });
+        let result = unsafe { native::call(factory,"workspace.layout.v1",&serde_json::to_vec(&request).unwrap()) };
+        let Some(native::Reply::Json(bytes)) = result else { panic!("Missing layout response") };
+        let scene: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(scene["schema"],1);
+        assert!(scene["draw"].as_array().unwrap().iter().any(|p| p["Hit"][1]=="file:0:0"));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
     fn installs_a_signed_directory_provider_and_calls_its_c_abi() {
         use std::process::Command;
         let _isolated = HOST_TEST.lock().unwrap();

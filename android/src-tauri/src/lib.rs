@@ -78,6 +78,7 @@ fn build_with_components<R: tauri::Runtime>(components: rhfiles_plugin_updates::
     #[cfg(not(target_os = "android"))]
     let platform_plugins = Vec::new;
     tauri::Builder::<R>::new()
+        .manage(rhfiles_ui_host::Workspace::default())
         .plugin(rhfiles_plugin_updates::host::plugin(components, None, "android"))
         .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), platform_plugins))
         .manage(feature_modules::CatalogProvider(Box::new(move || modules_for_catalog.describe())))

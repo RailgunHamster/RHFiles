@@ -26,6 +26,13 @@ import java.util.concurrent.Executors
 
 /** Only the trusted main frame gets this bridge. I/O never runs on Android's UI thread. */
 class MainActivity : TauriActivity() {
+  private val workspaceTexture = WorkspaceTexture()
+  // Called by the Cordis workspace on the Activity's UI thread. The original
+  // WebView retains keyboard, drag, IME and platform back dispatch.
+  @androidx.annotation.Keep
+  fun workspaceSurface(): android.view.Surface? = onUi { appWebView?.let { workspaceTexture.attach(it) } }
+  @androidx.annotation.Keep
+  fun workspaceVisible(visible: Boolean): Boolean = onUi { workspaceTexture.show(visible) }
   private val connectionControl=Executors.newSingleThreadExecutor()
   private val io=Executors.newFixedThreadPool(3)
   private val mediaIo=Executors.newFixedThreadPool(2)
@@ -90,7 +97,7 @@ class MainActivity : TauriActivity() {
     watching=true
     try{contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"),true,mediaObserver)}catch(_:Exception){}
   }
-  override fun onDestroy(){pdfReads.close();connectionControl.shutdown();if(watching)unregisterReceiver(storageReceiver);contentResolver.unregisterContentObserver(mediaObserver);mainHandler.removeCallbacks(changed);if(thumbnailDelegate.isInitialized())thumbnails.close();RemoteStorage.discardReadSessions();sharedConfig.close();lanDiscovery.close();io.shutdown();mediaIo.shutdown();appWebView=null;super.onDestroy()}
+  override fun onDestroy(){workspaceTexture.close();pdfReads.close();connectionControl.shutdown();if(watching)unregisterReceiver(storageReceiver);contentResolver.unregisterContentObserver(mediaObserver);mainHandler.removeCallbacks(changed);if(thumbnailDelegate.isInitialized())thumbnails.close();RemoteStorage.discardReadSessions();sharedConfig.close();lanDiscovery.close();io.shutdown();mediaIo.shutdown();appWebView=null;super.onDestroy()}
   override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("rhfilesRestoreNavigation",true);super.onSaveInstanceState(outState)}
   override fun onStart(){super.onStart();adaptiveWindow.start()}
   override fun onStop(){adaptiveWindow.stop();super.onStop()}

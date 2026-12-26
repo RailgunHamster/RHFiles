@@ -13,6 +13,10 @@ pub fn module_catalog(catalog: tauri::State<'_, CatalogProvider>) -> Catalog {
 pub fn registry<R: tauri::Runtime>() -> Registry<tauri::ipc::Invoke<R>> {
     let mut modules = rhfiles_modules::tauri_host::registry::<R>();
     rhfiles_modules::tauri_modules! { modules;
+        "workspace" requires ["application"] => [
+            rhfiles_ui_host::workspace_frame,
+            rhfiles_ui_host::workspace_hide,
+        ],
         "application" => [
             crate::app::app_info,
             crate::feature_modules::module_catalog,

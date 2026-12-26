@@ -179,6 +179,7 @@ pub fn run() {
     let components = rhfiles_plugin_updates::host::new(false);
     rhfiles_plugin_updates::host::install_assets(&mut context, components.clone());
     tauri::Builder::default()
+        .manage(rhfiles_ui_host::Workspace::default())
         .plugin(rhfiles_plugin_updates::host::plugin(components, Some(profile.data_directory.clone()), std::env::consts::OS))
         .manage(rhfiles_modules::tauri_host::inspector(modules.clone(), Vec::new))
         .manage(feature_modules::CatalogProvider(Box::new(move || modules_for_catalog.describe())))

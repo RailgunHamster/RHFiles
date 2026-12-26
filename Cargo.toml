@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/rhfiles-ui-kit",
+    "crates/rhfiles-ui-host",
+    "crates/rhfiles-ui-desktop",
+    "crates/rhfiles-ui-mobile",
+    "crates/rhfiles-ui-files",
+    "crates/rhfiles-ui-panels",
     "crates/rhfiles-modules",
     "crates/rhfiles-directory-plugin",
     "crates/rhfiles-phone-server",

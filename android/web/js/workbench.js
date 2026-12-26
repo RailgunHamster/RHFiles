@@ -125,7 +125,7 @@ const workbench=(()=>{
       }
     },undefined,"android.web.js.workbench.boot.ea5a60ea371d");
     window.RHFilesWorkbench={
-      touch(sample){touch.relay(sample);},
+      touch(sample){if(!window.RHWorkspace?.active())touch.relay(sample);},
       call(source,kind,command,args){trusted(source);return kind==='native'?api.native(command,args):kind==='asset'?api.assetUrl(command):api.raw(command,args);},
       capabilities(source){trusted(source);return {...capabilities,nativeBack:true};},
       select(source){trusted(source);setActive(indexOf(source));},
@@ -143,7 +143,8 @@ const workbench=(()=>{
     };
     addFrame('first');if(active===1)addFrame('second');layout();setActive(active);
     androidAutomation.host({frames:()=>frames,active:()=>active,layout:()=>({mode,preference,screen,orientation}),setLayout:chooseLayout});
-    window.rhfilesHandleBack=()=>{if(ui.isSheetOpen()){ui.closeSheet();return true;}return frames[active]?.contentWindow?.rhfilesHandleBack?.()??true;};
+    window.rhfilesHandleBack=()=>{if(ui.isSheetOpen()){ui.closeSheet();return true;}if(window.RHMobileWorkspace?.back())return true;return frames[active]?.contentWindow?.rhfilesHandleBack?.()??true;};
+    window.RHMobileWorkspace?.host({frames:()=>frames,active:()=>active,mode:()=>mode,setActive,openLayout});
     window.addEventListener('resize',layout);
     window.addEventListener('rhfiles-storage-changed',()=>broadcast('rhfiles-storage-changed'));
       window.addEventListener('rhfiles-locations-changed',()=>broadcast('rhfiles-locations-changed'));

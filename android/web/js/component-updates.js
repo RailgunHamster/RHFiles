@@ -10,9 +10,10 @@ const componentUpdates = (() => {
     en: {label:'Use new plugins in this window',busy:'Finish active file tasks before reloading this window.'},
   };
   let actions, language, root, offer, running, message, activeRevision, lastCheck=0, lastSource='', pendingRestart=false, bootConfirmed=false, rawInvoke=null;
+  let liveRevision='';
   function needsReload(){
     const pinned = new URL(document.baseURI).pathname.match(/^\/__rhfiles_cordis\/([^/]+)\//);
-    return activeRevision && pinned && pinned[1] !== activeRevision;
+    return activeRevision && activeRevision!==liveRevision && pinned && pinned[1] !== activeRevision;
   }
   function paint() {
     if (!root?.isConnected) return;
@@ -51,9 +52,21 @@ const componentUpdates = (() => {
         offer=result.applied?null:result;
         if(result.applied){
           if(result.requiresRestart){pendingRestart=true;}
-          else{activeRevision=result.revision;}
+          else{
+            const live=result.changed?.length&&result.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-ui-(desktop|mobile|panels|files)$/.test(id));
+            if(live&&!needsReload())liveRevision=result.revision;
+            activeRevision=result.revision;
+            // New factories are already published by the verified native host.
+            // Wake idle windows without unmounting documents or in-flight tasks.
+            const workspace=globalThis.RHWorkspace||globalThis.parent?.RHWorkspace;
+            workspace?.invalidate();
+            try{localStorage.setItem('rhfiles.workspace.generation',activeRevision);}catch{}
+          }
         }
         message=result.applied?(result.requiresRestart?w.restartPending:w.applied):result.available?w.available+' · '+result.changed.join(', ')+' · '+Intl.NumberFormat(language(),{style:'unit',unit:'kilobyte',maximumFractionDigits:1}).format(result.downloadBytes/1000):result.unpublished?(language()==='zh'?'当前更新源尚未为此底包发布插件':'No plugin release for this build on this source'):w.current;
+        if(result.applied&&!result.requiresRestart&&liveRevision===result.revision){
+          message=language()==='zh'?'界面插件已更新，下次绘制时生效。':'Updated interface plugins will be used on the next frame.';
+        }
         return result;
       }catch(error){offer=null;message=w.failed+' · '+String(error?.message||error);throw error;}
       finally{running=false;paint();}

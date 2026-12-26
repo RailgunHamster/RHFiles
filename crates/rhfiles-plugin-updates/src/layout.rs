@@ -102,6 +102,8 @@ pub fn owner(path: &str) -> Option<&str> {
     let feature = file.split('/').next()?;
     Some(if directory == "i18n" {
         "translations"
+    } else if feature.starts_with("workspace-") {
+        "workspace-bridge"
     } else if feature.starts_with("rhvideo") {
         "rhvideo"
     } else if feature.starts_with("pdf") {
