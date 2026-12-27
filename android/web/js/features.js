@@ -211,31 +211,53 @@ const androidFeatures = (() => {
     return true;
   }
   function paintJobs(node) {
-    const scroll=node.parentElement.scrollTop;node.replaceChildren(ui.el('h2','','文件任务'));
-    notice(node,'关闭页面不会中断正在运行的任务。失败和中断只保留结果与原因，不重试旧请求；再次操作请重新选择当前文件。');
-    if(!lastJobs.length)notice(node,'暂无任务');
+    const scroll=node.parentElement.scrollTop;
     // The native history is newest first, but the worker runs oldest first.
     // Never let the history limit push a pending job off the page.
     const pending=lastJobs.filter(active).sort((a,b)=>a.started-b.started);
-    for(const j of [...pending,...lastJobs.filter(j=>!active(j)).slice(0,Math.max(0,100-pending.length))]) {
-      const card=ui.el('article','task-card');card.append(ui.el('strong','',(j.op==='delete'&&j.args?.permanent===false?'移入目标电脑回收站':names[j.op]||j.op)+' · '+states[j.state]));
+    const jobs=[...pending,...lastJobs.filter(j=>!active(j)).slice(0,Math.max(0,100-pending.length))];
+    // Keep focus, open details and in-flight touches on the same controls.
+    // Only rebuild when identities, order, outcomes or available actions change.
+    const stamp=JSON.stringify(jobs.map(j=>[j.id,j.started,j.op,j.state,j.args?.permanent,j.message,j.failures,j.outputs]));
+    const reuse=node.jobRows?.stamp===stamp&&node.firstElementChild===node.jobRows.title;
+    if(!reuse){
+      const title=ui.el('h2','','文件任务');
+      node.replaceChildren(title);
+      node.jobRows={title,stamp,rows:[]};
+      notice(node,'关闭页面不会中断正在运行的任务。失败和中断只保留结果与原因，不重试旧请求；再次操作请重新选择当前文件。');
+      if(!jobs.length)notice(node,'暂无任务');
+    }
+    for(const [i,j] of jobs.entries()) {
+      const cached=reuse&&node.jobRows.rows[i];
       const seconds=Math.max(1,((j.finished || Date.now())-j.started)/1000);
-      const progress=document.createElement('progress');
+      const progress=cached?.progress||document.createElement('progress');
       const measured=!['queued','scanning'].includes(j.state);
       const byItem=j.op==='batch-rename'||!j.total;
       const amount=(byItem?j.done:j.bytes)||0, total=(byItem?j.files:j.total)||0;
       const items=(j.done||0)+'/'+(j.files||0)+' 项';
       let progressLabel=states[j.state];
       if(measured && total>0) {
-        progress.max=Math.max(total,amount);
-        progress.value=amount;
+        if(progress.max!==Math.max(total,amount))progress.max=Math.max(total,amount);
+        if(!progress.hasAttribute?.('value')||progress.value!==amount)progress.value=amount;
         const pct=' ('+Math.floor(amount*100/progress.max)+'%)';
         progressLabel=byItem?items+pct:fmt.size(amount)+' / '+fmt.size(total)+pct+(j.files?' · '+items:'');
       } else if(measured && j.bytes)progressLabel=fmt.size(j.bytes);
       if(j.state==='running' && j.bytes>0)progressLabel+=' · '+fmt.size(Math.round(j.bytes/seconds))+'/s（平均）';
-      if(!active(j) && !total){progress.max=1;progress.value=j.state==='completed'?1:0;}
-      card.append(ui.el('p','muted',fmt.displayPathText(j.current)),ui.el('p','',progressLabel));
-      card.append(progress);
+      if(!active(j) && !total){
+        if(progress.max!==1)progress.max=1;
+        const value=j.state==='completed'?1:0;
+        if(!progress.hasAttribute?.('value')||progress.value!==value)progress.value=value;
+      }else if(!measured||!total){if(progress.hasAttribute?.('value'))progress.removeAttribute('value');}
+      const path=fmt.displayPathText(j.current);
+      if(cached){
+        if(cached.current.textContent!==path)cached.current.textContent=path;
+        if(cached.label.textContent!==progressLabel)cached.label.textContent=progressLabel;
+        continue;
+      }
+      const card=ui.el('article','task-card'),current=ui.el('p','muted',path),label=ui.el('p','',progressLabel);
+      card.append(ui.el('strong','',(j.op==='delete'&&j.args?.permanent===false?'移入目标电脑回收站':names[j.op]||j.op)+' · '+states[j.state]));
+      node.jobRows.rows.push({current,label,progress});
+      card.append(current,label,progress);
       if(j.message)notice(card,fmt.displayPathText(j.message));
       for(const failure of j.failures || [])notice(card,fmt.displayPath(failure.path)+'\n'+fmt.displayPathText(failure.message));
       const guidance=fileTaskGuidance.forTask(j);
@@ -251,9 +273,10 @@ const androidFeatures = (() => {
       }
       card.append(actions);node.append(card);
     }
-    node.parentElement.scrollTop=scroll;
+    if(!reuse)node.parentElement.scrollTop=scroll;
   }
   async function renderTool(tool) {
+    delete $('tool-extra').jobRows;
     appIconObserver?.disconnect();appIconObserver=null;
     const generation=++toolGeneration,node=$('tool-extra');node.replaceChildren(ui.el('p','','正在读取…'));
     const valid=()=>generation===toolGeneration && app.state.route.tool===tool;

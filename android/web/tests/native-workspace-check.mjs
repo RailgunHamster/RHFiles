@@ -55,6 +55,7 @@ try{
     window.RHFilesNative={postMessage(value){
       const {command,id}=JSON.parse(value);
       const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
+        apps:[{name:'示例应用',package:'test.invalid.demo',version:'1.0',apkBytes:1024},{name:'音乐',package:'test.invalid.music',version:'2.0',apkBytes:2048}],'app.icon':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4AYXBMQEAIAzEwPCyUIAqdGCtA1pg7Za7sdd9NGcWXRBBBBFEEEEE8QFTBARd95yHpQAAAABJRU5ErkJggg==',
         shares:[],'connection.retired':[],roots:[{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}],jobs:window.fixtureJobs||[]})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
@@ -199,7 +200,7 @@ try{
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!(await state()).panels.includes('drawer'),'back closes after swipe');
   await tap('phone:0:tile-settings');
-  await until(async()=>!(await state()).active&&await child.locator('#btn-workspace').isVisible(),'settings form');
+  await until(async()=>(await state()).panels.includes('mobile-settings')&&await child.locator('#btn-workspace').isVisible(),'settings form');
   assert.equal((await state()).mode,'native');
   const settingsSwipe=async(start,end)=>{
     const nav=await child.locator('.settings-nav').boundingBox();
@@ -207,12 +208,30 @@ try{
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]});
     for(let n=1;n<=8;n++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start+(end-start)*n/8,y}]});
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    await page.waitForTimeout(280);
+    // Wait for the compositor's actual fling to settle before reversing.
+    await child.locator('.settings-nav').evaluate(el=>new Promise((resolve,reject)=>{
+      let at=el.scrollLeft,still=0;
+      const start=performance.now();
+      function tick(){
+        still=el.scrollLeft===at?still+1:0;
+        at=el.scrollLeft;
+        if(performance.now()-start>250&&still>4)return resolve();
+        if(performance.now()-start>3000)return reject(Error('settings scroll did not settle'));
+        requestAnimationFrame(tick);
+      }
+      tick();
+    }));
     assert.ok(!await child.locator('#drawer').isVisible());
+    return child.locator('.settings-nav').evaluate(el=>el.scrollLeft);
   };
-  await settingsSwipe(350,46);
-  assert.ok(await child.locator('.settings-nav').evaluate(el=>el.scrollLeft>100));
-  await settingsSwipe(46,350);
+  await capture('settings-initial');
+  const shifted=await settingsSwipe(350,46);
+  assert.ok(shifted>200);
+  const reversed=await settingsSwipe(46,350);
+  // The strip has 361px of travel. One 304px drag without inertia is
+  // shorter than that, particularly on a loaded emulator.
+  assert.ok(shifted-reversed>200,'right drag must travel back across the tabs');
+  if(reversed>=10)await settingsSwipe(46,350);
   assert.ok(await child.locator('.settings-nav').evaluate(el=>el.scrollLeft<10));
   checks.push('swipe settings strip both ways');
   let previous;
@@ -231,8 +250,9 @@ try{
     if(previous)assert.deepEqual(metrics,previous,'settings metrics '+key);
     assert.equal(metrics[1],'13px');assert.equal(metrics.at(-1),'15px');
     previous=metrics;
-    await runtime.reference('fixture-settings-'+key);
-    assert.equal((await state()).active,false);
+    await page.waitForTimeout(100);
+    await capture('settings-'+key);
+    assert.ok((await state()).active&&(await state()).panels.includes('mobile-settings'));
     assert.equal((await state()).mode,'native');
   }
   checks.push('stable tab and content typography across '+sections.length+' settings sections');
@@ -240,6 +260,15 @@ try{
   await until(async()=>await child.locator('#btn-reindex').isVisible(),'index settings');
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from settings');
+  await child.locator('#app').evaluate(el=>el.ownerDocument.defaultView.RHFilesAPI.invoke('navigation.tool',{tool:'apps'}));
+  await until(async()=>(await state()).panels.includes('mobile-apps')&&await child.locator('.application-icon img').count()===2,'application grid draws both icons');
+  const query=child.locator('#tool-extra input[type=search]');
+  await query.fill('示例');
+  await until(async()=>await child.locator('.application-row').count()===1&&await page.evaluate(()=>fixtureGallery.some(d=>d.Photo)&&fixtureGallery.some(d=>d.Text?.[3]==='示例')&&!fixtureGallery.some(d=>d.Text?.[3]?.includes('音乐'))),'app search keeps the visible icon');
+  await capture('apps');
+  await query.fill('');await query.blur();
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from applications');
   await tap('phone:0:tile-storage-0');
   await until(async()=>(await state()).layout[0].count===1002,'open storage');
   assert.deepEqual(await page.evaluate(()=>window.fixtureTextIcon),['txt',''],'generic icons must not cover the TXT label');
@@ -270,7 +299,9 @@ try{
   const message=await page.evaluate(()=>fixtureGallery.filter(p=>p.Text).map(p=>p.Text[3]));
   assert(message.includes('操作后无法恢复，请核对路径和文件名。'),'the safety message must not be flattened into the filename');
   await capture('android-confirm');
-  await child.locator('[data-media-action="cancel-delete"]').tap({timeout:3000});
+  const cancelDelete=child.locator('[data-media-action="cancel-delete"]');
+  assert.equal(await cancelDelete.evaluate(el=>getComputedStyle(el).userSelect),'none');
+  await cancelDelete.tap({timeout:3000});
   await until(galleryLoaded,'cancel delete preserves current gallery');
   await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.RHFilesAPI.invoke('gallery.mode.set',{mode:'continuous'}));
   await until(galleryLoaded,'continuous gallery textures');
@@ -309,6 +340,17 @@ try{
   const details=child.locator('#tool-extra .task-card');
   assert.match(await details.first().innerText(),/复制.*进行中[\s\S]*40%/);
   assert.match(await details.last().innerText(),/移入回收站.*排队/);
+  await until(async()=>(await state()).panels.includes('mobile-tasks'),'task list remains native');
+  await capture('queue-details');
+  await details.first().evaluate(el=>{el.ownerDocument.defaultView.firstTaskButton=el.querySelector('button')});
+  await jobs([trash,{...copy,done:3,bytes:600}]);
+  await until(async()=>await page.evaluate(()=>fixtureGallery.some(d=>d.Text&&d.Text[3].includes('60%'))),'task progress drawn at 60%');
+  assert.ok(await details.first().evaluate(el=>el.ownerDocument.defaultView.firstTaskButton===el.querySelector('button')),'refresh must retain buttons');
+  await details.first().locator('button').last().tap();
+  await until(async()=>await page.evaluate(()=>fixtureGallery.some(d=>d.Text&&d.Text[3].includes('取消任务'))),'task cancel confirmation painted');
+  await capture('task-confirm');
+  await child.locator('#sheet-panel button.sheet-item').filter({hasText:/^取消$/}).tap();
+  await until(async()=>!await child.locator('#sheet').isVisible(),'dismiss task confirmation');
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!!await hit(taskId),'return to folder while copying');
   await jobs([{...trash,state:'paused',done:3},{...copy,state:'completed',done:5,bytes:1000}]);

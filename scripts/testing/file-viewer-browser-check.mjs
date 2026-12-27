@@ -14,17 +14,24 @@ if(renderer){
   await renderer.bind(page);
   await page.addInitScript(()=>{
     const sent=new Set();
+    let submitted=0,acknowledged=0,missing=new Set();
+    window.__nextPhotoFrame=()=>{window.__photoReady=null;window.RHWorkspace.invalidate();};
     window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
       if(command==='workspace_frame'){
-        for(const item of args.frame.images){
-          if(item.data)sent.add(item.key);
-        }
+        const id=++submitted;
         const presentation=args.frame.model?.presentation;
         if(presentation){
           const photos=presentation.draw.filter(d=>d.Photo).map(d=>d.Photo[1]);
           window.__photoKeys=photos;
-          window.__photoReady=()=>photos.length>0&&photos.every(k=>sent.has(k));
+          window.__photoReady=()=>acknowledged>=id&&photos.length>0&&photos.every(k=>sent.has(k)&&!missing.has(k));
         }
+        // Mark tiles ready only after the provider has acknowledged them.
+        // Do not dispatch an unrelated hit-test across the CDP GC boundary.
+        const result=await window.workspaceTestInvoke(command,args);
+        for(const item of args.frame.images)if(item.data)sent.add(item.key);
+        missing=new Set(result.images||[]);
+        acknowledged=id;
+        return result;
       }
       return window.workspaceTestInvoke(command,args);
     }};
@@ -32,10 +39,11 @@ if(renderer){
 }
 async function nativeFrame(label){
   if(!renderer)return;
+  // A previous picture may still be active while a new scene is queued.
+  await page.evaluate(()=>window.__nextPhotoFrame());
   await page.waitForFunction(()=>window.RHWorkspace?.state().active&&window.__photoReady?.(),null,{timeout:8000}).catch(async e=>{
     console.log(await page.evaluate(()=>[window.RHWorkspace?.state(),window.__photoKeys?.length]),errors);throw e;
   });
-  await page.evaluate(()=>RHWorkspace.inspect());
   check(await page.evaluate(()=>RHWorkspace.state().panels.includes('image-viewer')&&document.getElementById('rh-workspace-input').hidden),'native viewer and passthrough input '+label);
   const gpu=await renderer.capture('fixture-viewer-'+label);
   console.log(gpu);

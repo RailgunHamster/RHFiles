@@ -16,6 +16,7 @@
     return '#'+[r,g,b,255*a*opacity].map(c=>Math.round(Math.max(0,Math.min(255,c))).toString(16).padStart(2,'0')).join('');
   };
   const visible=el=>el&&!el.hidden&&el.getClientRects().length>0;
+  const measure=document.createElement('canvas');
   const sources=new WeakMap();
   const session=crypto.getRandomValues(new Uint32Array(2)).join('-');
   let serial=0;
@@ -155,7 +156,7 @@
         const style=win.getComputedStyle(el);
         if(style.display==='none'||style.visibility==='hidden'||!(opacity*=Number(style.opacity)))return;
         const clipped=cut(b,clip),hasArea=positive(clipped),bound=/(hidden|clip|auto|scroll)/.test(style.overflow);
-        if(!hasArea&&(bound||el.tagName==='IMG'||!el.childElementCount))return;
+        if(!hasArea&&(bound||el.tagName==='IMG'||!el.childElementCount||el.matches('.task-card,.setting-row,.application-row')))return;
         const ink=color(style.color,opacity);
         const sz=parseFloat(style.fontSize)||14;
         const bold=Number(style.fontWeight)>=550;
@@ -187,20 +188,49 @@
           if(thumb)fill(box(bar.x+f*bar.w-thumb,bar.y+2-thumb,thumb*2,thumb*2),thumb,accent);
           return;
         }
+        if(el.matches('input[type=checkbox],input[type=radio]')){
+          const r=el.type==='radio'?b.h/2:3,accent=color(style.accentColor,opacity)||'#3479d7';
+          fill(b,r,el.checked?accent:'',el.checked?accent:ink);
+          if(el.checked)text(b,'✓',Math.min(b.w,b.h), '#ffffff',true);
+          return;
+        }
         if(el.matches('select,input,textarea')){
-          const value=el.type==='password'?'•'.repeat(Math.min(64,el.value.length)):el.selectedOptions?.[0]?.textContent||el.value||el.placeholder;
-          text(b,value,sz,ink,bold);
+          const password=el.type==='password';
+          const selected=el.selectedOptions?.[0]?.textContent;
+          const raw=password?'•'.repeat(Math.min(64,el.value.length)):el.value;
+          const value=selected||raw||el.placeholder,focus=el===el.ownerDocument.activeElement;
+          const inset=Math.max(3,parseFloat(style.paddingLeft)||0);
+          const inner=box(b.x+inset,b.y,b.w-inset*2-(el.tagName==='SELECT'?17:0),b.h);
+          if(focus)fill(b,6,'','#4383db');
+          if(!positive(inner))return;
+          draw.push({Clip:inner});
+          const x=inner.x-el.scrollLeft;
+          if(focus&&el.selectionStart!=null){
+            const ctx=measure.getContext('2d');
+            ctx.font=style.font||sz+'px '+style.fontFamily;
+            const pos=i=>x+ctx.measureText(raw.slice(0,Math.min(8192,i))).width;
+            const from=pos(el.selectionStart),to=pos(el.selectionEnd);
+            fill(box(from,b.y+(b.h-sz*1.25)/2,Math.max(1.3,to-from),sz*1.25),0,from===to?ink:'#4383db65');
+          }
+          text(box(x,inner.y,Math.max(inner.w,el.scrollWidth),inner.h),value,sz,raw||selected?ink:'#838b9b',bold,-1);
+          draw.push('EndClip');
+          if(el.tagName==='SELECT')text(box(b.x+b.w-20,b.y,17,b.h),'▾',sz,ink);
           return;
         }
         const trim=bound&&depth<12&&hasArea;
         if(trim){draw.push({Clip:clipped});clip=clipped;}
-        let children=Array.from(el.childNodes).filter(n=>n.nodeType===1||n.nodeType===3&&n.data.trim());
+        const childrenRoot=el.localName==='details'&&!el.open?[el.querySelector('summary')].filter(Boolean):el.childNodes;
+        if(el.localName==='summary')text(box(b.x,b.y,sz,b.h),el.parentElement.open?'▾':'▸',sz,ink);
+        let children=Array.from(childrenRoot).filter(n=>n.nodeType===1||n.nodeType===3&&n.data.trim());
         if(children.length>1){
           const z=n=>n.nodeType===3?0:parseInt(win.getComputedStyle(n).zIndex,10)||0;
           children=children.map(child=>[z(child),child]).sort(([a],[b])=>a-b).map(([,child])=>child);
         }
         for(const child of children){
-          if(child.nodeType===1){visit(child,clip,opacity,depth+1);continue;}
+          if(child.nodeType===1){
+            if(child.matches('dialog[open]')&&node===node.ownerDocument.body)continue;
+            visit(child,clip,opacity,depth+1);continue;
+          }
           drawRun(child,clip,sz,ink,bold);
         }
         if(el.id==='image-selection'||el.matches(':focus-visible')&&el.matches('button,select,input')){
@@ -220,7 +250,7 @@
       }
       // Gallery menus and confirmation dialogs are siblings of the sheet.
       for(const dialog of node.ownerDocument.querySelectorAll('dialog[open]')){
-        if(node.contains(dialog))continue;
+        if(node===dialog||node.contains(dialog)&&node!==node.ownerDocument.body)continue;
         fill(clip,0,'#00000070');
         visit(dialog,clip,1,0);
       }
@@ -250,7 +280,7 @@
       }
       if(active())invalidate();
     };
-    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','transitionrun','transitionend','animationend']){
+    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','toggle','transitionrun','transitionend','animationend']){
       root.RHFilesUI.listen(doc,type,update,{capture:true,passive:true},'workspace.document.'+type);
     }
   }

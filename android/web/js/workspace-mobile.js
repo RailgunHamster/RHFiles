@@ -42,8 +42,8 @@
     let entries=[],saved=null,scene=0,route=null,display=null,restore,swiped=-1;
     const instance=crypto.getRandomValues(new Uint32Array(1))[0];
     const currentRoute=()=>state.route;
-    // All settings sections share the same Cordis form, including native
-    // keyboard, select and details controls. Never switch renderers per tab.
+    // A file-list model is only needed for directory-shaped tools.
+    const formKey=()=>state.route.screen==='tool'&&['tasks','settings','apps'].includes(state.route.tool)&&visible($('tool-page'))?state.route.tool:'';
     const toolKey=()=>state.route.screen==='tool'&&state.route.tool==='history'?'history':'';
     function list(value,requested,position){
       entries=value;scene++;swiped=-1;
@@ -241,11 +241,11 @@
       }
       if(root!==parent()){
         api()?.observe(document.body);
-        root.RHWorkspaceDocuments?.observe(document,invalidate,()=>visible($('sheet'))||visible($('media-waterfall-overlay')));
+        root.RHWorkspaceDocuments?.observe(document,invalidate,()=>formKey()||visible($('sheet'))||visible($('media-waterfall-overlay')));
       }
       invalidate();
     }
-    root.rhfilesWorkspacePane={snapshot,blocked,list,ready,nativeActive:()=>!!api()?.active(),offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
+    root.rhfilesWorkspacePane={snapshot,formKey,blocked,list,ready,nativeActive:()=>!!api()?.active(),offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
     if(!workbench.child())host({frames:()=>[],mode:()=> 'single',active:()=>0,setActive:()=>{}});
   }
   // Estimate velocity from the last part of the actual gesture, before the
@@ -437,26 +437,33 @@
         const sheet=win.document.getElementById('sheet');
         const waterfall=win.document.getElementById('media-waterfall-overlay');
         const gallery=visible(sheet)&&sheet.querySelector('#sheet-panel.image-viewer');
-        if(!gallery&&!visible(waterfall))continue;
-        if(!gallery&&visible(sheet)&&sheet.querySelector('video'))continue;
-        const node=gallery?sheet:waterfall,kind=gallery?'image-gallery':'image-waterfall';
+        const form=win.rhfilesWorkspacePane?.formKey();
+        if(!gallery&&!visible(waterfall)&&!form)continue;
+        if(!gallery&&visible(sheet)&&sheet.querySelector('video,canvas,iframe'))continue;
+        const fullPage=form&&!gallery&&!visible(waterfall);
+        const node=gallery?sheet:fullPage?win.document.body:waterfall;
+        const kind=gallery?'image-gallery':fullPage?'mobile-'+form:'image-waterfall';
+        const dark=fullPage?win.document.documentElement.dataset.theme==='dark':true;
+        const background=dark?'#1c2026':'#ffffff';
         const offset=el&&win!==root?el.getBoundingClientRect():{x:0,y:0};
-        if(win===root||frames.length===1)return {node,offset,kind};
-        layers.push({node,kind,offset,region:{x:offset.x,y:offset.y,w:offset.width,h:offset.height}});
+        if(win===root||frames.length===1)return {node,offset,kind,dark,background};
+        layers.push({node,kind,offset,background:fullPage?background:undefined,region:{x:offset.x,y:offset.y,w:offset.width,h:offset.height}});
       }
       return layers.length?{layers,kind:layers[0].kind}:null;
     }
     function blocked(){
-      if(documentView())return '';
+      const view=documentView();
+      if(view&&!view.layers)return '';
       const frames=sources();
       if(!frames.length)return 'layout';
       for(const {win} of frames){
+        if(view?.layers.some(l=>l.node.ownerDocument===win.document))continue;
         const provider=win?.rhfilesWorkspacePane;
         if(!provider)return 'boot';
         const reason=provider.blocked();
         if(reason)return reason;
       }
-      for(const doc of new Set([document,...frames.map(f=>f.win.document)]))if(modal(doc)?.web)return 'document';
+      for(const doc of new Set([document,...frames.map(f=>f.win.document)]))if(!view?.layers.some(l=>l.node.ownerDocument===doc)&&modal(doc)?.web)return 'document';
       return '';
     }
     function snapshot(){
@@ -472,7 +479,8 @@
       });
       const batch=panes;
       const doc=frames[active].win.document;
-      const sheet=modal(document)||modal(doc)||modal(frames[1-active]?.win.document||doc);
+      const covered=d=>docView?.layers?.some(l=>l.node.ownerDocument===d);
+      const sheet=[document,doc,frames[1-active]?.win.document].filter(d=>d&&!covered(d)).map(modal).find(Boolean);
       const model={phone:true,labels,sidebarWidth:Math.max(...batch.map(p=>p.rail||0)),language:'zh-CN',active,rows:controller.mode()==='rows',
         dark:doc.documentElement.dataset.theme==='dark',palette:palette(doc.body,true),
         panes:panes.map(p=>p.model),tools:panes.map(p=>p.task).filter(Boolean),
@@ -487,7 +495,10 @@
             return '';
           }
           return batch.find(p=>p.ownsImage(key))?.image(key);},
-        current(a){return batch[a.pane]?.current()&&batch[a.pane].model.epoch===a.epoch&&visible(frames[a.pane].el)
+        current(a){
+          const now=sources();
+          if(now.length!==frames.length||now.some((f,i)=>f.el!==frames[i].el||f.win.rhfilesWorkspacePane!==providers[i]))return false;
+          return batch[a.pane]?.current()&&batch[a.pane].model.epoch===a.epoch&&visible(frames[a.pane].el)
           &&(!map.has(a.id)||batch[a.pane].sameSelection());},
         activate(a){
           if(a.id==='split-menu')return controller.openLayout?.(false);
