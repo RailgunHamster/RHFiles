@@ -418,14 +418,21 @@ impl Painter {
                                 FontId::new(*sz, family),
                                 c,
                             );
-                            job.wrap = e::text::TextWrapping {
-                                max_width: b.w,
-                                max_rows: 1,
-                                break_anywhere: true,
-                                overflow_character: Some('…'),
-                            };
+                            let tab_path = *align == rhfiles_ui_kit::TAB_PATH;
+                            if !tab_path {
+                                job.wrap = e::text::TextWrapping {
+                                    max_width: b.w,
+                                    max_rows: 1,
+                                    break_anywhere: true,
+                                    overflow_character: Some('…'),
+                                };
+                            }
                             let galley = painter.layout_job(job);
+                            // The old label scrolled to scrollWidth and masked its
+                            // first 12 pixels. Keep the original glyph order and shape.
+                            let clipped_tab = tab_path && galley.size().x > r.width();
                             let x = match align {
+                                _ if clipped_tab => r.right() - galley.size().x,
                                 0 => r.center().x - galley.size().x / 2.,
                                 1 => r.right() - galley.size().x,
                                 _ => r.left(),
@@ -442,6 +449,17 @@ impl Painter {
                                 );
                             }
                             clipped.galley(pos, galley, c);
+                            if clipped_tab {
+                                let bg = color(m, if key == "text" { "card" } else { "soft" });
+                                let mut fade = e::Mesh::default();
+                                let dx = (r.width() * 0.12).min(12.);
+                                fade.colored_vertex(r.left_top(), bg);
+                                fade.colored_vertex(r.left_bottom(), bg);
+                                fade.colored_vertex(r.left_top() + vec2(dx, 0.), Color::TRANSPARENT);
+                                fade.colored_vertex(r.left_bottom() + vec2(dx, 0.), Color::TRANSPARENT);
+                                fade.indices.extend([0, 1, 2, 2, 1, 3]);
+                                clipped.add(e::Shape::mesh(fade));
+                            }
                         }
                         Paint::Icon(b, name, key) => {
                             crate::icons::draw(&painter, bounds(*b), name, color(m, key), m.dark)

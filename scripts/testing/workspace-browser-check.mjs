@@ -85,6 +85,7 @@ try{
   assert.equal(stale,false,'a stale toolbar cannot act on a changed selection');
   const settle=async flag=>page.waitForFunction(flag,null,{timeout:14000}).catch(e=>{throw Error(String(flag)+' · '+e.message)});
   await (await import('./workspace-address-check.mjs')).checkAddress(page,renderer,settle);
+  await (await import('./workspace-tabs-check.mjs')).checkTabs(page,renderer,settle);
   async function click(id,mod={}){
     const b=await page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
     assert.ok(b,'missing control '+id);

@@ -61,6 +61,10 @@ impl Bounds {
         rect(self.cx() - s / 2., self.cy() - s / 2., s, s)
     }
 }
+/// Paint::Text alignment for desktop paths. Keep the logical text order,
+/// revealing its trailing edge only when the text exceeds the label bounds.
+pub const TAB_PATH: i8 = -2;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Paint {
     Box(Bounds, f32, String, String),

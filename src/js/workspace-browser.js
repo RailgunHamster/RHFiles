@@ -177,7 +177,7 @@ const desktopWorkspaceBrowser = (() => {
     const order=displayOrder(state,entries,token);
     const path=String(state.path||'');
     const trash=isRecyclePath(path)?recycleModel(state):null;
-    const tabs=(i?G.rpTabs:G.tabs).map(t=>({id:'tab:'+i+':'+t.id,aux:'tabclose:'+i+':'+t.id,
+    const tabs=(i?G.rpTabs:G.tabs).map(t=>({id:'tab:'+i+':'+t.id,aux:t.pinned?'':'tabclose:'+i+':'+t.id,
       title:tabName(t.path),icon:t.pinned?'pin':'',selected:t.id===tab.id}));
     const crumbs=[...$(i?'right-breadcrumb':'breadcrumb').querySelectorAll('.bc-item')].map((el,n)=>({
       id:bind('crumb:'+i+':'+n,el),title:trim(el.textContent)
@@ -348,7 +348,14 @@ const desktopWorkspaceBrowser = (() => {
       }
       if(what==='tabclose')return closeTab(Number(key),right);
       if(what==='newtab')return addTab(undefined,right);
-      if(what==='tablist')return showMenuAt(a.x,a.y,tabs.map((tab,j)=>({label:tab.title,action:()=>right?switchRightTab(G.rpTabs[j].id):switchTab(G.tabs[j].id)})));
+      if(what==='tablist'){
+        const items=tabs.map(tab=>({label:tab.title,action:()=>{
+          const id=Number(tab.id.split(':')[2]);
+          if((right?G.rpTabs:G.tabs).some(t=>t.id===id))return right?switchRightTab(id):switchTab(id);
+        }}));
+        items.push({label:t('nav.newTab'),action:()=>addTab(undefined,right)});
+        return showMenuAt(a.x,a.y,items);
+      }
       if(!current())return;
       focusPane(i);
       if(what==='column-nav'&&strip){

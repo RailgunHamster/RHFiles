@@ -5564,7 +5564,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-tauri"
-version = "0.1.166"
+version = "0.1.167"
 dependencies = [
  "axum",
  "base64 0.22.1",

@@ -2,73 +2,7 @@
 use rhfiles_ui_kit::*;
 plugin!("ui-desktop", layout);
 
-fn tabs(s: &mut Scene, b: Bounds, p: &Pane, i: usize) {
-    s.fill(b, "background");
-    s.clip(b);
-    let mut x = b.x + 10.;
-    let available = (b.w - 60.).max(80.);
-    let widths: Vec<_> = p
-        .tabs
-        .iter()
-        .map(|tab| (advance(&tab.title, 12.) + 58.).clamp(96., 310.))
-        .collect();
-    let total: f32 = widths.iter().map(|x| x + 4.).sum();
-    let factor = (available / total).min(1.);
-    let mut start = 0;
-    let mut caret = 0.;
-    let selected = p.tabs.iter().position(|t| t.selected).unwrap_or_default();
-    for w in widths.iter().take(selected + 1) {
-        caret += (w * factor).max(86.) + 4.;
-    }
-    while start < selected && caret > available {
-        caret -= (widths[start] * factor).max(86.) + 4.;
-        start += 1;
-    }
-    let mut shown = 0;
-    for (j, tab) in p.tabs.iter().enumerate().skip(start) {
-        let w = (widths[j] * factor).max(86.).min(available);
-        if x + w > b.right() - 34. && shown > 0 {
-            break;
-        }
-        let a = rect(x, b.y + 8., w, b.h - 12.);
-        s.round(a, 9., if tab.selected { "card" } else { "soft" }, "border");
-        if tab.selected {
-            s.round(a.inner(2., 0., w - 4., 2.), 2., "accent", "")
-        }
-        s.hit(a, &tab.id, 8.);
-        let c = if tab.selected { "text" } else { "muted" };
-        let mut left = 13.;
-        if !tab.icon.is_empty() {
-            s.icon(a.inner(left, 0., 13., a.h).square(13.), &tab.icon, "accent");
-            left += 17.;
-        }
-        s.text(
-            a.inner(left, 0., w - left - 28., a.h),
-            &tab.title,
-            12.,
-            c,
-            -1,
-            false,
-        );
-        if !tab.aux.is_empty() {
-            let close = a.inner(w - 31., 5., 20., 20.);
-            s.hit(close, &tab.aux, 4.);
-            s.icon(close.square(11.), "close", "dim");
-        }
-        x += w + 4.;
-        shown += 1;
-    }
-    if shown < p.tabs.len() {
-        let more = rect(b.right() - 31., b.y + 10., 27., 28.);
-        s.hit(more, format!("tablist:{i}"), 5.);
-        s.icon(more.square(16.), "more", "sub");
-        x = x.min(more.x - 28.)
-    }
-    let new_tab = rect(x + 4., b.y + 7., 27., 28.);
-    s.hit(new_tab, format!("newtab:{i}"), 6.);
-    s.icon(new_tab.square(15.), "plus", "muted");
-    s.end_clip();
-}
+mod tabs;
 
 fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
     s.fill(b, "card");
@@ -445,9 +379,9 @@ fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
 fn pane(s: &mut Scene, mut b: Bounds, m: &Model, i: usize) {
     let p = &m.panes[i];
     if i == 1 {
-        tabs(s, b.inner(0., 0., b.w, 42.), p, i);
-        nav(s, b.inner(0., 42., b.w, 42.), p, i, m, false);
-        b = b.inner(0., 84., b.w, b.h - 84.);
+        let height = tabs::draw(s, b, p, i);
+        nav(s, b.inner(0., height, b.w, 42.), p, i, m, false);
+        b = b.inner(0., height + 42., b.w, b.h - height - 42.);
     }
     let status = b.inner(0., b.h - 28., b.w, 28.);
     s.fill(status, "soft");
@@ -470,9 +404,9 @@ pub fn layout(req: &Request) -> Scene {
     let b = req.slot.rect;
     let m = &req.model;
     s.fill(b, "card");
-    tabs(&mut s, b.inner(0., 0., b.w, 42.), &m.panes[0], 0);
-    nav(&mut s, b.inner(0., 42., b.w, 42.), &m.panes[0], 0, m, true);
-    toolbar(&mut s, b.inner(0., 84., b.w, 38.), m);
+    let height = tabs::draw(&mut s, b, &m.panes[0], 0);
+    nav(&mut s, b.inner(0., height, b.w, 42.), &m.panes[0], 0, m, true);
+    toolbar(&mut s, b.inner(0., height + 42., b.w, 38.), m);
     let side = if m.sidebar_width < 0. {
         0.
     } else if m.sidebar_width == 0. {
@@ -481,7 +415,7 @@ pub fn layout(req: &Request) -> Scene {
         m.sidebar_width
     }
     .min(b.w * 0.44);
-    let area = b.inner(0., 122., b.w, b.h - 122.);
+    let area = b.inner(0., height + 80., b.w, b.h - height - 80.);
     if side > 0. {
         sidebar(&mut s, area.inner(0., 0., side, area.h), m, req.offset)
     }

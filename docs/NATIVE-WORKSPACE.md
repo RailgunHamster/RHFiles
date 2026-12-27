@@ -35,6 +35,7 @@
 | 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
 | 桌面 RHFiles 设备瀑布流 | image-waterfall、video-waterfall | workspace-waterfall-preview.mjs --device 通过延时响应验证竞态，加 --real --device 验证两个隔离进程之间的缩略图和原始媒体 |
 | 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
+| 桌面标签 | ui-desktop | workspace-tabs-check.mjs 用同一批路径对照原标签宽度、换行和固定状态，读取 GPU 画面末尾像素，检查跨行拖动和 50 个标签时的溢出菜单 |
 | 桌面地址栏 | address-editor | workspace-address-check.mjs 验证鼠标和键盘选择、输入框位置、乱序和退出后的建议。navigation.address.edit 和 navigation.address.close 控制输入，navigation.open 可直接跳转 |
 | 桌面回收站 | recycle-filter、file-dialog | workspace-recycle-check.mjs 配合桌面浏览器检查列表滚动、结果分页和错误提示。workspace-recycle-window.mjs 在隔离窗口用生成的本机和只读远程列表测试左右窗格、中文输入法和焦点恢复，不读写系统回收站 |
 | 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |
