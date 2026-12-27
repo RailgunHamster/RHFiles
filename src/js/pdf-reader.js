@@ -78,10 +78,13 @@ const RHFilesPdfReader=(()=>{
     listen(pageInput,'change',()=>invoke('page.set',{page:Number(pageInput.value)}),'page');listen(searchInput,'input',()=>invoke('search',{query:searchInput.value}),'search.input');listen(searchInput,'keydown',e=>{if(e.key==='Enter'){e.preventDefault();invoke(e.shiftKey?'search.previous':'search.next');}},'search.key');listen(passwordPanel,'submit',e=>{e.preventDefault();invoke('password.submit',{password:passwordInput.value});},'password');
     listen(shell,'keydown',e=>{if(e.isComposing)return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();if(!searchOpen)view.toggleSearch();searchInput.focus();return;}if(e.key==='Escape'){e.preventDefault();if(searchOpen)view.toggleSearch();else if(fullscreenOpen)invoke('fullscreen.toggle');else invoke('close');return;}if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const name={PageDown:'next',PageUp:'previous',ArrowRight:'next',ArrowLeft:'previous'}[e.key];if(name){e.preventDefault();invoke(name);}},'keyboard');
     try{
-      modules ||= import('../vendor/pdfjs/pdf.mjs').then(async lib=>({lib,ui:await import('../vendor/pdfjs/pdf_viewer.mjs')}));
+      modules ||= import('./pdf-compat.mjs').then(async()=>{
+        const lib=await import('../vendor/pdfjs/pdf.mjs');
+        return {lib,ui:await import('../vendor/pdfjs/pdf_viewer.mjs')};
+      }).catch(error=>{modules=null;throw error;});
       const {lib,ui}=await modules;if(closed)return view;
       const assetBase=new URL('vendor/pdfjs/',document.baseURI);
-      lib.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.mjs',assetBase).href;
+      lib.GlobalWorkerOptions.workerSrc=new URL('js/pdf-worker.mjs',document.baseURI).href;
       bus=new ui.EventBus();links=new ui.PDFLinkService({eventBus:bus});links.externalLinkEnabled=false;
       const findController=new ui.PDFFindController({eventBus:bus,linkService:links});
       viewer=new ui.PDFViewer({container:scroll,viewer:pages,eventBus:bus,linkService:links,findController,annotationMode:lib.AnnotationMode.ENABLE,enableScripting:false,enablePermissions:true,enableAutoLinking:false,maxCanvasPixels:options.mobile?2621440:8388608,maxCanvasDim:8192,abortSignal:signal});links.setViewer(viewer);

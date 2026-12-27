@@ -2,8 +2,14 @@ import {runProtocol} from './workspace-protocol.mjs';
 import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';
 import {browserFixture} from '../../android/web/tests/browser-fixture.mjs';
 const root=path.resolve('src'),fixtures=path.resolve('test-artifacts/pdf-reader-fixtures'),requests=[],errors=[];
+const legacy=process.argv.includes('--legacy');
 const fixture=await browserFixture(root,(req,res)=>{
  const url=new URL(req.url,'http://localhost');
+ if(legacy&&url.pathname==='/js/pdf-compat.mjs'){
+   // Run before module initialization in both realms, including the real worker.
+   const reset='delete Promise.withResolvers;delete Promise.try;delete AbortSignal.any;\n';
+   res.writeHead(200,{'Content-Type':'text/javascript'}).end(reset+fs.readFileSync(path.join(root,'js/pdf-compat.mjs'),'utf8'));return true;
+ }
  if(url.pathname==='/qa-pdf.html'){res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="stylesheet" href="css/pdf-reader.css"></head><body><div id="host"></div><script src="js/automation-core.js"></script><script src="js/workspace-runtime.js"></script><script src="js/workspace-documents.js"></script><script src="js/pdf-reader.js"></script><script>RHFilesPdfReader.register(RHFilesAPI);RHWorkspaceDocuments.mountWindow("pdf-reader")</script></body></html>');return true;}
  if(url.pathname.startsWith('/fixtures/')){
   const name=path.basename(url.pathname),file=path.join(fixtures,name);if(!fs.existsSync(file)){res.writeHead(404).end();return true;}const size=fs.statSync(file).size,match=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range||'');let start=match?Number(match[1]):0,end=match&&match[2]?Math.min(size-1,Number(match[2])):size-1;
