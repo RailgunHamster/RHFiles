@@ -143,6 +143,15 @@ pub fn scan_media_tree(
     options: &MediaTreeScanOptions,
     is_cancelled: impl Fn() -> bool + Sync,
 ) -> Result<MediaTreeScanResult, String> {
+    scan_media_tree_with_budget(root, options, is_cancelled, DIMENSION_BUDGET)
+}
+
+fn scan_media_tree_with_budget(
+    root: &Path,
+    options: &MediaTreeScanOptions,
+    is_cancelled: impl Fn() -> bool + Sync,
+    dimension_budget: Duration,
+) -> Result<MediaTreeScanResult, String> {
     if !root.exists() {
         return Err(format!("Folder does not exist: {}", root.display()));
     }
@@ -266,7 +275,7 @@ pub fn scan_media_tree(
 
     let probe_limit = options.probe_dimensions_limit;
     if probe_limit > 0 {
-        let probe_deadline = Instant::now() + DIMENSION_BUDGET;
+        let probe_started = Instant::now();
         let probe_targets: Vec<(usize, PathBuf)> = items
             .iter()
             .enumerate()
@@ -280,7 +289,7 @@ pub fn scan_media_tree(
         let dimensions: Vec<(usize, (u32, u32))> = probe_targets
             .into_par_iter()
             .filter_map(|(idx, path)| {
-                if is_cancelled() || Instant::now() >= probe_deadline {
+                if is_cancelled() || probe_started.elapsed() >= dimension_budget {
                     return None;
                 }
                 probe_image_dimensions(&path).map(|dims| (idx, dims))
@@ -462,7 +471,8 @@ mod tests {
             max_items: 100,
             probe_dimensions_limit: 100,
         };
-        let result = scan_media_tree(&root, &opts, || false).unwrap();
+        // Verify the decoded sizes independently of Rayon startup and runner load.
+        let result = scan_media_tree_with_budget(&root, &opts, || false, Duration::MAX).unwrap();
         assert_eq!(result.image_count, 2);
         assert_eq!(result.video_count, 1);
         assert_eq!(result.folder_count, 2);
@@ -483,6 +493,21 @@ mod tests {
 
         assert!(result.items.iter().all(|i| i.name != "secret.png" && i.name != "notes.txt"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn expired_probe_budget_keeps_images_without_dimensions() {
+        let root = temp_dir("expired-budget");
+        RgbImage::new(32, 48).save(root.join("photo.png")).unwrap();
+        let opts = MediaTreeScanOptions::default();
+        let result = scan_media_tree_with_budget(&root, &opts, || false, Duration::ZERO).unwrap();
+        assert_eq!(result.image_count, 1);
+        assert_eq!(result.items.len(), 1);
+        let image = &result.items[0];
+        assert_eq!(image.name, "photo.png");
+        assert_eq!((image.width, image.height), (0, 0));
+        assert!(!result.truncated);
         let _ = fs::remove_dir_all(&root);
     }
 
