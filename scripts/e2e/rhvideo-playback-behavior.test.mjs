@@ -162,6 +162,8 @@ test('compatibility popup Grid close reads its native process receipt while the 
   try{
     grid=await popupGridForReceiptFault(s);
     await until(async()=>{const value=await invoke(grid,'grid.state');return value.cells.length===2&&value.cells.every(cell=>cell.renderedFrames>0);},'two actual grid frames before recovery fault',25000);
+    const descriptor=await grid.evaluate('RHFilesAPI.rpc({jsonrpc:"2.0",id:"verify-close",method:"runs.transport",params:{}}).then(reply=>reply.result)');
+    assert.equal(descriptor.type,'windows-pipe');
     // Drop only the producer's wait reply. The action, native players, process
     // receipt and survivor API all remain real. Without this transport fault a
     // prompt, valid producer reply may win the race, not exercise recovery.
@@ -190,13 +192,17 @@ test('compatibility popup Grid close reads its native process receipt while the 
     })()`);
     await s.app.send('Debugger.enable');await s.app.send('Debugger.pause');let output;
     await until(()=>s.app.events.some(event=>event.method==='Debugger.paused'),'the first real view is actually debugger-paused',3000);
-    const diagnostics={};
+    const diagnostics={};let confirmed;
     const inspectReceipt=async()=>{
       try{return await s.view.evaluate('window.__TAURI__.core.invoke("automation_receipt",{query:{key:"grid-close-fault"}})',1500);}
       catch(error){return {diagnosticError:error.code||error.message};}
     };
     try{
       output=await runCli(s.app,null,'rhvideo.grid.close',{},'grid-close-fault',{endpoint:`http://127.0.0.1:${server.address().port}`,target:gridPage.id,trace:true});
+      // The survivor and the pipe race to read the same process receipt. Check
+      // the exact CLI result independently while the first view is still paused.
+      // This lookup does not wait for a running action or extend the CLI budget.
+      if(output.code===0)confirmed=await readProcessReceipt(descriptor,{key:'grid-close-fault',timeoutMs:0},Date.now()+1500);
       // Preserve the original five-second result. On failure, only READ the
       // process ledger before/after resuming the unrelated view: no replay,
       // extended action deadline, or inferred success from a vanished window.
@@ -211,7 +217,10 @@ test('compatibility popup Grid close reads its native process receipt while the 
     const trace=output.stderr.trim().split('\n').map(line=>JSON.parse(line));assert.equal(trace.filter(row=>row.rhfilesClientTrace==='request.send').length,1,'Never resubmit the close action');
     const healthyStart=trace.findIndex(row=>row.rhfilesClientTrace==='recovery.target'&&row.target!==main.id),pausedEnd=trace.findIndex(row=>['recovery.cancelled','recovery.unavailable'].includes(row.rhfilesClientTrace)&&row.target===main.id);
     assert(healthyStart>=0&&pausedEnd>healthyStart,'The healthy survivor must start before the paused source finishes or is cancelled, not wait for its time slice');
-    assert(trace.some(row=>row.rhfilesClientTrace==='recovery.native'&&row.state==='succeeded'),'Completion must come from the authenticated process ledger, not window disappearance or a delayed UI callback');assert.equal(requests,1,'The reserved native transport must not need a fresh target list');
+    assert(trace.some(row=>['recovery.native','recovery.read','recovery.wait'].includes(row.rhfilesClientTrace)&&row.state==='succeeded'),'A recovery channel must return a completed receipt');
+    assert.equal(confirmed?.result?.action,'rhvideo.grid.close');
+    assert.deepEqual(reply.result,confirmed.result,'The CLI must return the exact authenticated process receipt for this close');
+    assert.equal(requests,1,'Recovery must not need a fresh target list');
     assert.equal((await command(s.app,'grid.state')).cells.length,0);
     await until(async()=>{const current=await(await fetch(`http://127.0.0.1:${s.app.port}/json/list`)).json();return !current.some(page=>page.id===gridPage.id);},'the closed grid WebView is really destroyed',3000);
   }finally{server?.closeAllConnections();if(server)await new Promise(resolve=>server.close(resolve));grid?.close();await s.close();}
