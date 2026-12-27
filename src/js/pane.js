@@ -198,6 +198,7 @@ function applyPreviewVolume() {
     if (el.dataset.volumeBound === '1') return;
     el.dataset.volumeBound = '1';
     el.addEventListener('volumechange', () => {
+      if (el.isConnected === false) return;
       const next = previewVolumeFromGain(el.volume);
       if (next !== previewVolumePercent()) setPreviewVolume(next, { persist: true });
     });
@@ -257,6 +258,7 @@ function setInspectorMode(mode, persistPreviewPreference = false) {
   if (modeMark) modeMark.innerHTML = inspectorModeIcon(next);
 
   if (wasMode === 'preview' && next !== 'preview') {
+    window.RHPreviewMedia?.dispose();
     _previewRequestToken++;
     dispose3DPreview();
   }
@@ -437,6 +439,7 @@ async function updatePreviewForSelection() {
   if (!G.previewOn || G.inspectorTab !== 'preview') return;
   _jsonPreview = null;
   _htmlPreview = null;
+  window.RHPreviewMedia?.dispose();
   dispose3DPreview();
   const isRight = G.lastActivePane === 'right';
   const sel = getSelectedPaths(isRight);
@@ -557,23 +560,8 @@ async function updatePreviewForSelection() {
     }
     return;
   }
-  if (is_audio) {
-    const src = convertFileSrc(file.path);
-    document.getElementById("preview-content").innerHTML = `<div style="text-align:center;padding:20px;">
-      <div style="font-size:48px">&#127925;</div>
-      <div style="margin-top:8px;font-size:14px;color:var(--text-2)">${esc(file.name)}</div>
-      <div style="margin-top:4px;color:var(--text-4)">${fmtSize(file.size)}</div>
-      <audio controls style="width:100%;margin-top:12px" src="${esc(src)}"></audio>
-    </div>`;
-    applyPreviewVolume();
-    return;
-  }
-  if (is_video) {
-    const src = convertFileSrc(file.path);
-    document.getElementById("preview-content").innerHTML = `<div style="text-align:center;padding:12px;">
-      <video controls style="width:100%;max-height:300px" src="${esc(src)}"></video>
-      <div style="margin-top:4px;font-size:12px;color:var(--text-3)">${esc(file.name)}</div>
-    </div>`;
+  if (is_audio || is_video) {
+    RHPreviewMedia.mount(file, is_video, convertFileSrc(file.path));
     applyPreviewVolume();
     return;
   }

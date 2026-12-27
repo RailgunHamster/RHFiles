@@ -21,6 +21,7 @@
     if(G.inspectorTab==='disk')return 'disk-usage';
     if(G.inspectorTab!=='preview')return '';
     const content=$('preview-content');
+    if(content&&root.RHPreviewMedia?.active(content))return 'media-preview';
     if(!content||shown('#preview-content :is(iframe,video,audio,canvas,object)'))return '';
     if(content.querySelector('.preview-code-shell,.docx-preview'))return 'text-preview';
     return shown('#preview-content .preview-image-stage img')?'image-preview':'';
@@ -92,7 +93,7 @@
     if (!G.startupReady || !getTab() || (G.dualOn && !getRightTab())) return 'startup';
     if(dialogStack().length||nameEditor())return '';
     const inSettings=!!document.activeElement?.closest('#settings-dialog')&&visible($('settings-dialog'));
-    if (!inSettings&&editing(document.activeElement) && visible(document.activeElement)) return 'editor';
+    if (!inSettings&&editing(document.activeElement)&&!document.activeElement.closest('.preview-player')&&visible(document.activeElement)) return 'editor';
     if (!inSettings&&!document.activeElement?.closest('#preview-pane,#operation-center') && document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
     if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest,#search-help-popover')) return 'dialog';
     if (visible($('settings-dialog'))) return preferences.open()||settingsSheet()?'':'settings-editor';

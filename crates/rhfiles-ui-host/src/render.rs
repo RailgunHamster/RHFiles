@@ -264,13 +264,24 @@ fn decode_image(data: &str, photo: bool) -> Option<e::ColorImage> {
 impl Painter {
     pub fn ingest(&mut self, images: Vec<Bitmap>) {
         for Bitmap { key, data } in images {
-            if self.images.contains_key(&key) {
+            // A preview stream replaces its own texture. Other images, including
+            // animated image frames, are immutable and may arrive out of order.
+            let stream = key.starts_with("photo:video:");
+            if !stream && self.images.contains_key(&key) {
                 continue;
             }
             let photo = key.starts_with("photo:") || key.starts_with("preview:");
             if let Some(im) = decode_image(&data, photo) {
                 self.failed.remove(&key);
                 let bytes = im.pixels.len() * 4;
+                if stream {
+                    if let Some(current) = self.images.get_mut(&key) {
+                        current.handle.set(im, e::TextureOptions::LINEAR);
+                        current.seen = self.frame;
+                        current.bytes = bytes;
+                        continue;
+                    }
+                }
                 let handle = self
                     .ctx
                     .load_texture("rhfiles-thumb", im, e::TextureOptions::LINEAR);
@@ -570,6 +581,30 @@ fn out_of_order_touch_and_reloaded_webview_keep_the_painter_clock_monotonic() {
 #[cfg(test)]
 mod photo_protocol {
     use super::*;
+
+    #[test]
+    fn inline_video_replaces_one_texture_without_mutating_photo_tiles() {
+        let mut painter = Painter::default();
+        let stream = "photo:video:test";
+        let still = "photo:still";
+        let send = |p: &mut Painter, data: &str| {
+            p.ingest(
+                [stream, still]
+                    .map(|key| Bitmap {
+                        key: key.to_owned(),
+                        data: data.to_owned(),
+                    })
+                    .into(),
+            );
+        };
+        send(&mut painter, "rgba8:1x1,/wAA/w==");
+        let id = painter.images[stream].handle.id();
+        send(&mut painter, "rgba8:2x1,/wAA/wAA//8=");
+        assert_eq!(painter.images[stream].handle.id(), id);
+        assert_eq!(painter.images[stream].bytes, 8);
+        assert_eq!(painter.images[still].bytes, 4);
+        assert_eq!(painter.images.len(), 2);
+    }
 
     #[test]
     fn raw_tiles_check_dimensions_and_pixel_count() {

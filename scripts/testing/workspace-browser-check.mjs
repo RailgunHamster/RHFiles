@@ -343,6 +343,51 @@ try{
   await settle(complete);
   assert.ok((await page.evaluate(()=>RHWorkspace.state())).panels.includes('image-preview'));
   await renderer.capture('fixture-docked');
+  // Feed the actual in-pane controller a generated video track. No network,
+  // codec binary or machine-dependent path is needed by this fixture.
+  await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+    canvas.width=480;canvas.height=270;
+    ctx.fillStyle='#078579';ctx.fillRect(0,0,480,270);
+    const track=canvas.captureStream(0);
+    const push=()=>track.getVideoTracks()[0].requestFrame();
+    const file={name:'Preview.webm',path:'C:/Workspace/Preview.webm'};
+    window.qaPreviewFile={...getTab().entries[2]};
+    Object.assign(getTab().entries[2],{...file,kind:'video',extension:'webm'});
+    setPreviewHeader(getTab().entries[2]);
+    RHPreviewMedia.mount(file,true,'about:blank');
+    const video=document.querySelector('#preview-content video');
+    video.muted=true;
+    video.srcObject=track;
+    window.qaStream={video,track,ctx,push};
+    const start=video.play();push();await start;
+  });
+  await settle(()=>RHPreviewMedia.state().frames>0&&RHWorkspace.state().panels.includes('media-preview'));
+  const prior=await page.evaluate(()=>{
+    const first=RHPreviewMedia.state().frames;
+    const {ctx,push}=qaStream;
+    ctx.fillStyle='#faab45';ctx.fillRect(0,0,240,270);push();
+    return first;
+  });
+  await page.waitForFunction(count=>RHPreviewMedia.state().frames>count,prior);
+  await page.evaluate(()=>RHWorkspace.inspect());
+  await renderer.capture('fixture-media-preview');
+  const videos=await page.evaluate(()=>Array.from(window.fixtureImages).filter(k=>k.startsWith('photo:video:')));
+  assert.equal(videos.length,1,'video refresh does not create new thumbnail keys');
+  const volume=page.locator('.preview-player input[type=range]').last();
+  await volume.focus();
+  await page.keyboard.press('ArrowLeft');
+  await settle(()=>RHWorkspace.active()&&RHPreviewMedia.state().volume===99);
+  await page.locator('.preview-player button').first().focus();
+  await page.keyboard.press('Space');
+  await settle(()=>qaStream.video.paused&&getTab().sel.has(2));
+  await page.evaluate(()=>{
+    for(const t of qaStream.track.getTracks())t.stop();
+    qaStream.video.srcObject=null;
+    Object.assign(getTab().entries[2],qaPreviewFile);
+    setPreviewHeader(getTab().entries[2]);
+  });
+  console.log('PASS docked media and texture replacement');
   await page.evaluate(()=>{
     setInspectorMode('disk',false);
     renderDiskUsage({name:'C:/Workspace',size:'1 GB',children:[

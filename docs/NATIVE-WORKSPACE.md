@@ -28,6 +28,7 @@
 | 桌面空间占用侧栏 | disk-usage | workspace-browser-check.mjs 从图片切入占用分析、用方向键换行、确认未改变文件选择，再切回图片 |
 | 安卓表单、短任务 | mobile-form、mobile-operation | native-workspace-check.mjs 检查重命名、取消、密码遮罩及完成后的文件列表 |
 | 桌面空格预览、侧栏、全屏 | image-preview、image-preview-fullscreen | workspace-browser-check.mjs 检查四种显示模式和 Esc 后选择不变 |
+| 桌面音视频侧栏和放大预览 | media-preview、media-preview-fullscreen | workspace-browser-check.mjs 检查帧更新和控件焦点，workspace-media-preview.mjs --device 验证本地和设备媒体、打开和收起、切换到磁盘分析 |
 | Windows 独立视频窗口 | video-viewer | file-video-controls-check.mjs --native 验证操作栏，workspace-video-window.mjs 验证实际播放、全屏、控制栏显隐和同一窗口切到图片再切回 |
 | 独立窗口、连续浏览、双击看图 | image-viewer | file-viewer-browser-check.mjs --native 检查图片像素、描边图标、缩放、平移与右键操作 |
 | 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
@@ -70,6 +71,8 @@ Android 在请求首帧前记录一次启动标记，正常返回后清除。如
 ## 更新与边界
 
 宿主在每帧开始时取得同一个原生插件代次，绘制结束前保持引用。插件代次变更后丢弃未完成的点击和拖动，重新布局。纯 UI 原生插件通过既有签名更新流程验证并激活，窗口在下一帧使用新实现。混合更新中若包含网页脚本则沿用窗口刷新流程。宿主、GPU 平台代码、Kotlin 和不兼容的协议变更需要新底包。首次从旧版本切换到本架构也需要新底包。
+
+音视频侧栏使用平台媒体元素解码。预览只读取当前可见视频的最新一帧，图像长边限制为 832 像素，面积约 34.6 万像素。帧到达只请求重绘，等宿主可提交时才转换像素。每段视频使用一张可替换纹理，照片继续使用不可变缓存。离开预览时取消回调、暂停并释放媒体源。若源允许播放但不允许读取帧，当前媒体保留兼容预览。可用 preview.media.state 查看播放位置、音量、上传次数和兼容状态，用 preview.media.control 控制当前预览。独立播放器仍使用 media.viewer 系列命令。
 
 Windows 播放器沿用 libVLC 解码输出，wgpu 绘制独立视频窗口的操作栏和诊断面板。播放器和工作区使用同一父窗口下的子窗口。全屏时按操作栏高度裁剪画面，切换到图片后恢复工作区层级。运行 scripts/testing/build-owned-native-frame.ps1 后，在 Windows 暂存包上运行 node scripts/testing/workspace-video-window.mjs。测试只为自己启动的进程生成视频和图片，分别验证视频像素、子窗口层级和原生面板，关闭时由主窗口确认操作完成。
 

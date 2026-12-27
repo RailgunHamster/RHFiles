@@ -133,7 +133,14 @@
     // WebView may deliver an IPC reply in the next display callback. Waiting
     // for a further RAF after every reply halves scroll throughput. Let input
     // and inertia reuse that callback, keeping only one frame in flight.
-    let lastMotion=0;
+    let lastMotion=0,videoDirty=false;
+    // A fresh video frame only updates a texture. Rebuilding the presentation,
+    // file rows and document layout for every decoded frame causes input lag.
+    function videoFrame(key){
+      if(!shown||stopped||blocked||document.hidden||last?.video?.key!==key)return;
+      videoDirty=true;
+      schedule();
+    }
     function schedule(){
       if(running||stopped)return;
       const motion=shown&&!blocked&&!document.hidden&&(events.length||tick);
@@ -156,6 +163,7 @@
     }
     async function hide(release=false){
       root.RHWorkspaceDocuments?.stopAnimation();
+      videoDirty=false;
       input.hidden=true;
       if(!shown&&!needsHide&&!release)return;
       shown=false;needsHide=false;events=[];tick=false;pendingPages=false;
@@ -256,6 +264,11 @@
         if(tick){inputEvents.push({kind:'tick',time:now});tick=false}
         const animation=needsModel?snapshot.animation:null;
         const bitmaps=animation?[animation.frame]:[];let bytes=animation?.frame.data.length||0;
+        if(needsModel||videoDirty){
+          videoDirty=false;
+          const video=snapshot.video?.read();
+          if(video){bitmaps.push(video);bytes+=video.data.length;}
+        }
         const byteBudget=snapshot.model.phone?4800000:9400000;
         // Bound first-frame uploads separately so animation and regular misses
         // still have room in the frame. Larger photos retain the tiled path.
@@ -326,7 +339,7 @@
       }catch(e){inspectRequest?.reject(e);pending?.reject(e);pending=null;stop(e);}
       finally{
         running=false;
-        if(!stopped&&(dirty||images.length&&!blocked||events.length||tick||pendingPages||pending))schedule();
+        if(!stopped&&(dirty||videoDirty&&!blocked||images.length&&!blocked||events.length||tick||pendingPages||pending))schedule();
       }
     }
     function inspect(){
@@ -371,7 +384,7 @@
       invalidate();
     });
     listen(root,'rhfiles-workspace-lost',()=>{void hide(true).finally(()=>{stopped=false;blocked=true;invalidate()});});
-    const publicAPI={invalidate,observe,inspect,state,setMode,send,input,
+    const publicAPI={invalidate,videoFrame,observe,inspect,state,setMode,send,input,
       active:()=>shown,enabled:()=>enabled&&!stopped,
       scroll:(id,delta)=>send({kind:'scroll',id,delta,time:performance.now()}),
       suspend:()=>{blocked=true;return hide(false)}};

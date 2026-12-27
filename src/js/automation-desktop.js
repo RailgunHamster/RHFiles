@@ -51,6 +51,11 @@
   api.provideState('application',()=>({platform:IS_MAC?'macos':'windows',ready:G.startupReady===true,window:G.windowLabel,dualPane:!!G.dualOn,activePane:G.lastActivePane,tabs:G.tabs.map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true})),rightTabs:(G.rpTabs||[]).map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true}))}));
   register('navigation.open',object({path:string,pane},['path']),async p=>{const t=focus(p.pane);const ok=typeof RHFilesDevicePaths!=='undefined'&&RHFilesDevicePaths.isAddress(p.path)?await navigateAddressInput(p.path,t.right):await(t.right?rpNavigateTo(p.path):navigateTo(p.path));if(ok===false)reject('NAVIGATION_FAILED','The requested location could not be opened');return state(p.pane);});
   register('navigation.state',object({pane}),p=>state(p.pane),'read');
+  register('preview.media.state',object(),()=>RHPreviewMedia.state(),'read');
+  register('preview.media.control',object({
+    command:{type:'string',enum:['play','pause','seek','volume','mute','rate','fullscreen','pip','open']},
+    value:{type:'number'}
+  },['command']),p=>RHPreviewMedia.control(p.command,p.value));
   register('preview.json.state',object(),()=>jsonPreviewState(),'read');
   register('preview.json.mode.set',object({mode:{type:'string',enum:['source','tree']}},['mode']),p=>setJsonPreviewMode(p.mode));
   register('preview.html.state',object(),()=>htmlPreviewState(),'read');

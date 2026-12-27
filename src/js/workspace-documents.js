@@ -280,7 +280,7 @@
       regions.push(r);
     }
     if(!regions.length)fill(screen,0,view.background||'#090b0e');
-    let animated=false,candidate=null;
+    let animated=false,candidate=null,video=null;
     function rootLayer(node,offset,region,bg){
       const win=node.ownerDocument.defaultView;
       const rect=el=>{
@@ -378,6 +378,15 @@
           for(const match of el.querySelectorAll('.highlight'))highlight(match,match.classList.contains('selected')?'#ff9e136a':'#ffdd2260');
           const selection=win.getSelection();
           if(selection?.rangeCount&&!selection.isCollapsed&&selection.containsNode(el,true))highlight(selection.getRangeAt(0),'#3d80f358');
+          return;
+        }
+        if(el.tagName==='VIDEO'&&el.hasAttribute('data-preview-stream')){
+          const stream=root.RHPreviewMedia?.stream(el,b,ratio);
+          if(!stream)return;
+          const area=imageBox(b,el.videoWidth,el.videoHeight,'contain');
+          video=stream;
+          bitmaps.set(stream.key,()=>stream.cached());
+          draw.push({Clip:clipped},{Photo:[area,stream.key,0,box(0,0,1,1),Math.round(255*opacity)]},'EndClip');
           return;
         }
         if(el.tagName==='CANVAS'&&el.closest('.pdfViewer .canvasWrapper')){
@@ -503,14 +512,14 @@
     for(const layer of view.layers||[view])rootLayer(layer.node,layer.offset||{x:0,y:0},layer.region,layer.background);
     const model={phone,dark:view.dark!==false,active:0,panes:[{epoch:'document-'+view.kind,count:0,layout:'document'}],presentation:{kind:view.kind,draw}};
     chooseAnimation(candidate);
-    return {model,animated,bitmaps,regions,initial,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
+    return {model,animated,bitmaps,regions,initial,video,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
       image:key=>key.startsWith('glyph:')?glyphImage(key):bitmaps.get(key)?.()};
   }
   function overlay(base,view){
     const layer=snapshot(view,base.model.phone);
     const image=base.image;
     base.model.presentation={...layer.model.presentation,overlay:true};
-    return {...base,animation:layer.animation,initial:layer.initial,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
+    return {...base,video:layer.video,animation:layer.animation,initial:layer.initial,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
       image:key=>layer.bitmaps.has(key)?layer.image(key):image(key)};
   }
   function forget(image){sources.delete(image);}
