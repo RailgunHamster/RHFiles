@@ -37,7 +37,13 @@ function beginStartupWatchdog() {
 function completeStartup() {
   G.startupReady = true;
   try { window.mountDesktopWorkspace?.(); } catch (error) { reportStartupIssue('workspace', error); }
-  if (typeof componentUpdates !== 'undefined') void componentUpdates.confirmBoot();
+  // Windows 0.1.169 uses the desktop executable for both WSL and SMB
+  // discovery. Finish the actual window's boot before launching either helper.
+  const boot=typeof componentUpdates!=='undefined'?componentUpdates.confirmBoot():Promise.resolve();
+  void boot.then(()=>{
+    scheduleOptionalDiscovery();
+    if(!IS_MAC)void detectWSLDistros();
+  }).catch(error=>reportStartupIssue('optional-discovery',error));
   document.documentElement.dataset.appReady = 'true';
   clearTimeout(_startupWatchdogTimer);
   _startupWatchdogTimer = null;
@@ -218,10 +224,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }).catch(() => {});
 
   initQuickSearch();
-  scheduleOptionalDiscovery();
   loadCloudProviders();
   if (!IS_MAC) {
-    try { detectWSLDistros(); } catch(e) {}
     try { detectWindowsLibraries(); } catch(e) {}
   }
   startFileWatch();

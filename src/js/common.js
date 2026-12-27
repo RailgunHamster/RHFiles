@@ -970,6 +970,17 @@ function logInvokeFailure(command, error) {
   }).catch(() => {}).finally(() => { _invokeFailureLogPending = false; });
 }
 
+// The 0.1.169 launcher counts a --rhfiles-network-worker process as an
+// additional boot even though it never creates a view. A ready window can
+// acknowledge its own active generation after that worker exits. Never mark
+// an incomplete startup healthy or let an acknowledgement hide an I/O error.
+function desktopWorkerRequest(cmd,args) {
+  if(cmd==='browse_network'||cmd==='list_shares')return true;
+  if(cmd==='network_location')return args?.action==='fs';
+  if(!['list_dir','list_dir_batch','path_exists','get_dir_tree','get_file_info','read_text_file'].includes(cmd))return false;
+  return /^[\\/]{2}/.test(args?.path||'');
+}
+
 async function call(cmd, args) {
   // Virtual locations are not Windows paths. Never forward one to a file,
   // terminal, preview, drop, or shell command (including automation callers).
@@ -998,6 +1009,13 @@ async function call(cmd, args) {
       const code = /^\[(timed_out|network_cooldown|network_busy)\]/.exec(String(error));
       if (code) throw `[${code[1]}] ${t('network.' + code[1])}`;
       throw error;
+    } finally {
+      if(typeof G!=='undefined' && G.startupReady===true &&
+          /^Win/i.test(globalThis.navigator?.platform||'') && desktopWorkerRequest(cmd,args) &&
+          typeof document!=='undefined' &&
+          /\/__rhfiles_cordis\/[0-9a-f]{64}\//.test(document.baseURI)){
+        try{await invoke('component_boot_ok',{});}catch{ /* best effort for an already-ready view */ }
+      }
     }
   }
   return fallbackCall(cmd, args || {});
