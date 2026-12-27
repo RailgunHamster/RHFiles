@@ -189,6 +189,8 @@ async function chooseWithRhfiles() {
 RHFilesUI.listen(document.getElementById('picker-choose-rhfiles'),'click', chooseWithRhfiles,undefined,"src.js.integration-picker.top.202a7a6cfe7f");
 
 function renderPickerPreview(state) {
+  // Hiding the preview also retires the pending file-info and tile requests.
+  const token = ++previewRequest;
   const preview = document.getElementById('picker-preview');
   const visual = document.getElementById('picker-preview-visual');
   const nameEl = document.getElementById('picker-preview-name');
@@ -210,7 +212,6 @@ function renderPickerPreview(state) {
   pathEl.textContent = selectedPath;
   metaEl.textContent = tr('preview');
   visual.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 3.5h7.2L19 8.4V20.5H7V3.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M14 3.6V8.5h5" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
-  const token = ++previewRequest;
   pickerInvoke('get_file_info', { path: selectedPath }).then(info => {
     if (token !== previewRequest) return;
     if (info?.sizeDisplay) metaEl.textContent = info.sizeDisplay;
@@ -257,6 +258,7 @@ RHFilesUI.listen(document,'keydown', event => {
 if (pickerListen) {
   pickerListen('file-dialog-picker-state', event => renderPicker(event.payload)).catch(() => {});
 }
+window.RHWorkspaceDocuments?.mountWindow('integration-picker');
 const savedCompact = localStorage.getItem('rhfiles-integration-picker-compact') === 'true';
 pickerInvoke('set_file_dialog_picker_compact', { compact: savedCompact })
   .then(renderPicker)

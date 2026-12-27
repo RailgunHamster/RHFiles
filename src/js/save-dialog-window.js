@@ -83,5 +83,6 @@
   const pendingPlaces=placesReady=native('places',scope()).then(data=>{places=data;for(const group of places.groups.groups||[])if(group.enabled&&!group.left)for(const p of group.members||[])if(!p.self&&!p.blocked&&p.server)peers.push({group:group.id,groupName:group.name,peer:p.id,name:places.groups.deviceAliases?.[p.id]||p.name,rawName:p.name});listPlaces();}).catch(failure);
   await navigate(request.directory);initialized=true;$('filename').focus();$('filename').select();void pendingPlaces;
  }
+ window.RHWorkspaceDocuments?.mountWindow('save-dialog');
  void init().catch(e=>{initialized=true;failure(e);});
 })();

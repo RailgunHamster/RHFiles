@@ -155,6 +155,7 @@
       schedule();
     }
     async function hide(release=false){
+      root.RHWorkspaceDocuments?.stopAnimation();
       input.hidden=true;
       if(!shown&&!needsHide&&!release)return;
       shown=false;needsHide=false;events=[];tick=false;pendingPages=false;
@@ -222,6 +223,7 @@
         if(needsModel)dirty=false;
         if(needsModel){
           snapshot=adapter.snapshot(scrolls);
+          if(!snapshot.bitmaps)root.RHWorkspaceDocuments?.stopAnimation();
           const epochs=snapshot.model.panes.map(x=>x.epoch).join('/');
           if(epochs!==last?.epochs){pageEpoch++;images=[];queue.splice(0).forEach(i=>waiting.delete(i.key))}
           if(snapshot.bitmaps){
@@ -252,7 +254,8 @@
         const inputEvents=events.splice(0);
         adapter.motion?.advance(scrolls,inputEvents);
         if(tick){inputEvents.push({kind:'tick',time:now});tick=false}
-        const bitmaps=[];let bytes=0;
+        const animation=needsModel?snapshot.animation:null;
+        const bitmaps=animation?[animation.frame]:[];let bytes=animation?.frame.data.length||0;
         const byteBudget=snapshot.model.phone?4800000:9400000;
         while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<byteBudget){
           const entry=images.shift();bytes+=entry.data.length;bitmaps.push(entry);
@@ -267,6 +270,7 @@
         if(!shown)markStartup(true);
         const result=await invoke('workspace_frame',{frame});
         if(!shown)markStartup(false);
+        animation?.ack();
         lastDuration=Math.round((performance.now()-begin)*10)/10;
         if(!enabled||stopped||document.hidden||adapter.blocked()){
           inspectRequest?.resolve([]);blocked=true;
@@ -350,7 +354,11 @@
     listen(root,'blur',()=>{if(shown)send({kind:'blur',time:performance.now()})});
     listen(root,'pagehide',()=>{markStartup(false);stopped=true;void hide(true)});
     listen(root,'pageshow',e=>{if(e.persisted){stopped=false;invalidate()}});
-    listen(document,'visibilitychange',invalidate);
+    listen(document,'visibilitychange',()=>{
+      // Hidden WebViews may suspend rAF before another flush can run.
+      if(document.hidden)root.RHWorkspaceDocuments?.stopAnimation();
+      invalidate();
+    });
     listen(root,'rhfiles-workspace-lost',()=>{void hide(true).finally(()=>{stopped=false;blocked=true;invalidate()});});
     const publicAPI={invalidate,observe,inspect,state,setMode,send,input,
       active:()=>shown,enabled:()=>enabled&&!stopped,

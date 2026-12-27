@@ -20,6 +20,18 @@ try{
     const file=(name,dir=false)=>({name,path:root+'/'+name,kind:dir?'folder':'document',isDir:dir,size:46,modifiedMs:1700000000000});
     const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
     entries.splice(4,3,{...file('测试-1-bad.png'),kind:'image'},{...file('测试-1-sample.zip'),kind:'archive'},{...file('测试-1-good.png'),kind:'image'});
+    entries[7]=file('测试-1-test.pdf');
+    // A one-page vector fixture for the real PDF worker, with no live files.
+    const stream='0 0.5 0.5 rg 10 10 180 180 re f\n';
+    const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+      '<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 200 200] /Contents 4 0 R >>',
+      '<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream'];
+    let pdf='%PDF-1.4\n',xref='xref\n0 5\n0000000000 65535 f \n';
+    for(const [i,obj] of objects.entries()){
+      xref+=String(pdf.length).padStart(10,'0')+' 00000 n \n';
+      pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n';
+    }
+    pdf+=xref+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+pdf.length+'\n%%EOF\n';
     const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+XfJytAAAAABJRU5ErkJggg==';
     window.__TAURI_INTERNALS__={convertFileSrc:()=> 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1280"><rect width="100%" height="100%" fill="teal"/><circle cx="500" cy="450" r="250" fill="coral"/></svg>'),invoke:async(cmd,args={})=>{
       if(cmd==='workspace_frame'){
@@ -29,7 +41,7 @@ try{
         if(text)window.fixtureTextIcon=[text.icon,text.thumb];
         const rows=window.fixtureIcons??={};
         for(const item of args.frame.pages.flatMap(p=>p.items)){
-          if(['Download','测试-1-sample.zip','测试-1-bad.png','测试-1-good.png'].includes(item.name)&&rows[item.name]?.thumb!==item.thumb)rows[item.name]=item;
+          if(['Download','测试-1-sample.zip','测试-1-bad.png','测试-1-good.png','测试-1-test.pdf'].includes(item.name)&&rows[item.name]?.thumb!==item.thumb)rows[item.name]=item;
         }
         if(args.frame.model?.presentation)window.fixtureGallery=args.frame.model.presentation.draw;
         for(const image of args.frame.images){
@@ -53,7 +65,14 @@ try{
       }
     }};
     window.RHFilesNative={postMessage(value){
-      const {command,id}=JSON.parse(value);
+      const {command,id,args}=JSON.parse(value);
+      if(command.startsWith('pdf.')){
+        const result=command==='pdf.open'?{length:pdf.length,id:'fixture'}:command==='pdf.read'?
+          {offset:args.offset,data:btoa(pdf.slice(args.offset,args.offset+args.length))}:null;
+        if(command==='pdf.close'&&args.id==='fixture')window.fixturePdfCloses=(window.fixturePdfCloses||0)+1;
+        queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
+        return;
+      }
       const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
         apps:[{name:'示例应用',package:'test.invalid.demo',version:'1.0',apkBytes:1024},{name:'音乐',package:'test.invalid.music',version:'2.0',apkBytes:2048}],'app.icon':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4AYXBMQEAIAzEwPCyUIAqdGCtA1pg7Za7sdd9NGcWXRBBBBFEEEEE8QFTBARd95yHpQAAAABJRU5ErkJggg==',
         shares:[],'connection.retired':[],roots:[{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}],jobs:window.fixtureJobs||[]})[command]??null;
@@ -288,6 +307,12 @@ try{
   });
   const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
   const pictureId=await page.evaluate(()=> 'file:0:'+window.fixtureIcons['测试-1-good.png'].index);
+  const pdfId='file:0:'+icons['测试-1-test.pdf'].index;
+  await tap(pdfId);
+  await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('pdf-reader')&&fixtureGallery.some(d=>d.Photo&&fixtureUploads?.has(d.Photo[1]))),'PDF worker page from native list');
+  await capture('android-pdf');
+  await child.locator('.pdf-header button').first().tap();
+  await until(async()=>await page.evaluate(()=>window.fixturePdfCloses===1)&&!!await hit(pictureId),'close PDF releases session and restores folder');
   await tap(pictureId);
   await until(galleryLoaded,'paged gallery textures');
   await capture('android-image');

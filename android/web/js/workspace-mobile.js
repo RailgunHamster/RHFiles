@@ -437,12 +437,13 @@
         const sheet=win.document.getElementById('sheet');
         const waterfall=win.document.getElementById('media-waterfall-overlay');
         const gallery=visible(sheet)&&sheet.querySelector('#sheet-panel.image-viewer');
+        const pdf=visible(sheet)&&sheet.querySelector('#sheet-panel.pdf-viewer-sheet .pdf-reader');
         const form=win.rhfilesWorkspacePane?.formKey();
-        if(!gallery&&!visible(waterfall)&&!form)continue;
-        if(!gallery&&visible(sheet)&&sheet.querySelector('video,canvas,iframe'))continue;
-        const fullPage=form&&!gallery&&!visible(waterfall);
-        const node=gallery?sheet:fullPage?win.document.body:waterfall;
-        const kind=gallery?'image-gallery':fullPage?'mobile-'+form:'image-waterfall';
+        if(!gallery&&!pdf&&!visible(waterfall)&&!form)continue;
+        if(!gallery&&!pdf&&visible(sheet)&&sheet.querySelector('video,canvas,iframe'))continue;
+        const fullPage=form&&!gallery&&!pdf&&!visible(waterfall);
+        const node=gallery||pdf?sheet:fullPage?win.document.body:waterfall;
+        const kind=pdf?'pdf-reader':gallery?'image-gallery':fullPage?'mobile-'+form:'image-waterfall';
         const dark=fullPage?win.document.documentElement.dataset.theme==='dark':true;
         const background=dark?'#1c2026':'#ffffff';
         const offset=el&&win!==root?el.getBoundingClientRect():{x:0,y:0};

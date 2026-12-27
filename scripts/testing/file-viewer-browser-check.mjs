@@ -28,7 +28,10 @@ if(renderer){
         // Mark tiles ready only after the provider has acknowledged them.
         // Do not dispatch an unrelated hit-test across the CDP GC boundary.
         const result=await window.workspaceTestInvoke(command,args);
-        for(const item of args.frame.images)if(item.data)sent.add(item.key);
+        for(const item of args.frame.images)if(item.data){
+          sent.add(item.key);
+          if(item.key.includes(':animation:'))(window.__animationUploads??=[]).push([item.key,item.data]);
+        }
         missing=new Set(result.images||[]);
         acknowledged=id;
         return result;
@@ -221,6 +224,74 @@ try{
     await page.evaluate(()=>{const image=document.querySelector('.image-page img');image.src=image.src;});
     await page.waitForFunction(key=>window.__photoReady?.()&&!__photoKeys.includes(key),key,{timeout:4000});
     check(attempts<=2,'same URL refresh replaces native tiles without duplicate device fetches');
+    await page.evaluate(()=>{
+      // Two 1x1 frames with contrasting palette indices and an infinite loop.
+      const bytes=[...Array.from('GIF89a',c=>c.charCodeAt(0)),1,0,1,0,128,0,0,0,128,128,255,127,80,
+        33,255,11,...Array.from('NETSCAPE2.0',c=>c.charCodeAt(0)),3,1,0,0,0];
+      for(const code of [68,76])bytes.push(33,249,4,0,14,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,code,1,0);
+      const image=document.createElement('img');
+      image.id='motion-example';image.alt='animated.gif';
+      image.style.cssText='position:absolute;inset:100px;width:300px;height:300px;z-index:90';
+      image.src='data:image/gif;base64,'+btoa(String.fromCharCode(...bytes,59));
+      const still=document.createElement('img');
+      still.style.cssText='position:absolute;inset:0;width:440px;height:440px;z-index:89';
+      still.id='larger-still';
+      still.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+      document.body.append(still,image);
+    });
+    await page.waitForFunction(()=>window.__animationUploads?.length>=3,null,{timeout:6000});
+    const frames=await page.evaluate(()=>__animationUploads);
+    check(frames[0][1]!==frames[1][1]&&frames[0][1]===frames[2][1],'animated GIF advances and loops on the GPU surface');
+    await renderer.capture('fixture-viewer-gif');
+    check(await page.evaluate(()=>document.querySelector('#larger-still').naturalWidth===1),'larger static GIF does not block an animated image');
+    await page.evaluate(()=>{
+      // A hidden WebView can freeze animation callbacks immediately.
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(200);
+    const paused=await page.evaluate(()=>__animationUploads.length);
+    await page.waitForTimeout(400);
+    check((await page.evaluate(()=>__animationUploads.length))===paused,'background stops animation');
+    await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(n=>__animationUploads.length>=n+2,paused,{timeout:6000});
+    check(true,'returning to the viewer resumes animation');
+    await page.evaluate(()=>{
+      document.getElementById('motion-example').remove();
+      document.getElementById('larger-still').remove();
+    });
+    await page.waitForFunction(()=>!__photoKeys.some(key=>key.includes(':animation:')));
+    const count=await page.evaluate(()=>__animationUploads.length);
+    await page.waitForTimeout(400);
+    check((await page.evaluate(()=>__animationUploads.length))===count,'removing an animation stops its frame stream');
+    await page.evaluate(async()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=24;canvas.height=24;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='teal';ctx.fillRect(0,0,24,24);
+      const urls=[canvas.toDataURL('image/webp'),canvas.toDataURL('image/png')];
+      if(!urls[0].startsWith('data:image/webp;'))throw Error('missing WebP fixture');
+      window.__staticReads=0;
+      const original=window.fetch;
+      window.fetch=function(url,...rest){
+        if(urls.includes(url))window.__staticReads++;
+        return original.call(this,url,...rest);
+      };
+      for(const [i,url] of urls.entries()){
+        const image=document.createElement('img');
+        image.alt=i?'preview.gif':'photo.webp';
+        image.style.cssText='position:absolute;inset:100px;width:300px;height:300px;z-index:90';
+        image.src=url;document.body.append(image);
+        await image.decode();
+        await new Promise(done=>setTimeout(done,450));
+        image.remove();
+      }
+      window.fetch=original;
+    });
+    check((await page.evaluate(()=>__staticReads))===0,'static WebP and PNG thumbnails avoid additional animation fetches');
   }
   check(errors.length===0,'no unhandled viewer errors');
   console.log('PASS '+checks+' Windows viewer UI checks (native decoding tested separately)');

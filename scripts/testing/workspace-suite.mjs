@@ -16,3 +16,5 @@ run('cargo','test','--locked',...args);
 run(process.execPath,'scripts/testing/workspace-browser-check.mjs');
 run(process.execPath,'android/web/tests/native-workspace-check.mjs');
 run(process.execPath,'scripts/testing/file-viewer-browser-check.mjs','--native');
+run(process.execPath,'scripts/testing/save-dialog-browser-check.mjs','--native');
+run(process.execPath,'scripts/testing/workspace-integration-picker.mjs');

@@ -21,10 +21,11 @@
   const session=crypto.getRandomValues(new Uint32Array(2)).join('-');
   let serial=0;
   function identity(image) {
-    const src=image.currentSrc||image.src;
+    const canvas=image.tagName==='CANVAS',src=canvas?image.dataset.rhPage:image.currentSrc||image.src;
+    const w=canvas?image.width:image.naturalWidth,h=canvas?image.height:image.naturalHeight;
     let record=sources.get(image);
-    if(!record||record.url!==src||record.w!==image.naturalWidth||record.h!==image.naturalHeight){
-      record={url:src,id:session+'-'+(++serial),w:image.naturalWidth,h:image.naturalHeight};
+    if(!record||record.url!==src||record.w!==w||record.h!==h){
+      record={url:src,id:session+'-'+(++serial),w,h};
       sources.set(image,record);
     }
     return record;
@@ -56,6 +57,134 @@
       });
     } finally {canvas.width=canvas.height=0;}
   }
+  // drawImage(img) always yields the poster frame for an animated image.
+  // Decode one visible animation per window. Keep the last presented frame
+  // until its successor and the corresponding texture can be sent together.
+  let playing;
+  function stopAnimation(){
+    const item=playing;
+    playing=null;
+    if(!item)return;
+    clearTimeout(item.timer);
+    item.abort.abort();
+    item.decoder?.close();
+  }
+  function animationType(image){
+    if(!root.ImageDecoder||image.tagName!=='IMG')return '';
+    const src=image.currentSrc||image.src;
+    if(!/^(?:blob:|data:image\/|asset:|tauri:|https?:\/\/(?:127\.0\.0\.1|localhost|asset\.localhost|tauri\.localhost)(?:[/:]|$))/i.test(src))return '';
+    const inline=/^data:image\/([^;,]+)/i.exec(src);
+    if(inline&&!/^(gif|apng|webp)$/i.test(inline[1]))return '';
+    // A remote thumbnail can be a static PNG even if the source is a GIF.
+    if(inline?.[1].toLowerCase()==='webp'){
+      const prefix=/^data:image\/webp;base64,([A-Za-z0-9+/]{32})/i.exec(src)?.[1];
+      if(!prefix)return '';
+      const header=atob(prefix);
+      if(header.slice(12,16)!=='VP8X'||!(header.charCodeAt(20)&2))return '';
+    }
+    const type=inline?.[1]||
+      /\.(gif|apng|webp)(?:$|[?#])/i.exec(image.alt||'')?.[1]||
+      (src.length<8192&&/\.(gif|apng|webp)(?:$|[?#])/i.exec(src)?.[1]);
+    return type?'image/'+type.toLowerCase().replace('apng','png'):'';
+  }
+  async function readAnimation(item){
+    const {image,type,record,abort}=item;
+    const valid=()=>playing===item&&!document.hidden&&image.isConnected&&sources.get(image)===record;
+    const discard=()=>{
+      if(!valid())return;
+      // Remember this result for this load only. A retry or a new URL
+      // receives a fresh record and may be animated.
+      record.still=true;
+      stopAnimation();
+      root.RHWorkspace?.invalidate();
+    };
+    try{
+      if(!await ImageDecoder.isTypeSupported(type)||!valid())return;
+      const limit=16*1024*1024;
+      if(record.url.startsWith('data:')&&record.url.length>limit*1.4)return;
+      const response=await fetch(record.url,{credentials:'omit',cache:'force-cache',signal:abort.signal});
+      if(!response.ok||!response.body||Number(response.headers.get('content-length'))>limit){
+        abort.abort();return;
+      }
+      const reader=response.body.getReader(),chunks=[];
+      let bytes=0;
+      while(valid()){
+        const {value,done}=await reader.read();
+        if(done)break;
+        bytes+=value.byteLength;
+        if(bytes>limit){await reader.cancel();return;}
+        chunks.push(value);
+        if(type==='image/webp'&&bytes>=21&&bytes-value.length<21){
+          const header=new Uint8Array(await new Blob(chunks).slice(0,21).arrayBuffer());
+          if(String.fromCharCode(...header.slice(12,16))!=='VP8X'||!(header[20]&2)){
+            await reader.cancel();return;
+          }
+        }
+      }
+      if(!valid())return;
+      const data=await new Blob(chunks).arrayBuffer();
+      chunks.length=0;
+      if(!valid())return;
+      const decoder=item.decoder=new ImageDecoder({type,data,preferAnimation:true});
+      await decoder.tracks.ready;
+      const track=decoder.tracks.selectedTrack;
+      if(!valid()||!track?.animated||track.frameCount<2){decoder.close();return;}
+      const scale=Math.min(1,720/Math.max(record.w,record.h));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(record.w*scale));canvas.height=Math.max(1,Math.round(record.h*scale));
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      let index=0,passes=0;
+      const tick=async()=>{
+        if(!valid())return;
+        try{
+          const result=await decoder.decode({frameIndex:index});
+          const frame=result.image;
+          try{
+            if(!valid())return;
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(frame,0,0,canvas.width,canvas.height);
+            const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+            const bytes=new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
+            const payload=typeof bytes.toBase64==='function'?
+              'rgba8:'+canvas.width+'x'+canvas.height+','+bytes.toBase64():canvas.toDataURL('image/png');
+            const delay=Math.max(50,(frame.duration||100000)/1000);
+            const key='photo:'+record.id+':animation:'+index;
+            item.frame={key,data:payload};
+            if(++index>=track.frameCount){index=0;passes++;}
+            item.ack=()=>{
+              if(!valid())return;
+              if(passes>track.repetitionCount){decoder.close();return;}
+              item.timer=setTimeout(tick,delay);
+            };
+            root.RHWorkspace?.invalidate();
+          }finally{frame.close();}
+        }catch{discard();}
+      };
+      await tick();
+    }catch{discard();}
+    finally{
+      // Nonanimated data or a failed read must not monopolize playback.
+      if(!item.frame)discard();
+    }
+  }
+  function chooseAnimation(candidate){
+    if(playing?.record===candidate?.record)return;
+    stopAnimation();
+    if(!candidate)return;
+    playing={...candidate,abort:new AbortController()};
+    // Don't read another copy for pictures that only pass through the viewport.
+    const item=playing;
+    item.timer=setTimeout(()=>void readAnimation(item),120);
+  }
+  function presentAnimation(){
+    const item=playing;
+    if(!item?.frame||!item.ack)return;
+    const frame=item.frame;
+    return {frame,ack(){
+      if(playing!==item||frame!==item.frame||!item.ack)return;
+      const ack=item.ack;item.ack=null;ack();
+    }};
+  }
   function oriented(b,turn,u,v,w,h){
     switch(turn){
       case 1:return box(b.x+(1-v-h)*b.w,b.y+u*b.h,h*b.w,w*b.h);
@@ -70,13 +199,21 @@
     return box(b.x+(b.w-w*scale)/2,b.y+(b.h-h*scale)/2,w*scale,h*scale);
   }
   function photo(draw,bitmaps,image,b,clip,style,opacity,ratio) {
-    if(!image.complete||!image.naturalWidth||!image.naturalHeight||!positive(b))return false;
+    if(!positive(b))return false;
+    const page=image.tagName==='CANVAS';
+    if(page?(!image.dataset.rhPage||!image.width||!image.height):(!image.complete||!image.naturalWidth||!image.naturalHeight))return false;
     const record=identity(image),{w,h}=record;
     const matrix=style.transform!=='none'?new DOMMatrixReadOnly(style.transform):null;
     const turn=matrix?(Math.round(Math.atan2(matrix.b,matrix.a)*2/Math.PI)+4)%4:0;
-    const area=imageBox(b,turn%2?h:w,turn%2?w:h,style.objectFit);
+    const area=page?b:imageBox(b,turn%2?h:w,turn%2?w:h,style.objectFit);
     clip=cut(cut(clip,b),area);if(!positive(clip))return true;
     const alpha=Math.round(255*Math.min(1,opacity));
+    if(record===playing?.record&&playing.frame){
+      const {key,data}=playing.frame;
+      bitmaps.set(key,()=>data);
+      draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
+      return true;
+    }
     // Use discrete levels so a pan, pinch or animated page turn usually needs
     // geometry alone. Keep full resolution available when zoomed in.
     const desired=Math.min(1,Math.max((turn%2?area.h:area.w)*ratio/w,(turn%2?area.w:area.h)*ratio/h));
@@ -112,7 +249,7 @@
     };
     const regions=view.layers?.map(l=>l.region);
     if(!regions)fill(screen,0,view.background||'#090b0e');
-    let animated=false;
+    let animated=false,candidate=null;
     function rootLayer(node,offset,region,bg){
       const win=node.ownerDocument.defaultView;
       const rect=el=>{
@@ -123,7 +260,10 @@
         const range=node.ownerDocument.createRange(),content=node.data;
         range.selectNodeContents(node);
         const drawPart=(t,label)=>{
-          const w=Math.max(0,Math.min(clip.x+clip.w,t.x+t.w+Math.min(10,size*.65))-t.x);
+          // Leave room for the native font's different advances without
+          // extending into neighbouring controls or out of a clipped cell.
+          const slack=Math.min(48,Math.max(size*.75,t.w*.22));
+          const w=Math.max(0,Math.min(clip.x+clip.w,t.x+t.w+slack)-t.x);
           if(positive(cut(t,clip)))text({...t,w},label.replace(/\s+/g,' ').trim(),size,ink,bold,-1);
         };
         const bounds=rect(range);
@@ -153,6 +293,7 @@
       function visit(el,clip,opacity,depth){
         if(el.hidden||depth>36||draw.length>=14500||el.id==='rh-workspace-input'||['SCRIPT','STYLE','NOSCRIPT','LINK','TEMPLATE','OPTION'].includes(el.tagName))return;
         const b=rect(el);
+        if(el.classList.contains('page')&&el.parentElement?.classList.contains('pdfViewer')&&!positive(cut(b,clip)))return;
         const style=win.getComputedStyle(el);
         if(style.display==='none'||style.visibility==='hidden'||!(opacity*=Number(style.opacity)))return;
         const clipped=cut(b,clip),hasArea=positive(clipped),bound=/(hidden|clip|auto|scroll)/.test(style.overflow);
@@ -167,7 +308,34 @@
           if(!bg&&style.backgroundImage.includes('gradient')&&el.childElementCount)bg=el.classList.contains('preview-image-stage')?'soft':'#111720de';
           if(!el.matches('input[type=range],progress'))fill(b,r,bg,edge);
         }
+        if(el.classList.contains('textLayer')&&el.closest('.pdfViewer')){
+          // Glyphs are already part of the page texture. Keep the selectable
+          // DOM under the surface and draw just the find and selection ranges.
+          const highlight=(range,ink)=>{
+            for(const r of range.getClientRects()){
+              if(draw.length>14500)break;
+              const area=cut(clipped,box(r.x+offset.x,r.y+offset.y,r.width,r.height));
+              if(positive(area))fill(area,1,ink);
+            }
+          };
+          for(const match of el.querySelectorAll('.highlight'))highlight(match,match.classList.contains('selected')?'#ff9e136a':'#ffdd2260');
+          const selection=win.getSelection();
+          if(selection?.rangeCount&&!selection.isCollapsed&&selection.containsNode(el,true))highlight(selection.getRangeAt(0),'#3d80f358');
+          return;
+        }
+        if(el.tagName==='CANVAS'&&el.closest('.pdfViewer .canvasWrapper')){
+          photo(draw,bitmaps,el,b,clip,style,opacity,ratio);
+          return;
+        }
         if(el.tagName==='IMG'){
+          const score=clipped.w*clipped.h;
+          if(el.complete&&el.naturalWidth&&el.naturalHeight&&el.naturalWidth*el.naturalHeight<=4194304&&score>(candidate?.score||0)){
+            const type=animationType(el);
+            if(type){
+              const record=identity(el);
+              if(!record.still)candidate={image:el,type,record,score};
+            }
+          }
           if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
           return;
         }
@@ -191,7 +359,7 @@
         if(el.matches('input[type=checkbox],input[type=radio]')){
           const r=el.type==='radio'?b.h/2:3,accent=color(style.accentColor,opacity)||'#3479d7';
           fill(b,r,el.checked?accent:'',el.checked?accent:ink);
-          if(el.checked)text(b,'✓',Math.min(b.w,b.h), '#ffffff',true);
+          if(el.checked)draw.push({Icon:[b,'check','#ffffff']});
           return;
         }
         if(el.matches('select,input,textarea')){
@@ -214,13 +382,13 @@
           }
           text(box(x,inner.y,Math.max(inner.w,el.scrollWidth),inner.h),value,sz,raw||selected?ink:'#838b9b',bold,-1);
           draw.push('EndClip');
-          if(el.tagName==='SELECT')text(box(b.x+b.w-20,b.y,17,b.h),'▾',sz,ink);
+          if(el.tagName==='SELECT')draw.push({Icon:[box(b.x+b.w-18,b.y+b.h/2-6,12,12),'down',ink]});
           return;
         }
         const trim=bound&&depth<12&&hasArea;
         if(trim){draw.push({Clip:clipped});clip=clipped;}
         const childrenRoot=el.localName==='details'&&!el.open?[el.querySelector('summary')].filter(Boolean):el.childNodes;
-        if(el.localName==='summary')text(box(b.x,b.y,sz,b.h),el.parentElement.open?'▾':'▸',sz,ink);
+        if(el.localName==='summary')draw.push({Icon:[box(b.x,b.y+(b.h-sz)/2,sz,sz),el.parentElement.open?'down':'forward',ink]});
         let children=Array.from(childrenRoot).filter(n=>n.nodeType===1||n.nodeType===3&&n.data.trim());
         if(children.length>1){
           const z=n=>n.nodeType===3?0:parseInt(win.getComputedStyle(n).zIndex,10)||0;
@@ -259,14 +427,15 @@
     }
     for(const layer of view.layers||[view])rootLayer(layer.node,layer.offset||{x:0,y:0},layer.region,layer.background);
     const model={phone,dark:view.dark!==false,active:0,panes:[{epoch:'document-'+view.kind,count:0,layout:'document'}],presentation:{kind:view.kind,draw}};
-    return {model,animated,bitmaps,regions,rows:()=>[],current:()=>false,activate:()=>{},
+    chooseAnimation(candidate);
+    return {model,animated,bitmaps,regions,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
       image:key=>key.startsWith('glyph:')?glyphImage(key):bitmaps.get(key)?.()};
   }
   function overlay(base,view){
     const layer=snapshot(view,base.model.phone);
     const image=base.image;
     base.model.presentation={...layer.model.presentation,overlay:true};
-    return {...base,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
+    return {...base,animation:layer.animation,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
       image:key=>layer.bitmaps.has(key)?layer.image(key):image(key)};
   }
   function forget(image){sources.delete(image);}
@@ -280,19 +449,24 @@
       }
       if(active())invalidate();
     };
-    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','toggle','transitionrun','transitionend','animationend']){
+    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','rhfiles-page-drawn','toggle','transitionrun','transitionend','animationend']){
       root.RHFilesUI.listen(doc,type,update,{capture:true,passive:true},'workspace.document.'+type);
     }
   }
-  function mountViewer(enabled){
+  function mountWindow(kind,enabled=()=>true){
     if(!root.__TAURI_INTERNALS__?.invoke||root.RHWorkspace)return;
     const adapter={
       blocked:()=>enabled()?'':'video',
-      snapshot:()=>snapshot({kind:'image-viewer',node:document.body}),
+      snapshot(){
+        const dark=kind==='image-viewer'||document.documentElement.dataset.theme==='dark';
+        const background=kind==='image-viewer'?'#090b0e':dark?'#1c2026':'#f8fafd';
+        return snapshot({kind,node:document.body,dark,background});
+      },
       install(api){api.observe(document.body);observe(document,api.invalidate,enabled);root.RHWorkspaceRuntime.register(api);},
-      report(reason){console.warn('[image-viewer]',reason);}
+      report(reason){console.warn('['+kind+']',reason);}
     };
     root.RHWorkspaceRuntime.create(adapter);
   }
-  root.RHWorkspaceDocuments={snapshot,overlay,forget,mountViewer,observe,visible,oriented,imageBox,photo};
+  const mountViewer=enabled=>mountWindow('image-viewer',enabled);
+  root.RHWorkspaceDocuments={snapshot,overlay,forget,stopAnimation,mountViewer,mountWindow,observe,visible,oriented,imageBox,photo};
 })(window);

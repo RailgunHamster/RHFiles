@@ -1,5 +1,24 @@
+import {runProtocol} from './workspace-protocol.mjs';
 import path from 'node:path';import assert from 'node:assert/strict';import {browserFixture} from '../../android/web/tests/browser-fixture.mjs';
 const fixture=await browserFixture(path.resolve('src')),context=await fixture.browser.newContext({viewport:{width:940,height:660}}),page=await context.newPage(),errors=[];
+const renderer=process.argv.includes('--native')?runProtocol():null;
+if(renderer){
+ await renderer.bind(page);
+ await page.addInitScript(()=>{
+  window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+   if(!cmd.startsWith('workspace_'))return window.__TAURI__.core.invoke(cmd,args);
+   const result=await window.workspaceTestInvoke(cmd,args);
+   if(args?.frame?.model?.presentation)window.nativeDraw=args.frame.model.presentation.draw;
+   return result;
+  }};
+ });
+}
+async function capture(label,match){
+ if(!renderer)return;
+ await page.waitForFunction(value=>window.RHWorkspace?.state().panels.includes('save-dialog')&&window.nativeDraw?.some(d=>d.Text?.[3]?.includes(value)),match,{timeout:7000});
+ assert.ok(await page.evaluate(()=>document.getElementById('rh-workspace-input').hidden));
+ await renderer.capture('fixture-save-'+label);
+}
 const remote='rhfiles-device://'+'1'.repeat(64)+'/'+'2'.repeat(64)+'/';
 page.on('pageerror',e=>errors.push(e.message));await context.addInitScript(()=>{
  localStorage.setItem('rhfiles-lang',localStorage.getItem('qa-language')||'zh');localStorage.setItem('rhfiles-theme',localStorage.getItem('qa-theme')||'light');localStorage.setItem('rhfiles-tabs',JSON.stringify({tabs:[{path:'D:\\QA'}],rightTabs:[{path:'D:\\Other'}]}));
@@ -18,9 +37,11 @@ page.on('pageerror',e=>errors.push(e.message));await context.addInitScript(()=>{
 });const call=(action,args={})=>page.evaluate(({action,args})=>RHFilesAPI.invoke('save.dialog.'+action,args),{action,args});let count=0;const check=(v,label)=>{assert.ok(v,label);console.log('ok '+(++count)+' - '+label);};
 try{
  await page.goto(fixture.url+'/save-dialog.html');await page.waitForFunction(()=>RHFilesAPI.snapshot().state.application?.ready);await page.getByRole('button',{name:'我的收藏',exact:true}).waitFor();
+ await capture('light','photo.png');
  check(await page.locator('.file-row').count()===2,'file format and hidden filters keep folders and matching visible images');
  check(await page.getByRole('button',{name:'WINSERVER',exact:true}).count()===1&&await page.getByRole('button',{name:'Data (D:)',exact:true}).count()===1,'devices, drives, favorites and current tabs are real navigation choices');
  await page.locator('#filename').fill('喜欢的图片.png');await page.locator('#save').click();await page.locator('#replace-panel').waitFor({state:'visible'});check((await call('state')).conflict.revision==='r1'&&await page.evaluate(()=>!__saveQA.picked),'existing target requires explicit replacement before selection is returned');
+ await capture('conflict','喜欢的图片.png');
  await page.evaluate(()=>__saveQA.revision='r2');await page.locator('#replace-confirm').click();check((await call('state')).conflict.revision==='r2'&&await page.locator('#replace-changed').isVisible()&&await page.evaluate(()=>!__saveQA.picked),'a changed target is shown again rather than silently replacing a newer file');
  await page.screenshot({path:'test-artifacts/save-dialog-replace.png'});await page.keyboard.press('Escape');check(!(await call('state')).conflict,'Escape dismisses replacement before closing the picker');
  await page.locator('#filetype').selectOption('all');check(await page.locator('.file-row').count()===3,'all-files filter includes other suffixes');await page.locator('#hidden-files').check();check(await page.locator('.file-row').count()===4,'hidden entries are explicitly available');
@@ -36,5 +57,6 @@ try{
  await call('navigate',{path:'D:\\QA'});await page.locator('#filename').fill('新图片');await page.locator('#filetype').selectOption('original');await page.locator('#save').click();check(await page.evaluate(()=>__saveQA.picked.path==='D:\\QA\\新图片.png'&&!__saveQA.picked.overwrite),'saving a new basename appends the original extension without requesting overwrite');
  await page.screenshot({path:'test-artifacts/save-dialog-light.png'});await page.locator('#cancel').click();check(await page.evaluate(()=>__saveQA.cancelled),'cancel uses the same public API as automation');
  await page.evaluate(()=>{localStorage.setItem('qa-directory','rh://WINSERVER/Writable');localStorage.setItem('qa-language','en');localStorage.setItem('qa-theme','dark');});await page.reload();await page.waitForFunction(()=>RHFilesAPI.snapshot().state.application?.ready);check((await call('state')).path===remote+'Writable'&&await page.locator('#heading').textContent()==='Save as'&&await page.locator('html').getAttribute('data-theme')==='dark','friendly initial addresses wait for device names and preserve language/theme');await page.locator('#address').press('Enter');await page.waitForFunction(()=>!document.getElementById('problem').textContent);check((await call('state')).path===remote+'Writable'&&await page.locator('#address').inputValue()==='rh://WINSERVER/Writable','the displayed remote address can be submitted again without losing its scheme');await page.screenshot({path:'test-artifacts/save-dialog-dark.png'});
+ await capture('dark','Save as');
  check(!errors.length,'no unhandled picker errors: '+errors.join(';'));console.log('PASS '+count+' save picker browser checks');
-}finally{await context.close();await fixture.close();}
+}finally{await context.close();await renderer?.close();await fixture.close();}

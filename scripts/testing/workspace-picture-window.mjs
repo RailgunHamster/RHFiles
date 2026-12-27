@@ -40,6 +40,50 @@ try {
   }
   assert.equal((await action('state')).index,1);
   console.log('PASS real Tauri viewer',JSON.stringify(log));
+  if(process.argv.includes('--documents')){
+    const openWindow=async html=>{
+      const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json())
+        .find(row=>new URL(row.url).pathname.endsWith('/'+html+'.html')),html+' window',30000);
+      return cdpSession(target,30000);
+    };
+    const nativePanel=async(session,kind)=>until(()=>session.evaluate(`(async()=>{
+      const w=window.RHWorkspace;
+      if(!w?.state()?.panels.includes("${kind}"))return null;
+      await w.inspect();
+      const {active,backend,panels,frames}=w.state();
+      if(!active||!/wgpu/i.test(backend))return null;
+      return {active,backend,panels,frames};
+    })()`),'native '+kind,35000);
+    const name='测试 pages.pdf',path=join(app.directory,name);
+    copyFileSync(join(workspaceArtifacts,'../pdf-reader-fixtures/normal.pdf'),path);
+    await app.evaluate('call("pdf_viewer_request",{action:"open",args:'+JSON.stringify({path,name,language:'zh'})+'})');
+    const pdf=await openWindow('pdf-viewer');
+    try{
+      await until(()=>pdf.evaluate('!!document.querySelector(".canvasWrapper canvas[data-rh-page]")'),'rasterized page',35000);
+      const panel=await nativePanel(pdf,'pdf-reader');
+      const bytes=await pdf.evaluate(`(async()=>{
+        const view=RHWorkspaceDocuments.snapshot({kind:'pdf-reader',node:document.body});
+        const tile=[...view.bitmaps.keys()].find(k=>k.startsWith('photo:'));
+        return tile?(await view.image(tile))?.length:0;
+      })()`);
+      assert(bytes>0,'readable PDF canvas');
+      log.push({key:'pdf',...panel,bytes});
+      await pdf.evaluate('window.testSave=RHFilesAPI.invoke("pdf.reader.saveAs",{}).then(()=>true,()=>false);true');
+      const save=await openWindow('save-dialog');
+      try{
+        const savePanel=await nativePanel(save,'save-dialog');
+        log.push({key:'save',...savePanel});
+        await save.evaluate('document.getElementById("cancel").click();true').catch(()=>{});
+        await until(async()=>!(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json())
+          .some(t=>new URL(t.url).pathname.endsWith('/save-dialog.html')),'cancel closes save dialog',15000);
+      }finally{save.close();}
+      await nativePanel(pdf,'pdf-reader');
+      console.log('PASS real PDF, Save As and cancel',JSON.stringify(log.slice(-2)));
+    }catch(error){
+      console.error(await pdf.evaluate('JSON.stringify({state:window.RHWorkspace?.state()?.panels,status:document.body.innerText.slice(0,160)})').catch(()=>null));
+      throw error;
+    }finally{pdf.close();}
+  }
 } catch(error){
   console.error(page&&await page.evaluate('JSON.stringify({state:window.RHWorkspace?.state(),images:[...document.images].map(i=>[i.naturalWidth,i.crossOrigin,i.complete]),status:document.body.innerText.slice(0,160)})').catch(()=>null));
   throw error;

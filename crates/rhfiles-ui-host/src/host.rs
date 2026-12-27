@@ -42,7 +42,7 @@ struct WindowSurface {
 impl Workspace {
     fn get<R: Runtime>(&self, window: &WebviewWindow<R>) -> Result<Arc<Session>, String> {
         let label = window.label();
-        if label != "main" && !label.starts_with("window-") {
+        if label != "main" && label != "integration-picker" && !label.starts_with("window-") {
             return Err("Only a file workspace may create an egui surface".into());
         }
         let (session, new) = {

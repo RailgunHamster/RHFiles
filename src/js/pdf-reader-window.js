@@ -2,6 +2,7 @@
  const api=window.RHFilesAPI,core=window.__TAURI__.core,windowApi=window.__TAURI__.window?.getCurrentWindow?.(),native=(action,args={})=>core.invoke('pdf_viewer_request',{action,args});
  let session=null,epoch=0,ready=false;
  RHFilesPdfReader.register(api);
+ window.RHWorkspaceDocuments?.mountWindow('pdf-reader');
  api.provideRunLookup(query=>core.invoke('automation_receipt',{query}));api.provideRunTransport(()=>core.invoke('automation_receipt_transport'));
  api.provideState('application',()=>({platform:'desktop',window:'window-pdf-reader',ready}));
  async function load(){const token=++epoch;ready=false;RHFilesPdfReader.destroy();void windowApi?.setFullscreen?.(false)?.catch?.(()=>{});const state=await native('state');if(token!==epoch||state.opened===false)return;session=state;const scope=()=>({generation:state.generation});
