@@ -576,7 +576,9 @@
         if (document.querySelector('.context-menu')) return;
         e.preventDefault();
         e.stopPropagation();
-        if (state.lightboxIndex >= 0) {
+        if (videoFull) {
+          void fullscreenVideo(false).catch(err=>showNotice(String(err)));
+        } else if (state.lightboxIndex >= 0) {
           closeLightbox();
         } else if (state.selectMode || state.selectedPaths.size > 0) {
           clearSelection();
@@ -588,6 +590,14 @@
 
       if (state.lightboxIndex >= 0) {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        const player=window.RHPreviewMedia.waterfall;
+        if(player.state().opened&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&
+          (e.key.toLowerCase()==='f'||(e.key===' '&&!e.target.closest('button')))){
+          e.preventDefault();
+          e.stopPropagation();
+          if(!e.repeat)void player.control(e.key===' '?'toggle':'fullscreen').catch(err=>showNotice(String(err)));
+          return;
+        }
         if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
           e.preventDefault();
           stepLightbox(-1);
@@ -1166,6 +1176,32 @@
     await copyWaterfallFiles([...state.selectedPaths]);
   }
 
+  // Releasing one clip can race a pending fullscreen request. Serialize
+  // transitions and restore the window only when we entered fullscreen.
+  let videoFull=false,restoreWindow=false,transition=Promise.resolve();
+  function fullscreenVideo(enabled){
+    videoFull=enabled;
+    getOverlayEl('mw-lightbox')?.classList.toggle('mw-video-fullscreen',enabled);
+    transition=transition.catch(()=>{}).then(async()=>{
+      const win=window.__TAURI__?.window?.getCurrentWindow?.();
+      if(!win?.setFullscreen)return;
+      if(enabled){
+        if(!videoFull||restoreWindow||await win.isFullscreen())return;
+        await win.setFullscreen(true);
+        restoreWindow=true;
+      }else if(restoreWindow){
+        await win.setFullscreen(false);
+        // The Windows window manager can still be processing the previous
+        // resize. Recheck the host once, without undoing a new F request.
+        if(!videoFull&&/Windows/i.test(navigator.userAgent)&&await win.isFullscreen()){
+          await new Promise(resolve=>setTimeout(resolve,240));
+          if(!videoFull&&await win.isFullscreen())await win.setFullscreen(false);
+        }
+        restoreWindow=false;
+      }
+    });
+    return transition;
+  }
   function showFloatingVideoPreview(item, point) {
     if (!item || item.kind !== 'video') return;
     const panel = getOverlayEl('mw-floating-player');
@@ -1175,14 +1211,7 @@
 
     releaseFloatingVideo();
     title.textContent = (item.relDir ? `[${item.relDir}] ` : '') + item.name;
-    const video = document.createElement('video');
-    video.muted = true;
-    video.loop = true;
-    video.autoplay = true;
-    video.playsInline = true;
-    video.preload = 'metadata';
-    video.src = convertFileSrc(item.path);
-    host.replaceChildren(video);
+    const video=window.RHPreviewMedia.waterfall.mount(item,true,convertFileSrc(item.path),{host,hover:true});
     state.floatingVideo = video;
     panel.hidden = false;
     positionFloatingPlayer(point);
@@ -1205,9 +1234,7 @@
     if (!state.floatingVideo) return;
     const video = state.floatingVideo;
     state.floatingVideo = null;
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    window.RHPreviewMedia.waterfall.dispose();
     video.remove();
   }
 
@@ -1222,13 +1249,11 @@
   }
 
   function releaseLightboxVideo() {
-    const host = getOverlayEl('mw-lb-media-host');
-    const video = host?.querySelector('video');
-    if (video) {
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-      video.remove();
+    if(videoFull||restoreWindow)void fullscreenVideo(false).catch(err=>showNotice(String(err)));
+    const host=getOverlayEl('mw-lb-media-host');
+    if(host?.querySelector('video')){
+      window.RHPreviewMedia.waterfall.dispose();
+      host.replaceChildren();
     }
   }
 
@@ -1303,28 +1328,10 @@
       host.replaceChildren(img);
       applyLightboxTransform();
     } else {
-      const video = document.createElement('video');
-      video.className = 'mw-lb-video';
-      video.controls = true;
-      video.autoplay = true;
-      video.playsInline = true;
-      if (typeof previewVolumePercent === 'function') {
-        const percent = previewVolumePercent();
-        video.volume = typeof previewVolumeGain === 'function' ? previewVolumeGain(percent) : percent / 100;
-        if (typeof previewVolumeFromGain === 'function' && typeof setPreviewVolume === 'function') {
-          video.addEventListener('volumechange', () => {
-            const next = previewVolumeFromGain(video.volume);
-            if (next !== previewVolumePercent()) setPreviewVolume(next, { persist: true });
-          });
-        }
-      }
-      RHFilesUI.listen(video, 'error', () => {
-        if (state.lightboxIndex === index && !lb.hidden) {
-          errBox.hidden = false;
-        }
-      }, { once: true }, 'lbVideoError');
-      video.src = convertFileSrc(item.path);
-      host.replaceChildren(video);
+      const video=window.RHPreviewMedia.waterfall.mount(item,true,convertFileSrc(item.path),{
+        host,fullscreen:fullscreenVideo,isFullscreen:()=>videoFull,
+        onError(){if(state.lightboxIndex===index&&!lb.hidden)errBox.hidden=false;}
+      });
       void video.play().catch(() => {});
     }
 
@@ -1621,6 +1628,7 @@
     state.selectedPaths.clear();
     state.lastSelectedIndex = -1;
     state.rootPath = targetPath;
+    if(!state.open&&window.RHPreviewMedia.state().playing)void window.RHPreviewMedia.control('pause').catch(()=>{});
     state.open = true;
 
     overlayEl.style.display = 'flex';
@@ -1706,4 +1714,14 @@
   window.isMediaWaterfallOpen = isMediaWaterfallOpen;
   window.mediaWaterfallState = mediaWaterfallState;
   window.setMediaWaterfallOptions = setMediaWaterfallOptions;
+  window.mediaWaterfallView=(action,index)=>{
+    if(!state.open)throw Error('Media waterfall is not open');
+    if(action==='open'){
+      if(!Number.isInteger(index)||!state.filteredItems[index])throw Error('Invalid media index');
+      openLightbox(index);
+    }else if(action==='close')closeLightbox();
+    else if(action==='next'||action==='previous')stepLightbox(action==='next'?1:-1);
+    else throw Error('Invalid waterfall command');
+    return mediaWaterfallState();
+  };
 })();

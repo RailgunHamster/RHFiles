@@ -33,6 +33,8 @@
 | 独立窗口、连续浏览、双击看图 | image-viewer | file-viewer-browser-check.mjs --native 检查图片像素、描边图标、缩放、平移与右键操作 |
 | 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
 | 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
+| 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
+| 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |
 | 安卓设置、应用管理 | mobile-settings、mobile-apps | 检查 8 组设置的字体和横向滑动、应用图标和搜索结果 |
 | 桌面文本侧栏和全屏、安卓文本预览 | text-preview、text-preview-fullscreen | 覆盖 JSON 树、源码、切换到第二段、滚到末行、退出全屏和返回目录。HTML 的隔离框架继续沿用安全沙箱 |
 | 安卓工具 | mobile-trash、mobile-remote、mobile-providers、mobile-usage、mobile-server、mobile-nearby | 验证回收站选中与返回、网络位置菜单、缺少凭据、外置存储入口、分析进度、文件服务密码遮罩和附近互传入口。测试使用模拟数据，无对外监听 |
@@ -41,6 +43,8 @@
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
+
+桌面 PDF 侧栏使用 `preview.pdf.*` 操作，独立窗口继续使用 `pdf.reader.*`。侧栏的工具栏可以打开独立阅读窗口。瀑布流支持 `media.waterfall.viewer`、`media.waterfall.video.state` 和 `media.waterfall.video.control`。只绘制已展开的查看器，关闭后恢复缩略图。视频仍由系统媒体组件解码，不支持的编码可选独立播放器或系统应用。
 
 PDF 加载时页面和模块工作线程分别运行 pdf-compat.mjs，为缺少 Promise.withResolvers、Promise.try、AbortSignal.any 或 ArrayBuffer.transferToFixedLength 的旧内核添加兼容实现。用 `node scripts/testing/pdf-reader-browser-check.mjs --legacy --native` 在两个环境中移除这些接口。除了检查页数、中文和搜索，还会读取测试 PDF 标题色块的像素。工作线程可能忽略字体错误并交出空白图像，单凭渲染完成事件不能判定成功。
 

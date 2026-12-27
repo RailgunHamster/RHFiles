@@ -259,6 +259,7 @@ function setInspectorMode(mode, persistPreviewPreference = false) {
 
   if (wasMode === 'preview' && next !== 'preview') {
     window.RHPreviewMedia?.dispose();
+    window.RHPreviewPdf?.dispose();
     _previewRequestToken++;
     dispose3DPreview();
   }
@@ -303,6 +304,7 @@ function togglePreviewFullscreen(force) {
   if (shouldOpen && !G.previewOn) setPreviewPaneVisible(true);
   document.body.classList.toggle('preview-fullscreen-active', shouldOpen);
   pane.classList.toggle('fullscreen-preview', shouldOpen);
+  window.RHPreviewPdf?.fullscreen(shouldOpen);
   const button = document.getElementById('preview-fullscreen');
   if (button) {
     const label = t(shouldOpen ? 'preview.exitFullscreen' : 'preview.fullscreen');
@@ -440,6 +442,7 @@ async function updatePreviewForSelection() {
   _jsonPreview = null;
   _htmlPreview = null;
   window.RHPreviewMedia?.dispose();
+  window.RHPreviewPdf?.dispose();
   dispose3DPreview();
   const isRight = G.lastActivePane === 'right';
   const sel = getSelectedPaths(isRight);
@@ -526,38 +529,7 @@ async function updatePreviewForSelection() {
     return;
   }
   if (is_pdf) {
-    const src = convertFileSrc(file.path);
-    const previewContent = document.getElementById("preview-content");
-    const openBtn = document.createElement("button");
-    openBtn.className = "dialog-btn";
-    openBtn.style.marginTop = "8px";
-    openBtn.textContent = t('btn.openPdf');
-    RHFilesUI.listen(openBtn,"click", () => call('open_file', { path: file.path }),undefined,"src.js.pane.updatePreviewForSelection.0ea8088fba4a");
-    const container = document.createElement("div");
-    container.style.cssText = "text-align:center;padding:12px;";
-    container.innerHTML = `<div style="font-size:36px;color:#d32f2f">&#128196;</div>
-      <div style="margin-top:4px;font-size:14px;color:var(--text-2)">${esc(file.name)}</div>
-      <div style="margin-top:2px;color:var(--text-4)">${fmtSize(file.size)}</div>`;
-    container.appendChild(openBtn);
-    // The viewer is mounted straight away, but only after the information above
-    // has painted: creating it starts a PDF viewer inside this same renderer, and
-    // large or scanned documents make that expensive. Deferring keeps the click,
-    // the selection and the panel update responsive while the viewer loads in the
-    // background, instead of freezing the UI inside the selection handler.
-    const mountViewer = () => {
-      if (!previewRequestIsCurrent(requestToken, file.path, isRight)) return;
-      const frame = document.createElement('iframe');
-      frame.src = src;
-      frame.style.cssText = "width:100%;height:280px;border:1px solid var(--border);margin-top:8px;border-radius:4px;";
-      container.appendChild(frame);
-    };
-    previewContent.innerHTML = "";
-    previewContent.appendChild(container);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => setTimeout(mountViewer, 0));
-    } else {
-      setTimeout(mountViewer, 0);
-    }
+    RHPreviewPdf.mount(file,()=>previewRequestIsCurrent(requestToken,file.path,isRight));
     return;
   }
   if (is_audio || is_video) {

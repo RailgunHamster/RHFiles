@@ -51,6 +51,7 @@
   api.provideState('application',()=>({platform:IS_MAC?'macos':'windows',ready:G.startupReady===true,window:G.windowLabel,dualPane:!!G.dualOn,activePane:G.lastActivePane,tabs:G.tabs.map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true})),rightTabs:(G.rpTabs||[]).map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true}))}));
   register('navigation.open',object({path:string,pane},['path']),async p=>{const t=focus(p.pane);const ok=typeof RHFilesDevicePaths!=='undefined'&&RHFilesDevicePaths.isAddress(p.path)?await navigateAddressInput(p.path,t.right):await(t.right?rpNavigateTo(p.path):navigateTo(p.path));if(ok===false)reject('NAVIGATION_FAILED','The requested location could not be opened');return state(p.pane);});
   register('navigation.state',object({pane}),p=>state(p.pane),'read');
+  window.RHPreviewPdf?.register(api);
   register('preview.media.state',object(),()=>RHPreviewMedia.state(),'read');
   register('preview.media.control',object({
     command:{type:'string',enum:['play','pause','seek','volume','mute','rate','fullscreen','pip','open']},
@@ -78,6 +79,14 @@
   register('tabs.reorder',object({tabId:integer,beforeTabId:integer,pane,after:boolean},['tabId','beforeTabId']),p=>{const t=tab(p);if(!t.tabs.some(e=>e.id===p.beforeTabId))reject('TAB_NOT_FOUND','Drop target tab does not exist');const changed=reorderTabsByDrop(t.tabs,p.tabId,p.beforeTabId,!!p.after);t.right?renderRightTabs():renderTabs();saveTabState();return {changed};});
   register('view.layout',object({layout:{type:'string',enum:['details','cards','thumbnails','columns']},pane},['layout']),p=>{focus(p.pane);setLayout(p.layout);return {layout:G.layout};});
   register('media.waterfall.open',object({path:string,mediaType:{type:'string',enum:['all','image','video']},sort:{type:'string',enum:['modifiedDesc','modifiedAsc','createdDesc','nameAsc','folderAsc','sizeDesc','shuffle']},density:{type:'string',enum:['large','roomy','standard','dense']},query:{type:'string',maxLength:1024},folder:{type:'string',maxLength:4096},showCaptions:boolean}),p=>openMediaWaterfall(p.path,p),'ui','Open the recursive media waterfall preview for a local folder tree');
+  register('media.waterfall.viewer',object({
+    action:{type:'string',enum:['open','close','next','previous']},index:integer
+  },['action']),p=>mediaWaterfallView(p.action,p.index));
+  register('media.waterfall.video.state',object(),()=>RHPreviewMedia.waterfall.state(),'read');
+  register('media.waterfall.video.control',object({
+    command:{type:'string',enum:['play','pause','toggle','seek','volume','mute','rate','fullscreen','pip','open']},
+    value:{type:'number'}
+  },['command']),p=>RHPreviewMedia.waterfall.control(p.command,p.value));
   register('media.waterfall.close',object(),()=>closeMediaWaterfall(),'ui','Close the media waterfall preview');
   register('media.waterfall.state',object(),()=>mediaWaterfallState(),'read','Read the current media waterfall preview state');
   register('media.waterfall.setOptions',object({mediaType:{type:'string',enum:['all','image','video']},sort:{type:'string',enum:['modifiedDesc','modifiedAsc','createdDesc','nameAsc','folderAsc','sizeDesc','shuffle']},density:{type:'string',enum:['large','roomy','standard','dense']},query:{type:'string',maxLength:1024},folder:{type:'string',maxLength:4096},showCaptions:boolean}),p=>setMediaWaterfallOptions(p),'ui','Update media waterfall filters, sort order, or density');
