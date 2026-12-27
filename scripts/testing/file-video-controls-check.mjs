@@ -1,5 +1,17 @@
 import path from 'node:path';import assert from 'node:assert/strict';import {browserFixture} from '../../android/web/tests/browser-fixture.mjs';
+import {runProtocol} from './workspace-protocol.mjs';
 const fixture=await browserFixture(path.resolve('src')),context=await fixture.browser.newContext({viewport:{width:1100,height:800}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+const renderer=process.argv.includes('--native')?runProtocol():null;
+if(renderer){
+ await renderer.bind(page);
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'platform',{value:'Win32',configurable:true});
+  window.__TAURI_INTERNALS__={invoke:(cmd,args)=>{
+   if(args?.frame?.model?.presentation)window.fixturePlayer=args.frame.model.presentation;
+   return window.workspaceTestInvoke(cmd,args);
+  }};
+ });
+}
 await context.addInitScript(()=>{
  const s=window.qa={generation:1,selection:1,index:0,kind:'video',mode:'paged',entries:[{path:'D:\\a.mp4',name:'a.mp4'},{path:'D:\\b.mp4',name:'b.mp4'}],fullscreen:false,calls:[],events:{},volumeWait:[],blockVolume:false,seekWait:[],blockSeek:false};
  s.video={opened:true,inputId:1,volume:50,state:3,positionMs:20000,durationMs:120000,renderedFrames:10,rate:1};localStorage.setItem('rhfiles-settings',JSON.stringify({videoSeekSeconds:5}));
@@ -37,6 +49,11 @@ await context.addInitScript(()=>{
 const call=(name,args={})=>page.evaluate(({name,args})=>RHFilesAPI.invoke('media.viewer.'+name,args),{name,args});let checks=0;const check=(value,label)=>{assert.ok(value,label);console.log('ok '+(++checks)+' - '+label);};
 try{
  await page.goto(fixture.url+'/file-viewer.html');await page.waitForFunction(()=>RHFilesAPI.snapshot().state.application?.ready&&qa.bounds);
+ if(renderer){
+  await page.waitForFunction(()=>RHWorkspace.state().panels.includes('video-viewer')&&fixturePlayer.draw.some(d=>d.Text?.[3]?.includes('a.mp4')));
+  await renderer.capture('fixture-video-controls');
+  check(await page.evaluate(()=>RHWorkspace.active()&&document.getElementById('rh-workspace-input').hidden),'native controls preserve pointer delivery');
+ }
  const viewport=page.locator('#viewport');await viewport.focus();await page.keyboard.press('ArrowUp');await page.waitForFunction(()=>qa.video.volume===55);check((await call('state')).index===0,'ArrowUp raises volume without changing file');await page.keyboard.press('ArrowDown');await page.waitForFunction(()=>qa.video.volume===50);check(await page.locator('#video-volume-value').textContent()==='50%','ArrowDown lowers volume and shows percentage');
  await viewport.dispatchEvent('wheel',{deltaY:100});await page.waitForFunction(()=>qa.index===1);await page.waitForFunction(()=>RHFilesAPI.invoke('media.viewer.state').then(s=>s.index===1&&s.video?.opened&&s.video.inputId===qa.video.inputId));check((await call('state')).video.volume===50,'wheel down switches to next video without changing volume');await page.waitForTimeout(220);await viewport.dispatchEvent('wheel',{deltaY:-100});await page.waitForFunction(()=>qa.index===0);await page.waitForFunction(()=>RHFilesAPI.invoke('media.viewer.state').then(s=>s.index===0&&s.video?.opened&&s.video.inputId===qa.video.inputId));check((await call('state')).video.volume===50,'wheel up switches back to previous video');
  await page.locator('#volume').evaluate(n=>{n.value='37';n.dispatchEvent(new Event('input',{bubbles:true}));});await page.waitForFunction(()=>qa.video.volume===37);check(true,'input changes native volume before pointer release/change');
@@ -84,4 +101,4 @@ try{
  check(true,'the focused progress control still seeks with the keyboard');
  await page.locator('#volume').focus();await page.keyboard.press('f');await page.waitForFunction(()=>qa.fullscreen&&document.body.classList.contains('video-fullscreen'));check(await viewport.evaluate(n=>n.getBoundingClientRect().width===innerWidth&&n.getBoundingClientRect().height===innerHeight),'F enters a full video viewport even after editing volume');await page.mouse.move(500,400);await page.waitForFunction(()=>qa.bounds.clipTop>0&&qa.bounds.clipBottom>0);check(true,'visible controls get native surface cutouts without resizing video');await page.waitForFunction(()=>!document.body.classList.contains('video-controls-visible'),{},{timeout:5000});await page.waitForFunction(()=>qa.bounds.clipTop===0&&qa.bounds.clipBottom===0);check(true,'controls hide and video uses the entire native surface');await page.keyboard.press('F');await page.waitForFunction(()=>!qa.fullscreen);check(!await page.locator('body').evaluate(n=>n.classList.contains('video-fullscreen')),'uppercase F exits fullscreen');await page.keyboard.press('f');await page.keyboard.press('Escape');await page.waitForFunction(()=>!qa.fullscreen);check(!await page.evaluate(()=>qa.calls.some(c=>c.action==='close')),'Escape leaves fullscreen without closing the viewer');
  check(errors.length===0,'no uncaught errors: '+errors.join('; '));console.log('PASS '+checks+' file-video control checks');
-}finally{await fixture.close();}
+}finally{await renderer?.close();await fixture.close();}

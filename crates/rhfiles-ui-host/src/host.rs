@@ -126,7 +126,17 @@ impl Session {
                 return Err("Window was closed".into());
             }
             v.gpu.present(paint)?;
-            if !v.shown || v.size != size {
+            let reposition = !v.shown || v.size != size;
+            // The same file-viewer HWND switches between photos and video.
+            // Raise photos immediately even if the old decoder is still retiring.
+            #[cfg(windows)]
+            let reposition = {
+                let video = output.panels.iter().any(|kind| kind == "video-viewer");
+                let changed = video != v.target.video;
+                v.target.video = video;
+                reposition || changed
+            };
+            if reposition {
                 v.target.visible(window, true)?;
                 v.shown = true;
                 v.size = size;

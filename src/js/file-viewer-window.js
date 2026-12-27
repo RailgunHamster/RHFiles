@@ -510,6 +510,9 @@
   const resize=new ResizeObserver(()=>{if(focused)paintFocus();if(state?.kind==='image')images();else void bounds().catch(error);});resize.observe($('viewport'));
   window.__TAURI__.event.listen('op-progress',({payload:p})=>{if(saveTask&&p?.operationId===saveTask.id&&!['complete','failed','cancelled'].includes(saveTask.status)){Object.assign(saveTask,{status:'running',percentage:p.percentage??0,speed:p.speed??0,bytesTransferred:p.bytesTransferred??0,totalBytes:p.totalBytes??0});paintSave();}}).catch(error);
   window.__TAURI__.event.listen('file-viewer-video',({payload})=>{if(payload.generation===state?.generation&&payload.selection===state.selection)wakeVideo();}).catch(error);
-  window.RHWorkspaceDocuments?.mountViewer(()=>state?.kind==='image');
+  // Windows owns a separate, clipped video surface. Only its controls are
+  // drawn into the workspace. The macOS player is embedded in the HTML track.
+  const nativeVideo=()=>state?.kind==='video'&&!macPlayback&&/^Win/i.test(navigator.platform);
+  window.RHWorkspaceDocuments?.mountViewer(()=>state?.kind==='image'||nativeVideo(),nativeVideo);
   window.__TAURI__.event.listen('file-viewer-changed',()=>refresh().catch(error)).catch(error);void refresh().catch(error);
 })();

@@ -12,6 +12,7 @@ use windows_sys::Win32::{
 pub(super) struct Target {
     handle: isize,
     parent: isize,
+    pub(super) video: bool,
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
@@ -73,6 +74,7 @@ pub(super) fn attach<R: Runtime>(window: &WebviewWindow<R>) -> Result<Target, St
             Ok(Target {
                 handle: handle as isize,
                 parent: parent as isize,
+                video: false,
             })
         }
     })
@@ -93,6 +95,7 @@ impl Target {
     ) -> Result<(), String> {
         let hwnd = self.handle;
         let parent = self.parent;
+        let file_viewer = self.video && window.label() == "window-file-viewer";
         on_ui(window, move |_| unsafe {
             if GetParent(hwnd as HWND) as isize != parent {
                 return Err("Workspace parent disappeared".into());
@@ -107,9 +110,37 @@ impl Target {
                 } else {
                     SWP_HIDEWINDOW | SWP_NOZORDER
                 };
+            // The file player owns a clipped, click-through child HWND. A
+            // resize or the first workspace frame must not put our opaque
+            // swapchain over it. Keep the player above the chrome and the
+            // chrome above WebView2. Both children are owned by this UI thread.
+            let mut after = HWND_TOP;
+            if show && file_viewer {
+                let class: Vec<u16> = "RHFilesNativeVideoSurface\0".encode_utf16().collect();
+                let video = FindWindowExW(parent as HWND, null_mut(), class.as_ptr(), null());
+                if !video.is_null()
+                    && GetWindowLongPtrW(video, GWL_STYLE) as u32 & WS_VISIBLE != 0
+                    && GetWindowThreadProcessId(video, null_mut())
+                        == GetWindowThreadProcessId(hwnd as HWND, null_mut())
+                {
+                    if SetWindowPos(
+                        video,
+                        HWND_TOP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    ) == 0
+                    {
+                        return Err(std::io::Error::last_os_error().to_string());
+                    }
+                    after = video;
+                }
+            }
             if SetWindowPos(
                 hwnd as HWND,
-                HWND_TOP,
+                after,
                 0,
                 0,
                 bounds.right,

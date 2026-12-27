@@ -533,15 +533,17 @@
     const adapter={
       blocked:()=>enabled()?'':'video',
       snapshot(){
-        const dark=kind==='image-viewer'||document.documentElement.dataset.theme==='dark';
-        const background=kind==='image-viewer'?'#090b0e':dark?'#1c2026':'#f8fafd';
-        return snapshot({kind,node:document.body,dark,background});
+        const name=typeof kind==='function'?kind():kind;
+        const viewer=name==='image-viewer'||name==='video-viewer';
+        const dark=viewer||document.documentElement.dataset.theme==='dark';
+        const background=viewer?'#090b0e':dark?'#1c2026':'#f8fafd';
+        return snapshot({kind:name,node:document.body,dark,background});
       },
       install(api){api.observe(document.body);observe(document,api.invalidate,enabled);root.RHWorkspaceRuntime.register(api);},
-      report(reason){console.warn('['+kind+']',reason);}
+      report(reason){console.warn('['+(typeof kind==='function'?kind():kind)+']',reason);}
     };
     root.RHWorkspaceRuntime.create(adapter);
   }
-  const mountViewer=enabled=>mountWindow('image-viewer',enabled);
+  const mountViewer=(enabled,video=()=>false)=>mountWindow(()=>video()?'video-viewer':'image-viewer',enabled);
   root.RHWorkspaceDocuments={snapshot,overlay,forget,stopAnimation,mountViewer,mountWindow,observe,visible,oriented,imageBox,photo};
 })(window);

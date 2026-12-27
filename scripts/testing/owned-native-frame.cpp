@@ -61,6 +61,16 @@ static BOOL CALLBACK top_window(HWND window,LPARAM data){
   return TRUE;
 }
 static void owned_surface(HWND window,DWORD pid){DWORD process=0;GetWindowThreadProcessId(window,&process);wchar_t name[128]{};GetClassNameW(window,name,128);require(process==pid&&IsWindowVisible(window)&&std::wcscmp(name,L"RHFilesNativeVideoSurface")==0,"Owned video surface changed");}
+// PrintWindow can read a fully occluded surface. Check the Z order of the
+// two visible, owned children independently of the captured player pixels.
+static bool above_workspace(HWND window,DWORD pid){
+  HWND parent=GetParent(window);
+  if(!parent)return false;
+  HWND workspace=FindWindowExW(parent,nullptr,L"RHFiles.EguiWorkspace.v1",nullptr);
+  DWORD process=0;
+  if(!workspace||!GetWindowThreadProcessId(workspace,&process)||process!=pid||!IsWindowVisible(workspace))return false;
+  return GetWindow(window,GW_HWNDNEXT)==workspace;
+}
 static BYTE presentation_alpha(HWND window){
   require((GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_LAYERED)!=0,"Owned presentation is not a layered surface");
   COLORREF color{};BYTE alpha{};DWORD flags{};
@@ -278,7 +288,7 @@ int wmain(int argc,wchar_t** argv){
     if(presentation||library_player)require(presentation_alpha(window)==alpha,"Owned presentation opacity changed during capture");
     BITMAPFILEHEADER header{};header.bfType=0x4d42;header.bfOffBits=54;header.bfSize=54+DWORD(width*height*4);
     {Handle file(CreateFileW(output.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));require(file.value!=INVALID_HANDLE_VALUE,"Owned output must be new");made_file=true;write_all(file.value,&header,14);write_all(file.value,&info.bmiHeader,40);write_all(file.value,bits,DWORD(width*height*4));}
-    std::printf("{\"protocol\":1,\"scope\":\"%s\",\"canvas\":\"client\",\"pid\":%lu,\"width\":%d,\"height\":%d,\"alpha\":%u}\n",main_client?"owned-sibling-main":library_player?"owned-sibling-library-player":presentation?"owned-sibling-presentation":"owned-sibling-client",static_cast<unsigned long>(pid),width,height,unsigned(alpha));
+    std::printf("{\"protocol\":1,\"scope\":\"%s\",\"canvas\":\"client\",\"pid\":%lu,\"width\":%d,\"height\":%d,\"alpha\":%u,\"aboveWorkspace\":%s}\n",main_client?"owned-sibling-main":library_player?"owned-sibling-library-player":presentation?"owned-sibling-presentation":"owned-sibling-client",static_cast<unsigned long>(pid),width,height,unsigned(alpha),!main_client&&above_workspace(window,pid)?"true":"false");
     return 0;
   }catch(const std::exception& error){if(made_file)DeleteFileW(output.c_str());std::fprintf(stderr,"Owned frame: %s\n",error.what());return 1;}
 }
