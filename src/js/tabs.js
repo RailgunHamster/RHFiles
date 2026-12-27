@@ -924,7 +924,8 @@ RHFilesUI.listen(document,'drop', () => {
 
 let _previewFetchToken = 0;
 
-async function showTabPreview(tabEl) {
+async function showTabPreview(tabEl, anchor) {
+  const token = ++_previewFetchToken;
   const tabId = parseInt(tabEl.dataset.tabId);
   const isRight = tabEl.dataset.pane === 'right';
   const tabs = isRight ? (G.rpTabs || []) : G.tabs;
@@ -940,14 +941,15 @@ async function showTabPreview(tabEl) {
     document.body.appendChild(_previewEl);
   }
 
+  const path = tab.path;
   let entries = tab.entries || [];
   // Background tabs are loaded lazily, so an unvisited tab has no entries yet.
   // Fetch them for the preview instead of reporting an empty folder.
-  if (!entries.length && tab.path && tab.path !== 'home://' && !(typeof isRecyclePath==='function'&&isRecyclePath(tab.path))) {
-    const token = ++_previewFetchToken;
+  if (!entries.length && !tab._loaded && tab.path && tab.path !== 'home://' && !(typeof isRecyclePath==='function'&&isRecyclePath(tab.path))) {
     try {
       const listed = await listPathEntries(tab.path, '');
-      if (token !== _previewFetchToken || !tabEl.isConnected) return;
+      if (token !== _previewFetchToken || !tabEl.isConnected || tab.path !== path ||
+          !(isRight ? G.rpTabs : G.tabs)?.includes(tab)) return;
       entries = listed || [];
     } catch (error) {
       return;
@@ -966,13 +968,21 @@ async function showTabPreview(tabEl) {
       `<div class="tab-preview-item${e.is_dir ? ' dir' : ''}">${e.is_dir ? '📁 ' : ''}${esc(e.name)}</div>`
     ).join("")}${entries.length > maxShow ? `<div class="tab-preview-more">${t('nav.moreTabs', {count: entries.length - maxShow})}</div>` : ''}</div>`;
 
-  const rect = tabEl.getBoundingClientRect();
-  _previewEl.style.top = (rect.bottom + 4) + "px";
-  _previewEl.style.left = Math.min(rect.left, window.innerWidth - 296) + "px";
+  const title=_previewEl.querySelector?.('.tab-preview-path');
+  if(title)title.scrollTop=title.scrollHeight;
+  const rect = anchor || tabEl.getBoundingClientRect();
+  let top=rect.bottom+4;
+  if (anchor && top+_previewEl.offsetHeight>window.innerHeight) {
+    top=Math.max(0,rect.top-_previewEl.offsetHeight-4);
+  }
+  _previewEl.style.top=top+'px';
+  _previewEl.style.left=Math.max(0,Math.min(rect.left,window.innerWidth-296))+'px';
   _previewEl.classList.add("visible");
+  return {folders:dirCount,files:fileCount,items:shown.map(e=>({name:e.name,folder:!!e.is_dir}))};
 }
 
 function hideTabPreview() {
+  ++_previewFetchToken;
   if (_previewTimer) {
     clearTimeout(_previewTimer);
     _previewTimer = null;
@@ -988,10 +998,18 @@ function revealBreadcrumbTail(bc) {
 
 function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
   const bc = document.getElementById(bcId || "breadcrumb");
+  if (typeof hideDropdown==='function') hideDropdown(dropdownId || 'bc-dropdown');
+  const appendSeparator=(parent)=>{
+    const sep=document.createElement('span');
+    sep.className='bc-sep';sep.dataset.path=parent;sep.textContent='›';
+    RHFilesUI.listen(sep,'click',e=>{e.stopPropagation();showBcDropdown(parent,sep,dropdownId,isRight);},undefined,'navigation.breadcrumb.menu');
+    bc.append(sep);
+  };
   if(typeof isDevicePath==='function'&&isDevicePath(path)){
     const location=RHFilesDevicePaths.parse(path);bc.replaceChildren();
     const parts=[deviceBrowser.name(location.group,location.peer),...location.parts];
     parts.forEach((label,index)=>{const item=document.createElement('span');item.className='bc-item';item.textContent=label;item.dataset.apiAction='devices.open';
+      if(index)appendSeparator(RHFilesDevicePaths.make(location.group,location.peer,'/'+location.parts.slice(0,index-1).join('/')));
       const destination='/'+location.parts.slice(0,index).join('/');
       RHFilesUI.listen(item,'click',()=>RHFilesAPI.invoke('devices.open',{group:location.group,peer:location.peer,path:destination,pane:isRight?'right':'left'}).catch(error=>showNotice(String(error))),undefined,'devices.breadcrumb.'+index);bc.append(item);});
     const spacer=document.createElement('span');spacer.className='breadcrumb-spacer';RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'devices.breadcrumb.edit');bc.append(spacer);
@@ -1017,6 +1035,7 @@ function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
     let current = url.protocol + '//' + url.host + '/';
     const segments = [url.host, ...url.pathname.split('/').filter(Boolean)];
     segments.forEach((segment, index) => {
+      if(index)appendSeparator(current);
       if (index) current = current.replace(/\/$/, '') + '/' + segment;
       const destination = current;
       const item = document.createElement('span');
@@ -1025,6 +1044,7 @@ function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
       RHFilesUI.assign(item,"click",() => isRight ? rpNavigateTo(destination) : navigateTo(destination),"src.js.tabs.renderBreadcrumb.d5c6c81cce64");
       bc.appendChild(item);
     });
+    revealBreadcrumbTail(bc);
     return;
   }
   if (path === "home://") {
@@ -1085,30 +1105,119 @@ function renderBreadcrumb(path, bcId, dropdownId, inputId, isRight) {
   revealBreadcrumbTail(bc);
 }
 
-async function showBcDropdown(parentPath, sepEl, dropdownId, isRight) {
-  const dropdown = document.getElementById(dropdownId || "bc-dropdown");
-  const wasOpen = dropdown.classList.contains("show");
-  hideDropdown(dropdownId);
-  if (wasOpen && dropdown._lastPath === parentPath) return;
-  try {
-    const entries = await listPathEntries(parentPath, "");
-    const dirs = entries.filter(e => e.is_dir && entryVisible(e));
-    if (!dirs.length) return;
-    dropdown.innerHTML = dirs.map(d =>
-      `<div class="bc-dropdown-item" data-path="${esc(d.path)}">${esc(d.name)}</div>`
-    ).join("");
-    dropdown.querySelectorAll(".bc-dropdown-item").forEach(el => {
-      RHFilesUI.listen(el,"click", () => { hideDropdown(dropdownId); if (isRight) rpNavigateTo(el.dataset.path); else navigateTo(el.dataset.path); },undefined,"src.js.tabs.showBcDropdown.73d98c22b5d6");
-    });
-    dropdown.classList.add("show");
-    dropdown._lastPath = parentPath;
-    setTimeout(() => RHFilesUI.listen(document,"click", () => hideDropdown(dropdownId), { once: true },"src.js.tabs.showBcDropdown.c606b76ba4e8"), 50);
-  } catch (e) {}
+// One dropdown belongs to one separator and one pane. Never navigate by
+// looking up the current row index after an asynchronous enumeration.
+let _bcMenu = null;
+function hideDropdown(dropdownId) {
+  const menu = _bcMenu;
+  if (!menu || (dropdownId && menu.dropdown.id !== dropdownId)) return;
+  _bcMenu = null;
+  menu.dropdown.classList.remove('show', 'workspace-bc-menu');
+  menu.dropdown.replaceChildren();
+  for (const key of ['left','top','width','maxHeight']) menu.dropdown.style[key] = '';
 }
 
-function hideDropdown(dropdownId) {
-  const dropdown = document.getElementById(dropdownId || "bc-dropdown");
-  if (dropdown) dropdown.classList.remove("show");
+function chooseBcDirectory(menu, path) {
+  if (!menu || _bcMenu !== menu || !menu.current() || !menu.dirs.some(d => d.path === path)) return false;
+  hideDropdown();
+  return menu.right ? rpNavigateTo(path) : navigateTo(path);
+}
+
+// Install once. Global event handlers must never retain the last directory
+// listing after dismissal (a remote share may contain thousands of rows).
+let _bcEventsInstalled = false;
+function bindBcMenus() {
+  if (_bcEventsInstalled) return;
+  _bcEventsInstalled = true;
+  const on=(node,event,fn,options)=>RHFilesUI.listen(node,event,fn,options,'navigation.breadcrumb.'+event);
+  on(document,'pointerdown',event=>{
+    const menu=_bcMenu;
+    if(!menu||menu.dropdown.contains(event.target)||menu.sep.contains(event.target))return;
+    const r=menu.trigger;
+    if(r&&event.clientX>=r.x&&event.clientX<r.x+r.w&&event.clientY>=r.y&&event.clientY<r.y+r.h)return;
+    hideDropdown();
+  },{capture:true});
+  on(document,'keydown',event=>{
+    if(!_bcMenu||event.key!=='Escape')return;
+    event.preventDefault();event.stopImmediatePropagation();hideDropdown();
+  },{capture:true});
+  on(document,'wheel',event=>{
+    if(_bcMenu&&!_bcMenu.dropdown.contains(event.target))hideDropdown();
+  },{capture:true,passive:true});
+  for(const id of ['bc-dropdown','right-bc-dropdown']){
+    const dropdown=document.getElementById(id);
+    if(!dropdown)continue;
+    on(dropdown,'click',event=>{
+      const item=event.target.closest('.bc-dropdown-item');
+      if(item&&dropdown.contains(item)&&_bcMenu?.dropdown===dropdown)chooseBcDirectory(_bcMenu,item.dataset.path);
+    });
+    on(dropdown,'scroll',()=>{if(_bcMenu?.dropdown===dropdown)_bcMenu.draw?.();},{passive:true});
+  }
+  on(window,'resize',()=>hideDropdown());
+  on(window,'blur',()=>hideDropdown());
+}
+
+async function showBcDropdown(parentPath, sepEl, dropdownId, isRight, anchor) {
+  const dropdown = document.getElementById(dropdownId || 'bc-dropdown');
+  const toggle = _bcMenu?.sep === sepEl;
+  hideDropdown();
+  if (toggle || !sepEl.isConnected) return;
+  hideTabPreview();
+  const tab = isRight ? G.rp : getTab();
+  const path = tab?.path;
+  bindBcMenus();
+  const menu = _bcMenu = {dropdown,sep:sepEl,right:!!isRight,dirs:[],
+    current:()=>_bcMenu===menu && sepEl.isConnected && (isRight ? G.dualOn && G.rp : getTab())===tab && tab?.path===path};
+  try {
+    const [entries, placement] = await Promise.all([listPathEntries(parentPath, ''),anchor]);
+    if (!menu.current() || (anchor && !placement)) {
+      if (_bcMenu===menu) hideDropdown();
+      return;
+    }
+    const dirs = menu.dirs = entries.filter(e=>e.is_dir && entryVisible(e));
+    if (!dirs.length) {hideDropdown();return {count:0,items:[]};}
+    if (placement) {
+      const {bar,trigger}=placement;
+      menu.trigger=trigger;
+      dropdown.classList.add('workspace-bc-menu');
+      const height=Math.min(220,dirs.length*28+2);
+      const below=bar.y+bar.h+4;
+      const top=below+height>innerHeight && bar.y>innerHeight-below ? Math.max(0,bar.y-height-4) : below;
+      Object.assign(dropdown.style,{left:bar.x+'px',top:top+'px',width:bar.w+'px',maxHeight:Math.min(height,innerHeight-top)+'px'});
+    }
+    // Keep native text measurement and the number of live controls bounded
+    // even for a directory with thousands of siblings.
+    const list = document.createElement('div');
+    list.className='bc-dropdown-list';
+    list.style.height=dirs.length*28+'px';
+    dropdown.replaceChildren(list);
+    let first=-1;
+    const draw=()=>{
+      const from=Math.max(0,Math.floor(dropdown.scrollTop/28)-4);
+      if (first===from)return;
+      first=from;
+      const rows=document.createDocumentFragment();
+      for(let i=from;i<Math.min(dirs.length,from+18);i++){
+        const el=document.createElement('div');
+        el.className='bc-dropdown-item';
+        el.dataset.path=dirs[i].path;el.textContent=dirs[i].name;
+        el.style.top=i*28+'px';
+        rows.append(el);
+      }
+      list.replaceChildren(rows);
+    };
+    menu.draw=draw;
+    dropdown.classList.add('show');
+    dropdown.scrollTop=0;
+    draw();
+    return {count:dirs.length,items:dirs.slice(0,100).map(d=>({name:d.name,path:d.path}))};
+  } catch (e) {
+    if (_bcMenu===menu) {
+      const live=menu.current();
+      hideDropdown();
+      if (live)showNotice(String(e.message||e));
+    }
+  }
 }
 
 function splitAddressQuery(query) {

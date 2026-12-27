@@ -25,9 +25,9 @@
 
 .tab-preview { position:fixed; z-index:9999; background:var(--bg-card); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 32px var(--shadow); padding:12px; width:280px; pointer-events:none; opacity:0; transition:opacity .15s; font-size:12px; }
 .tab-preview.visible { opacity:1; pointer-events:auto; }
-.tab-preview-path { color:var(--text-2); word-break:break-all; margin-bottom:6px; font-weight:500; }
+.tab-preview-path { max-height:18vh; overflow:hidden; color:var(--text-2); word-break:break-all; margin-bottom:6px; font-weight:500; }
 .tab-preview-meta { color:var(--text-4); font-size:11px; margin-bottom:8px; }
-.tab-preview-list { max-height:180px; overflow:hidden; }
+.tab-preview-list { max-height:55vh; overflow:hidden; }
 .tab-preview-item { padding:2px 0; color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tab-preview-item.dir { color:var(--accent); }
 .tab-preview-more { color:var(--text-4); font-style:italic; padding:2px 0; }
@@ -57,7 +57,9 @@
 .address-favorite:disabled { opacity:.35; pointer-events:none; }
 .bc-dropdown { position:absolute; top:100%; left:0; right:0; max-height:220px; overflow-y:auto; background:var(--bg-card); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px var(--shadow); z-index:100; margin-top:4px; display:none; }
 .bc-dropdown.show { display:block; }
-.bc-dropdown-item { padding:5px 12px; font-size:12px; color:var(--text-2); cursor:default; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bc-dropdown.workspace-bc-menu { position:fixed; right:auto; margin:0; box-sizing:border-box; }
+.bc-dropdown-list { position:relative; }
+.bc-dropdown-item { position:absolute; left:0; right:0; height:28px; line-height:18px; box-sizing:border-box; padding:5px 12px; font-size:12px; color:var(--text-2); cursor:default; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bc-dropdown-item:hover { background:var(--select-bg); color:var(--text); }
 .address-suggest { position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:260px; overflow-y:auto; background:var(--bg-card); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px var(--shadow); z-index:120; padding:4px; }
 .address-suggest[hidden] { display:none; }

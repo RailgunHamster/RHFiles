@@ -37,6 +37,7 @@
 | 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
 | 桌面标签 | ui-desktop | workspace-tabs-check.mjs 用同一批路径对照原标签宽度、换行和固定状态，读取 GPU 画面末尾像素，检查跨行拖动和 50 个标签时的溢出菜单 |
 | 桌面搜索和图片结果 | search-editor、search-help、type-search、search-failure、navigation-failure | workspace-search-check.mjs 检查异步响应、左右窗格、错误面板、重试和同名图片的目录标注。workspace-search-window.mjs 在隔离的 Windows 程序创建两个同名 PNG，通过系统输入法组合、递归搜索和实际预览尺寸核对选中的图片 |
+| 桌面标签悬停、路径箭头 | tab-preview、breadcrumb-menu | workspace-navigation-check.mjs 覆盖延迟目录摘要、迟到的响应、长列表滚动、Esc 关闭与脚本调用。workspace-tabs-window.mjs 检查换行后左右两栏独立选择 |
 | 桌面地址栏 | address-editor | workspace-address-check.mjs 验证鼠标和键盘选择、输入框位置、乱序和退出后的建议。navigation.address.edit 和 navigation.address.close 控制输入，navigation.open 可直接跳转 |
 | 桌面回收站 | recycle-filter、file-dialog | workspace-recycle-check.mjs 配合桌面浏览器检查列表滚动、结果分页和错误提示。workspace-recycle-window.mjs 在隔离窗口用生成的本机和只读远程列表测试左右窗格、中文输入法和焦点恢复，不读写系统回收站 |
 | 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |

@@ -44,6 +44,9 @@ fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
         widths.push(w);
         total += w + 12.;
     }
+    // The separator belongs to the parent, even when earlier ancestors
+    // have been clipped. Its existing gap must not shrink the leaf.
+    let mut parent_menu = "";
     for (c, w) in p
         .crumbs
         .iter()
@@ -51,12 +54,20 @@ fn nav(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model, search: bool) {
         .zip(widths.iter().rev())
     {
         if x > inner.x {
+            if !parent_menu.is_empty() {
+                s.hit(rect(x, inner.y, 12., inner.h), parent_menu, 3.);
+            }
             s.icon(rect(x, inner.cy() - 5., 10., 10.), "forward", "dim");
             x += 12.;
         }
         let r = rect(x, inner.y + 2., *w, 26.);
         s.hit(r, &c.id, 5.);
-        s.center(r, &c.title, 12.5, "text");
+        if advance(&c.title, 12.5) + 16. > inner.w {
+            s.text(r, &c.title, 12.5, "text", TAB_PATH, false);
+        } else {
+            s.center(r, &c.title, 12.5, "text");
+        }
+        parent_menu = &c.aux;
         x += w;
     }
     s.end_clip();
@@ -405,7 +416,14 @@ pub fn layout(req: &Request) -> Scene {
     let m = &req.model;
     s.fill(b, "card");
     let height = tabs::draw(&mut s, b, &m.panes[0], 0);
-    nav(&mut s, b.inner(0., height, b.w, 42.), &m.panes[0], 0, m, true);
+    nav(
+        &mut s,
+        b.inner(0., height, b.w, 42.),
+        &m.panes[0],
+        0,
+        m,
+        true,
+    );
     toolbar(&mut s, b.inner(0., height + 42., b.w, 38.), m);
     let side = if m.sidebar_width < 0. {
         0.
@@ -458,6 +476,41 @@ pub fn layout(req: &Request) -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn breadcrumb_menu_stays_between_the_visible_parent_and_child() {
+        let mut p = Pane::default();
+        for name in ["hidden".repeat(50), "Parent".into(), "Leaf".into()] {
+            let mut cmd = Command::new(&name, &name, "");
+            cmd.aux = format!("menu:{name}");
+            p.crumbs.push(cmd);
+        }
+        let mut s = Scene::new();
+        nav(
+            &mut s,
+            rect(0., 0., 560., 42.),
+            &p,
+            1,
+            &Model::default(),
+            true,
+        );
+        s.validate().unwrap();
+        let hits: Vec<_> = s
+            .draw
+            .iter()
+            .filter_map(|op| match op {
+                Paint::Hit(b, id, _) if id.starts_with("menu:") => Some((b, id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 1);
+        let (menu, id) = hits[0];
+        assert_eq!(id, "menu:Parent");
+        for (name, left) in [("Parent", true), ("Leaf", false)] {
+            assert!(s.draw.iter().any(|op| matches!(op, Paint::Hit(b, id, _)
+                if id == name && if left { b.right() <= menu.x } else { menu.right() <= b.x })));
+        }
+    }
+
     #[test]
     fn split_uses_two_independent_slots() {
         let mut r = Request::default();

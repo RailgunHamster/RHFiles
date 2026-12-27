@@ -5,6 +5,7 @@
   const $ = id => document.getElementById(id);
   const { trim, visible, palette } = RHWorkspaceRuntime;
   const browser = desktopWorkspaceBrowser;
+  const navigation = desktopWorkspaceNavigation;
   const query = desktopWorkspaceSearch;
   const preferences = desktopWorkspaceSettings;
   const codes = {
@@ -137,7 +138,7 @@
     const inSettings=!!document.activeElement?.closest('#settings-dialog')&&visible($('settings-dialog'));
     if (!inSettings&&!document.activeElement?.matches('.workspace-recycle-filter')&&editing(document.activeElement)&&!document.activeElement.closest('.preview-player,.pdf-preview-host')&&visible(document.activeElement)) return 'editor';
     if (!inSettings&&!document.activeElement?.closest('#preview-pane,#operation-center,.workspace-recycle-filter') && document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
-    if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest')) return 'dialog';
+    if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#address-suggest,#right-address-suggest')) return 'dialog';
     if (visible($('settings-dialog'))) return preferences.open()||settingsSheet()?'':'settings-editor';
     if (shown('.file-transfer-panel')) return 'transfers';
     if (G.previewOn && !previewLayer() && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
@@ -240,7 +241,7 @@
       search:search.value,searchHint:search.placeholder,notice,overlay:settings?preferences.snapshot(bind):context(bind),preview:preview(bind)
     };
     const imageData=previousImage;
-    const paneFor=a=>/^(?:tab|tabclose|newtab|tablist|address|nav|favorite|file|selection|blank|sort|crumb):/.test(a.id)?Number(a.id.split(':')[1]):a.pane;
+    const paneFor=a=>/^(?:tab|tabclose|newtab|tablist|address|nav|favorite|file|selection|blank|sort|crumb|crumb-menu):/.test(a.id)?Number(a.id.split(':')[1]):a.pane;
     async function activate(a){
       if(a.id!=='search:help'&&query.helpOpen())hideSearchHelp();
       if(settings)return preferences.activate(a,map.get(a.id));
@@ -281,6 +282,10 @@
       if(map.has(a.id)){
         const element=map.get(a.id);
         if(!element.isConnected||element.disabled)return;
+        if(a.id.startsWith('crumb-menu:')){
+          if(a.kind!=='context'&&a.kind!=='middle')return navigation.menu(paneFor(a)===1,Number(a.id.split(':')[2]));
+          return;
+        }
         if(a.id.startsWith('menu:')){
           const child=element.querySelector(':scope > .ctx-submenu');
           if(child){submenu=child;return;}
@@ -309,6 +314,7 @@
     for(const view of scrolls)if(view.id.startsWith('files:'))currentPanes[Number(view.id.split(':')[1])]?.save(view);
   }
   function suspend(scrolls){
+    navigation.reset();
     query.close();
     clearAddressLayout();
     browser.endFilter();
@@ -325,6 +331,7 @@
   }
   let mousePointer=null;
   function pointer(e){
+    navigation.pointer(e);
     if(e.pointerType==='mouse'&&e.type==='pointerdown'&&e.button===0)mousePointer=e.pointerId;
     if((e.type==='pointerup'||e.type==='pointercancel')&&mousePointer===e.pointerId)mousePointer=null;
     return false;
@@ -360,6 +367,7 @@
       if(doc&&!modals.length)return root.RHWorkspaceDocuments.snapshot(doc);
       const sheet=settingsSheet();
       const base=snapshot(scrolls);
+      navigation.layout(base.model);
       if(base.model.overlay&&!modals.length&&!editor)return base;
       if(modals.length||editor)base.model.overlay=null;
       const layers=[];
@@ -377,15 +385,17 @@
       }
       const tasks=$('operation-center');
       if(visible(tasks))add(tasks);
+      const headerLayer=navigation.layer(add);
       if(doc)add(doc.node,doc.background);
       if(sheet||modals.length&&visible($('settings-dialog')))add($('settings-dialog'));
       if(editor&&alignEditor(editor,scrolls))add(editor,'card');
       for(const modal of modals)add(modal,modal.classList.contains('recycle-details')?'#08162b52':'#00000000');
-      const panel=modals.length?'file-dialog':address?'address-editor':filter?'recycle-filter':editor?'rename-editor':sheet?.kind||searchLayer||(visible(tasks)?'operation-center':kind);
+      const panel=modals.length?'file-dialog':headerLayer?headerLayer:address?'address-editor':filter?'recycle-filter':editor?'rename-editor':sheet?.kind||searchLayer||(visible(tasks)?'operation-center':kind);
       if(layers.length)return root.RHWorkspaceDocuments.overlay(base,{kind:panel,layers});
       return base;
     },present,suspend,pointer,key,install(api){
-      root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>documentView()||G.previewOn||visible($('settings-dialog'))||visible($('operation-center'))||nameEditor()||addressInput()||query.active()||browser.filterInput()||dialogStack().length);
+      navigation.install();
+      root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>navigation.active()||documentView()||G.previewOn||visible($('settings-dialog'))||visible($('operation-center'))||nameEditor()||addressInput()||query.active()||browser.filterInput()||dialogStack().length);
       api.observe(document.body);
       for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);
       RHWorkspaceRuntime.register(api);

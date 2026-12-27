@@ -53,6 +53,27 @@
   register('navigation.state',object({pane}),p=>state(p.pane),'read');
   register('navigation.address.edit',object({pane}),p=>{const {right}=focus(p.pane);enterEditMode(right);return {value:document.getElementById(right?'right-path-input':'path-input').value};});
   register('navigation.address.close',object({pane}),p=>{exitEditMode(target(p.pane).right);return {closed:true};});
+  register('navigation.breadcrumb.menu',object({pane,index:integer},['index']),async p=>{
+    const result=await desktopWorkspaceNavigation.menu(target(p.pane).right,p.index);
+    if(!result)reject('MENU_UNAVAILABLE','The requested path menu is no longer available');
+    return result;
+  });
+  function openBreadcrumb(which){
+    const {right}=target(which);
+    if(!_bcMenu?.current()||_bcMenu.right!==right||!_bcMenu.dropdown.classList.contains('show'))
+      reject('MENU_UNAVAILABLE','No directory menu is open in this pane');
+    return _bcMenu;
+  }
+  register('navigation.breadcrumb.items',object({pane,offset:integer}),p=>{
+    const {dirs}=openBreadcrumb(p.pane),offset=p.offset??0;
+    return {count:dirs.length,items:dirs.slice(offset,offset+100).map(d=>({name:d.name,path:d.path}))};
+  },'read');
+  register('navigation.breadcrumb.choose',object({pane,path:string},['path']),async p=>{
+    const menu=openBreadcrumb(p.pane);
+    if(await chooseBcDirectory(menu,p.path)===false)reject('NAVIGATION_FAILED','Select a current directory menu item');
+    return state(menu.right?'right':'left');
+  });
+  register('navigation.breadcrumb.close',object(),()=>{hideDropdown();return {closed:true};});
   const searchState=which=>{
     const {right,state:tab}=target(which),result=tab._searchResult;
     return {pane:right?'right':'left',tabId:tab.id,query:result?.query||'',scopePath:result?.scopePath||'',
@@ -106,6 +127,12 @@
   register('tabs.new',object({path:string,pane}),p=>{const t=focus(p.pane);addTab(p.path,t.right);return state(p.pane);});
   function tab(p){const t=focus(p.pane),tabs=t.right?G.rpTabs:G.tabs;if(!tabs.some(e=>e.id===p.tabId))reject('TAB_NOT_FOUND','Tab does not exist in that pane');return {...t,tabs};}
   const tabSchema=object({tabId:integer,pane},['tabId']);
+  register('tabs.preview',tabSchema,async p=>{
+    const data=await desktopWorkspaceNavigation.preview(target(p.pane).right,p.tabId);
+    if(!data)reject('TAB_UNAVAILABLE','The requested tab is no longer visible');
+    return data;
+  });
+  register('tabs.preview.close',object(),()=>{desktopWorkspaceNavigation.clear();hideTabPreview();return {closed:true};});
   register('tabs.activate',tabSchema,p=>{const t=tab(p);t.right?switchRightTab(p.tabId):switchTab(p.tabId);return state(p.pane);});
   register('tabs.duplicate',tabSchema,async p=>{const t=tab(p);await duplicateTab(p.tabId,t.right);return state(p.pane);});
   register('tabs.close',tabSchema,p=>{const t=tab(p);closeTab(p.tabId,t.right);return {accepted:true};});

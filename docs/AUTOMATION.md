@@ -4,6 +4,8 @@ Windows 和 Android 使用同一套 JSON 动作协议（`apiVersion: 1.0`）。�
 
 PDF 阅读使用 `pdf.reader.open {path}`（Android 还需 `name`），在阅读窗口提供 `pdf.reader.state`、`page.set {page}`（从 1 开始）、`previous/next`、`zoom.set {value}`（0.1–5 或 `page-width/page-fit`）、`rotate`、`search {query}`、`search.next/previous`、`search.toggle`、`outline.toggle`、`outline.go {index}`、`password.submit {password}`、`systemOpen` 和 `close`。Windows `saveAs {destination?,overwrite?,expectedTargetRevision?}` 复用自有保存窗口；`media.preferences.set {pdfOpenWith:"rhfiles"|"system"}` 配置默认打开方式。阅读状态不返回文档密码。Windows 关闭动作保留进程内完成回执；Android 关闭阅读会释放分段读取授权。网络文档不建立文件下载任务，使用现有连接按需读取；缺少授权、服务器不支持 Range、文档改变或损坏时明确报错。
 
+桌面可用 `tabs.preview`（`pane`、`tabId`）读取标签目录摘要，`tabs.preview.close` 关闭预览。用 `navigation.breadcrumb.menu`（`pane`、`index`）展开从根开始按 0 编号的目录后方箭头。返回子目录总数及前 100 项，`navigation.breadcrumb.items`（`pane`、`offset`）可继续读取。`navigation.breadcrumb.choose`（`pane`、`path`）只接受当前菜单中的路径，`navigation.breadcrumb.close` 可直接收起菜单。
+
 桌面搜索支持 `search.focus`、`search.state`、`search.run`、`search.close` 和 `search.help`。前四个操作可指定 `pane` 为 `left`、`right` 或 `active`。`search.run` 接受必填的 `query` 和可选的 `scope`（`folder` 或 `global`）、`mode`（`normal`、`regex` 或 `wildcard`）。完成后检查 `error`、`count` 和 `tabId`。搜索期间切走的标签会返回 `STALE_SEARCH`。`search.help` 通过布尔参数 `open` 控制语法面板。
 
 Android 图片浏览提供 `gallery.more` 和 `gallery.delete {expectedPath?}`：删除动作打开同一个确认对话框，使用 `ui.list` / `ui.invoke` 操作当前确认控件。取消和失败保留当前图片，成功才切到下一张；后台任务可通过 `tasks.list` 查询。原生文件视频播放器提供 `native.media.control {command:"delete",expectedPath?,expectedInputId?}`，同样先确认，再通过 `native.ui.list` / `native.ui.invoke` 操作确认按钮；释放播放连接后执行后台删除，成功才更新播放队列。图片、视频均沿用本机或目标电脑的回收站策略；没有回收站的位置明确说明永久删除。

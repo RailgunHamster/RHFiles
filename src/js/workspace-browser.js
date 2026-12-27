@@ -180,7 +180,8 @@ const desktopWorkspaceBrowser = (() => {
     const tabs=(i?G.rpTabs:G.tabs).map(t=>({id:'tab:'+i+':'+t.id,aux:t.pinned?'':'tabclose:'+i+':'+t.id,
       title:tabName(t.path),icon:t.pinned?'pin':'',selected:t.id===tab.id}));
     const crumbs=[...$(i?'right-breadcrumb':'breadcrumb').querySelectorAll('.bc-item')].map((el,n)=>({
-      id:bind('crumb:'+i+':'+n,el),title:trim(el.textContent)
+      id:bind('crumb:'+i+':'+n,el),title:trim(el.textContent),
+      aux:el.nextElementSibling?.matches('.bc-sep[data-path]')?bind('crumb-menu:'+i+':'+n,el.nextElementSibling):''
     }));
     const list=$(i?'right-file-list':'file-list');
     const status=$(i?'right-status-count':'status-count').textContent;
