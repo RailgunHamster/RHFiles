@@ -109,7 +109,7 @@
       media.playsInline=true;
       media.crossOrigin='anonymous';
       on(media,'click',()=>run(media.paused?'play':'pause'),'picture');
-      on(media,'dblclick',()=>run('fullscreen'),'expand');
+      // The shared #preview-content handler owns double click for images and video.
     }
     card.appendChild(media);
     tag('strong',card,file.name);

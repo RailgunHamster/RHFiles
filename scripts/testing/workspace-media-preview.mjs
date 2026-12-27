@@ -55,7 +55,17 @@ try {
   await until(async()=>!(await state()).playing,'Space activates focused Pause');
   assert(await app.evaluate('getTab().sel.size===1&&getTab().entries[[...getTab().sel][0]].name==="sample.mp4"'));
   console.log('PASS preview range focus, arrow keys and Space keep the selected file');
-  await control('fullscreen',1);
+  const point=await app.evaluate('(()=>{const r=document.querySelector(".preview-player video").getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()');
+  for(const count of [1,2]){
+    for(const type of ['mousePressed','mouseReleased']){
+      await app.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:count});
+    }
+  }
+  await until(async()=>(await state()).fullscreen,'double click toggles exactly once',4000);
+  await sleep(200);
+  assert((await state()).fullscreen,'video double click must leave preview expanded');
+  await control('pause');
+  console.log('PASS mouse double click expands the actual video only once');
   console.log('PASS expanded view, seek, rate, volume and mute',JSON.stringify(await panel('media-preview-fullscreen')));
   await control('fullscreen',0);
   await panel('media-preview');

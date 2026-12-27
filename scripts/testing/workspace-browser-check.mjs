@@ -381,6 +381,11 @@ try{
   await page.locator('.preview-player button').first().focus();
   await page.keyboard.press('Space');
   await settle(()=>qaStream.video.paused&&getTab().sel.has(2));
+  await page.locator('.preview-player video').dblclick();
+  await settle(()=>RHWorkspace.state().panels.includes('media-preview-fullscreen'));
+  assert.equal(await page.evaluate(()=>RHPreviewMedia.state().fullscreen),true);
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.state().panels.includes('media-preview'));
   await page.evaluate(()=>{
     for(const t of qaStream.track.getTracks())t.stop();
     qaStream.video.srcObject=null;
