@@ -36,6 +36,7 @@ try{
         id:'bin'+n,name:'Recycled '+String(n).padStart(3,'0')+'.txt',size:n+1234,isDirectory:false,
         deletedAt:1700000000000+n*1000,originalFolder:home,originalPath:home+'\\Recycled '+n+'.txt'
       }))};
+      case 'read_file_preview':return window.testSource&&p.path.endsWith('fixture.json')?{preview_type:'text',text_content:window.testSource}:null;
       case 'get_instance_profile':return {desktopIdentified:true};
       case 'list_dir_batch':return window.__TAURI_INTERNALS__.invoke(cmd,p);
       case 'list_dir':return {entries:p.path.replaceAll('/','\\')===home?entries:p.path.endsWith('示例目录')?entries.slice(1,311).filter(f=>f.name!=='Row 009.md').map(f=>({...f,path:p.path+'\\'+f.name})):[],path:p.path,parent:'C:\\'};
@@ -325,6 +326,31 @@ try{
   await page.evaluate(()=>RHFilesAPI.invoke('media.waterfall.close',{}));
   await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('image-waterfall'));
   console.log('PASS native waterfall');
+  await page.evaluate(()=>{
+    const tab=getTab();
+    window.testSource=JSON.stringify({proof:'native value',items:Array.from({length:600},(_,i)=>'Row '+i)},null,2);
+    Object.assign(tab.entries[3],{path:'C:\\Workspace\\fixture.json',name:'fixture.json',extension:'json',kind:'file',is_dir:false});
+    tab.sel=new Set([3]);G.lastActivePane='left';setInspectorMode('preview',false);
+  });
+  await settle(()=>RHWorkspace.state().panels.includes('text-preview')&&fixtureImageLayer?.draw.some(p=>p.Text?.[3]?.includes('native value')));
+  await renderer.capture('fixture-docked-json');
+  await page.locator('[data-json-mode=tree]').click({timeout:3000});
+  await settle(()=>jsonPreviewState().mode==='tree'&&fixtureImageLayer?.draw.some(p=>p.Text?.[3]?.includes('proof')));
+  await renderer.capture('fixture-docked-tree');
+  await page.locator('[data-json-mode=source]').click({timeout:3000});
+  await page.locator('#preview-fullscreen').click({timeout:3000});
+  await settle(()=>RHWorkspace.state().panels.includes('text-preview-fullscreen'));
+  await page.evaluate(()=>{
+    const el=document.querySelector('#preview-pane pre');
+    for(let p=el;p&&p.id!=='preview-pane';p=p.parentElement)p.scrollTop=p.scrollHeight;
+  });
+  await settle(()=>fixtureImageLayer?.draw.some(p=>p.Text?.[3]?.includes('Row 599')));
+  await renderer.capture('fixture-fullscreen-json-bottom');
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.state().panels.includes('text-preview'));
+  await page.evaluate(()=>closeInspector());
+  await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('text-preview'));
+  console.log('PASS native JSON, tree and fullscreen source after row 500');
   assert.deepEqual(errors,[]);
 }catch(e){
   console.error(e.message,JSON.stringify(errors.slice(0,6)));

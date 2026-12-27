@@ -30,10 +30,14 @@
 | 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
 | 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
 | 安卓设置、应用管理 | mobile-settings、mobile-apps | 检查 8 组设置的字体和横向滑动、应用图标和搜索结果 |
+| 桌面文本侧栏和全屏、安卓文本预览 | text-preview、text-preview-fullscreen | 覆盖 JSON 树、源码、切换到第二段、滚到末行、退出全屏和返回目录。HTML 的隔离框架继续沿用安全沙箱 |
+| 安卓工具 | mobile-trash、mobile-remote、mobile-providers、mobile-usage、mobile-server、mobile-nearby | 验证回收站选中与返回、网络位置菜单、缺少凭据、外置存储入口、分析进度、文件服务密码遮罩和附近互传入口。测试使用模拟数据，无对外监听 |
 | 安卓文件任务 | mobile-tasks | 检查排队、复制和删除进度、刷新时按钮的连续性和取消确认 |
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
+
+PDF 加载时页面和模块工作线程分别运行 pdf-compat.mjs，为缺少 Promise.withResolvers、Promise.try 或 AbortSignal.any 的旧内核添加兼容实现。用 node scripts/testing/pdf-reader-browser-check.mjs --legacy 检查这些接口不可用时的行为。
 
 PDF.js 继续解析文件、栅格化页面并提供可选择的文本层。页面绘制完成后用新的代次更新 wgpu 纹理。动图只尝试从应用可读的本地来源解码。每个窗口播放可见面积最大的一张动图，源文件上限 16 MiB、像素上限 4194304，播放长边最多 720 像素、每秒最多 20 帧。超限或不支持解码时保留静态画面。
 
@@ -63,7 +67,7 @@ Android 在请求首帧前记录一次启动标记，正常返回后清除。如
 
 宿主在每帧开始时取得同一个原生插件代次，绘制结束前保持引用。插件代次变更后丢弃未完成的点击和拖动，重新布局。纯 UI 原生插件通过既有签名更新流程验证并激活，窗口在下一帧使用新实现。混合更新中若包含网页脚本则沿用窗口刷新流程。宿主、GPU 平台代码、Kotlin 和不兼容的协议变更需要新底包。首次从旧版本切换到本架构也需要新底包。
 
-原有控制器和部分 DOM 仍提供状态、输入和布局。桌面内联重命名、复杂菜单、部分设置、任务中心和非图片的复杂预览仍会切换到兼容界面。移动端的文本、电子书、部分工具页和敏感表单需要单独迁移。视频解码输出、RHVideo 的独立页面以及操作系统管理的窗口也不在上述覆盖范围。外部应用拖放、各平台辅助技术和全部网络提供方的端到端操作需要另行验证。
+原有控制器和部分 DOM 仍提供状态、输入和布局。桌面内联重命名、复杂菜单、部分设置、任务中心和非图片的复杂预览仍会切换到兼容界面。移动端的电子书、HTML 沙箱和部分敏感表单需要单独迁移。视频解码输出、RHVideo 的独立页面以及操作系统管理的窗口也不在上述覆盖范围。外部应用拖放、各平台辅助技术和全部网络提供方的端到端操作需要另行验证。
 
 ## 本地验证
 

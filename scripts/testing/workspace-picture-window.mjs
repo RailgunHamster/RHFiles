@@ -16,6 +16,31 @@ try {
     copyFileSync(join(workspaceArtifacts,'fixture-viewer-'+kind+'.png'),path);
     return {path,name};
   });
+  if(process.argv.includes('--documents')){
+    const sample='预览样本.json';
+    writeFileSync(join(app.directory,sample),JSON.stringify({label:'QA-Tree',items:Array.from({length:600},(_,n)=>'item-'+n)},null,2));
+    await app.evaluate('navigateTo('+JSON.stringify(app.directory)+')');
+    await until(()=>app.evaluate('getTab().entries.some(row=>row.name==='+JSON.stringify(sample)+')'),'generated JSON file',20000);
+    await app.evaluate(`(async()=>{
+      const tab=getTab();G.lastActivePane='left';
+      tab.sel=new Set([tab.entries.findIndex(row=>row.name===${JSON.stringify(sample)})]);
+      setInspectorMode('preview',false);await updatePreviewForSelection();
+    })()`);
+    await until(()=>app.evaluate(`jsonPreviewState().open&&RHWorkspace.state().panels.includes('text-preview')`),'docked JSON preview',20000);
+    await app.evaluate(`setJsonPreviewMode('tree');togglePreviewFullscreen(true);true`);
+    const tree=await until(()=>app.evaluate(`(async()=>{
+      const w=RHWorkspace;
+      if(!w.active()||!w.state().panels.includes('text-preview-fullscreen'))return null;
+      await w.inspect();
+      const scene=RHWorkspaceDocuments.snapshot({kind:'text-preview-fullscreen',node:document.getElementById('preview-pane')});
+      if(!scene.model.presentation.draw.some(p=>p.Text?.[3].includes('QA-Tree')))return null;
+      const {backend,panels,frames}=w.state();return {backend,panels,frames};
+    })()`),'actual native JSON tree',20000);
+    assert.match(tree.backend,/wgpu/i);
+    log.push({key:'json',...tree});
+    console.log('PASS real native JSON tree',JSON.stringify(tree));
+    await app.evaluate('togglePreviewFullscreen(false);closeInspector();true');
+  }
   const args={entries,index:0,mode:'paged',language:'zh-CN',videoDefaultVolume:25};
   await app.evaluate('call("file_viewer_request",{action:"open",args:'+JSON.stringify(args)+'})');
   const target=await until(async()=>(await(await fetch('http://127.0.0.1:'+app.port+'/json/list')).json()).find(row=>new URL(row.url).pathname.endsWith('/file-viewer.html')),'actual file viewer');

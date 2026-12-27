@@ -2,9 +2,9 @@
 .preview-divider:hover { background:var(--accent); }
 .preview-pane { width:300px; min-width:200px; max-width:500px; background:var(--preview-bg); border-left:1px solid var(--border); display:flex; flex-direction:column; overflow:hidden; }
 .preview-header { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:34px; padding:4px 6px 4px 10px; border-bottom:1px solid var(--divider); }
-.preview-heading { min-width:0; display:flex; align-items:baseline; gap:8px; }
+.preview-heading { flex:1 1 auto; min-width:0; display:flex; align-items:baseline; gap:8px; }
 .preview-title { font-size:12px; font-weight:600; color:var(--text-3); }
-.preview-file-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--text-4); }
+.preview-file-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--text-4); }
 .preview-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
 .preview-open, .preview-close { width:22px; height:22px; }
 .preview-content { flex:1; overflow:auto; padding:10px; }

@@ -268,7 +268,7 @@ summary.json-tree-row:active{background:var(--surface)}
 .text-preview>.muted{flex:none;overflow-wrap:anywhere;margin:12px 0}
 .text-preview-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;user-select:text;padding-bottom:20px}
 .text-preview-source,.text-preview-markdown pre{margin:0;font:13px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
-.text-preview-paging{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);padding-bottom:10px}
+.text-preview-paging{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);padding-bottom:10px}
 .text-preview-paging[hidden]{display:none}
 .text-preview-markdown{line-height:1.7;overflow-wrap:anywhere}
 .text-preview-markdown h1,.text-preview-markdown h2,.text-preview-markdown h3{line-height:1.35}

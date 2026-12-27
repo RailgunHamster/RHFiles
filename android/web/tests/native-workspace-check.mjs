@@ -52,6 +52,7 @@ try{
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,args);
       switch(cmd){
         case 'get_permission_status':return {manageExternalStorage:true,sharedStorageReadable:true,sharedStorageWritable:true};
+        case 'nearby_status':return {running:false,peers:[],transfers:[]};
         case 'get_storage_roots':return [{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}];
         case 'app_info':return {version:'0.1.0-test',platform:'android'};
         case 'index_start':window.fixtureIndexStarted=true;return null;
@@ -73,8 +74,13 @@ try{
         queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
         return;
       }
-      const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
+      const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true,storageAnalysis:true,nearby:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
         apps:[{name:'示例应用',package:'test.invalid.demo',version:'1.0',apkBytes:1024},{name:'音乐',package:'test.invalid.music',version:'2.0',apkBytes:2048}],'app.icon':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4AYXBMQEAIAzEwPCyUIAqdGCtA1pg7Za7sdd9NGcWXRBBBBFEEEEE8QFTBARd95yHpQAAAABJRU5ErkJggg==',
+        'lan.start':'fixture-session','lan.state':{devices:[],warnings:[],running:false},
+        connections:[{name:'Demo NAS',type:'smb',id:'demo',path:'remote://demo/',needsPassword:true}],
+        'fileServer.state':{running:false,shares:[]},'ftp.status':{running:true,root:'/storage/emulated/0/Download',urls:['ftp://example.invalid/'],username:'demo',password:'private-fixture-password',readOnly:true},
+        'analysis.latest':{id:'scan',state:'canceled',percent:67,processed:3,total:5,updated:3000,started:1000},
+        'trash.list':[{id:'one',name:'fixture.jpg',kind:'image',original:'/Download/fixture.jpg',size:512,at:1700000000000}],
         shares:[],'connection.retired':[],roots:[{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}],jobs:window.fixtureJobs||[]})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
@@ -288,6 +294,37 @@ try{
   await query.fill('');await query.blur();
   await page.evaluate(()=>window.rhfilesHandleBack());
   await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from applications');
+  for(const [tool,expected] of [['trash','fixture.jpg'],['remote','Demo NAS'],['providers','系统存储与网盘'],['usage','空间分析'],['server','文件服务未启动'],['nearby','开启附近互传']]){
+    await child.locator('#app').evaluate((el,tool)=>el.ownerDocument.defaultView.RHFilesAPI.invoke('navigation.tool',{tool}),tool);
+    const drawn=label=>page.evaluate(({tool,label})=>RHWorkspace.state().panels.includes('mobile-'+tool)&&
+      fixtureGallery.some(d=>d.Text?.[3]?.includes(label)),{tool,label});
+    await until(()=>drawn(expected),'native '+tool+' surface');
+    if(tool==='server'){
+      await child.locator('#ftp-status input').scrollIntoViewIfNeeded();
+      await until(()=>drawn('复制 FTP 密码'),'FTP access panel and copy action');
+      assert.ok(await page.evaluate(()=>!JSON.stringify(fixtureGallery).includes('private-fixture-password')),'FTP password is excluded from native draw commands');
+    }
+    if(tool==='usage')await until(()=>drawn('仅包含'),'partial storage analysis status');
+    if(tool==='trash'){
+      await child.locator('.trash-file').first().tap();
+      await until(()=>drawn('已选 1 项'),'selected item in native trash');
+      await capture('trash-selected');
+      await page.evaluate(()=>window.rhfilesHandleBack());
+      await until(()=>drawn('选择需要恢复的文件'),'back first clears selection');
+    }
+    if(tool==='remote'){
+      await until(()=>drawn('待补填'),'imported credential reminder');
+      await until(()=>drawn('未发现主机'),'empty discovery result');
+      await child.locator('.network-more').first().tap();
+      await until(()=>drawn('编辑连接'),'connection menu actions on native surface');
+      await capture('remote-menu');
+      await page.evaluate(()=>window.rhfilesHandleBack());
+      await until(async()=>!await child.locator('#sheet').isVisible(),'dismiss connection actions');
+    }
+    await capture(tool);
+    await page.evaluate(()=>window.rhfilesHandleBack());
+    await until(async()=>!!await hit('phone:0:tile-storage-0'),'return from '+tool);
+  }
   await tap('phone:0:tile-storage-0');
   await until(async()=>(await state()).layout[0].count===1002,'open storage');
   assert.deepEqual(await page.evaluate(()=>window.fixtureTextIcon),['txt',''],'generic icons must not cover the TXT label');
@@ -307,6 +344,30 @@ try{
   });
   const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
   const pictureId=await page.evaluate(()=> 'file:0:'+window.fixtureIcons['测试-1-good.png'].index);
+  await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.androidTextPreview.open({name:'fixture.json',path:'rhfiles-device://fixture/docs/fixture.json'},{
+    readTextPreview:async()=>({encoding:'UTF-8',text:JSON.stringify({probe:'VisibleHead',items:Array.from({length:625},(_,i)=>'Sample-'+i)},null,2)}),
+    cancelTextPreview:async()=>{}
+  }));
+  const hasText=label=>page.evaluate(label=>RHWorkspace.state().panels.includes('text-preview')&&fixtureGallery.some(p=>p.Text?.[3]?.includes(label)),label);
+  await until(()=>hasText('VisibleHead'),'formatted remote JSON source');
+  await child.locator('[data-preview-action=tree]').tap();
+  await until(async()=>await hasText('probe')&&await child.locator('.json-tree-view').count(),'show JSON tree');
+  await capture('android-json-tree');
+  await child.locator('[data-preview-action=source]').tap();
+  await until(()=>hasText('1 / 2'),'JSON source page indicator');
+  await child.locator('[data-preview-action=nextPart]').tap();
+  await until(()=>hasText('2 / 2'),'source next segment');
+  await child.locator('pre.text-preview-source').evaluate(el=>{
+    for(let p=el;p&&p.id!=='sheet';p=p.parentElement)p.scrollTop=p.scrollHeight;
+  });
+  await until(()=>hasText('Sample-624'),'source near bottom after 625 lines');
+  assert.ok(await page.evaluate(()=>{
+    const text=fixtureGallery.filter(p=>p.Text).map(p=>p.Text[3]);
+    return text.indexOf('上一段')>text.findIndex(t=>t.includes('Sample-624'));
+  }),'sticky paging bar paints above source lines');
+  await capture('android-text-bottom');
+  await child.locator('[data-preview-action=close]').tap();
+  await until(async()=>!!await hit(pictureId),'text preview restores folder');
   const pdfId='file:0:'+icons['测试-1-test.pdf'].index;
   await tap(pdfId);
   await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('pdf-reader')&&fixtureGallery.some(d=>d.Photo&&fixtureUploads?.has(d.Photo[1]))),'PDF worker page from native list');

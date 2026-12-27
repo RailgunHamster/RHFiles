@@ -89,19 +89,47 @@ const RHFilesPdfReader=(()=>{
       const findController=new ui.PDFFindController({eventBus:bus,linkService:links});
       viewer=new ui.PDFViewer({container:scroll,viewer:pages,eventBus:bus,linkService:links,findController,annotationMode:lib.AnnotationMode.ENABLE,enableScripting:false,enablePermissions:true,enableAutoLinking:false,maxCanvasPixels:options.mobile?2621440:8388608,maxCanvasDim:8192,abortSignal:signal});links.setViewer(viewer);
       bus.on('pagechanging',paint);bus.on('scalechanging',paint);bus.on('updatefindmatchescount',e=>{matches=e.matchesCount||matches;paint();});bus.on('updatefindcontrolstate',e=>{matches=e.matchesCount||matches;paint();});
+      // WebView 113 discards PDF.js's CSS round() dimensions and nested
+      // canvas rules. Keep the PDF viewport authoritative on those engines.
+      const legacyLayout=!CSS.supports('width','round(down, 10px, 1px)');
+      const sizePage=page=>{
+        if(!legacyLayout||closed||!page?.viewport)return;
+        const {width,height}=page.viewport;
+        if(!(width>0&&height>0))return;
+        page.div.style.width=Math.floor(width)+'px';
+        page.div.style.height=Math.floor(height)+'px';
+      };
+      const sizePages=()=>{
+        if(!legacyLayout||closed)return;
+        for(let i=0;i<viewer.pagesCount;i++)sizePage(viewer.getPageView(i));
+      };
+      if(legacyLayout){
+        shell.classList.add('pdf-basic-layout');
+        bus.on('scalechanging',sizePages);
+        bus.on('rotationchanging',sizePages);
+        bus.on('pagesloaded',sizePages);
+        bus.on('pagerender',e=>sizePage(e.source));
+      }
       bus.on('pagerendered',e=>{
         if(closed)return;
         if(e.error){fail(e.error);return;}
         // A canvas can be reused after a zoom or a page change. Only expose a
         // completed draw and distinguish it from every previous generation.
-        const canvas=e.source?.canvas;
+        sizePage(e.source);
+        const canvas=e.source?.canvas||e.source?.div?.querySelector('.canvasWrapper > canvas');
         if(!canvas||!shell.contains(canvas))return;
         if(!e.cssTransform||!canvas.dataset.rhPage){
           canvas.dataset.rhPage=String(1+(Number(canvas.dataset.rhPage)||0));
           canvas.dispatchEvent(new Event('rhfiles-page-drawn',{bubbles:true}));
         }
       });
-      bus.on('pagesinit',()=>{viewer.currentScaleValue='page-width';paint();});
+      bus.on('pagesinit',()=>{
+        sizePages();
+        viewer.currentScaleValue='page-width';
+        sizePages();
+        if(legacyLayout)viewer.update();
+        paint();
+      });
       const source=await options.source();if(closed){void options.release?.();return view;}
       const config={...source,cMapUrl:new URL('cmaps/',assetBase).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',assetBase).href,wasmUrl:new URL('wasm/',assetBase).href,iccUrl:new URL('iccs/',assetBase).href,disableAutoFetch:true,disableStream:true,rangeChunkSize:512*1024,enableXfa:false,isEvalSupported:false,isImageDecoderSupported:false,maxImageSize:33554432};
       if(source.readRange){

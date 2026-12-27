@@ -256,28 +256,42 @@
         const r=el.getBoundingClientRect();
         return box(r.x+offset.x,r.y+offset.y,r.width,r.height);
       };
-      function drawRun(node,clip,size,ink,bold){
+      function drawRun(node,clip,size,ink,bold,style){
         const range=node.ownerDocument.createRange(),content=node.data;
         range.selectNodeContents(node);
-        const drawPart=(t,label)=>{
-          // Leave room for the native font's different advances without
-          // extending into neighbouring controls or out of a clipped cell.
-          const slack=Math.min(48,Math.max(size*.75,t.w*.22));
-          const w=Math.max(0,Math.min(clip.x+clip.w,t.x+t.w+slack)-t.x);
-          if(positive(cut(t,clip)))text({...t,w},label.replace(/\s+/g,' ').trim(),size,ink,bold,-1);
-        };
         const bounds=rect(range);
         if(!positive(cut(bounds,clip)))return;
+        const preserve=/^pre|break-spaces/.test(style.whiteSpace);
+        const drawPart=(t,label)=>{
+          if(!positive(cut(t,clip)))return;
+          const slack=Math.min(48,Math.max(size*.75,t.w*.22));
+          const w=Math.max(0,Math.min(clip.x+clip.w,t.x+t.w+slack)-t.x);
+          const value=preserve?label.replace(/\r?\n$/,'').replace(/\t/g,'    '):label.replace(/\s+/g,' ').trim();
+          if(value)text({...t,w},value,size,ink,bold,-1);
+        };
         if(bounds.h<size*1.55||range.getClientRects().length<=1){
           drawPart(bounds,content);return;
         }
-        // Reuse the layout engine's actual line breaks. Never flatten a
-        // multiline confirmation into a single truncated row.
+        // Jump directly to the first visible visual line. A preformatted
+        // source can be thousands of lines long in a single DOM text node.
         let start=0;
-        for(let line=0;line<96&&start<content.length;line++){
+        if(bounds.y<clip.y-size){
+          let low=0,high=content.length;
+          while(low<high){
+            const mid=Math.floor((low+high)/2);
+            range.setEnd(node,mid+1);
+            const t=rect(range);
+            if(t.y+t.h<=clip.y)low=mid+1;
+            else high=mid;
+          }
+          start=low;
+        }
+        for(let line=0;line<512&&start<content.length&&draw.length<14500;line++){
+          if(content[start]==='\n'||content[start]==='\r'){start++;continue;}
           range.setStart(node,start);
           range.setEnd(node,start+1);
           const first=rect(range);
+          if(first.y>=clip.y+clip.h)break;
           let low=start+1,high=content.length;
           while(low<high){
             const end=Math.ceil((low+high)/2);
@@ -387,6 +401,16 @@
         }
         const trim=bound&&depth<12&&hasArea;
         if(trim){draw.push({Clip:clipped});clip=clipped;}
+        if(hasArea&&el.matches('.text-preview-source,.text-preview-markdown,.preview-text,.json-tree-view,.docx-preview')){
+          const selection=win.getSelection();
+          if(selection?.rangeCount&&!selection.isCollapsed&&selection.containsNode(el,true)){
+            for(const run of selection.getRangeAt(0).getClientRects()){
+              if(draw.length>=14500)break;
+              const area=cut(clipped,box(run.x+offset.x,run.y+offset.y,run.width,run.height));
+              if(positive(area))fill(area,1,'#3d80f358');
+            }
+          }
+        }
         const childrenRoot=el.localName==='details'&&!el.open?[el.querySelector('summary')].filter(Boolean):el.childNodes;
         if(el.localName==='summary')draw.push({Icon:[box(b.x,b.y+(b.h-sz)/2,sz,sz),el.parentElement.open?'down':'forward',ink]});
         let children=Array.from(childrenRoot).filter(n=>n.nodeType===1||n.nodeType===3&&n.data.trim());
@@ -399,10 +423,16 @@
             if(child.matches('dialog[open]')&&node===node.ownerDocument.body)continue;
             visit(child,clip,opacity,depth+1);continue;
           }
-          drawRun(child,clip,sz,ink,bold);
+          drawRun(child,clip,sz,ink,bold,style);
         }
         if(el.id==='image-selection'||el.matches(':focus-visible')&&el.matches('button,select,input')){
           fill(b,6,'','#7ab2ff');
+        }
+        if(trim&&el.matches('.preview-content,.preview-text,.text-preview-content,.json-tree-view,.docx-preview')&&
+           el.clientHeight>24&&el.scrollHeight>el.clientHeight+1){
+          const track=el.clientHeight-6,thumb=Math.max(18,track*el.clientHeight/el.scrollHeight);
+          const fraction=Math.max(0,Math.min(1,el.scrollTop/(el.scrollHeight-el.clientHeight)));
+          fill(box(b.x+b.w-5,b.y+3+(track-thumb)*fraction,3,thumb),1.5,color(style.color,.28*opacity));
         }
         if(trim)draw.push('EndClip');
       }

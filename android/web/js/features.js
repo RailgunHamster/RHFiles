@@ -414,6 +414,7 @@ const androidFeatures = (() => {
         if(stopped||!valid()||serial!==discoverySerial){await api.native('lan.stop',{id}).catch(()=>{});return;}
         const state=await api.native('lan.state',{id});
         if(!valid()||serial!==discoverySerial||stopped){await api.native('lan.stop',{id}).catch(()=>{});return;}
+        if(!Array.isArray(state?.devices))throw Error('没有收到有效的发现结果，可重新发现或手动添加。');
         const signature=JSON.stringify(state.devices);if(signature!==lastDevices){lastDevices=signature;results.replaceChildren();for(const device of state.devices){
           const card=ui.el('article','task-card');card.append(ui.el('strong','',device.name),ui.el('p','muted',device.host+':'+device.port+' · '+device.source));
           const saved=connections.find(c=>c.type==='smb'&&c.host?.toLowerCase()===device.host.toLowerCase()&&c.port===device.port);
@@ -619,7 +620,21 @@ const androidFeatures = (() => {
   async function refreshFtp() {
     if(!api.featuresAvailable())return;
     const status=await api.native('ftp.status');$('ftp-access').hidden=false;
-    $('ftp-status').textContent=status.running?'共享位置：'+status.root+'\n'+(status.urls.join('\n')||'未检测到局域网地址，请连接 Wi-Fi')+'\n用户名：'+status.username+'\n密码：'+status.password+'\n'+(status.readOnly?'只读':'允许上传新文件'):'FTP 服务未启动';
+    const details=status.running?[
+      status.root?'共享位置：'+fmt.displayPath(status.root):'',
+      status.urls?.join('\n')||'未检测到局域网地址，请连接 Wi-Fi',
+      status.username?'用户名：'+status.username:'',
+      status.readOnly?'只读':'允许上传新文件'
+    ]:['FTP 服务未启动'];
+    $('ftp-status').replaceChildren(...details.filter(Boolean).map(line=>ui.el('div','',line)));
+    if(status.running&&status.password){
+      // Never put the cleartext password in the display list or diagnostics.
+      const secret=ui.el('input');
+      secret.type='password';secret.readOnly=true;secret.autocomplete='off';
+      secret.setAttribute('aria-label','FTP 密码');secret.value=status.password;
+      const copy=button('复制 FTP 密码',async()=>{await ui.copyText(status.password);ui.toast('已复制 FTP 密码');});
+      $('ftp-status').append(secret,copy);
+    }
     ui.serviceAction($('btn-ftp-toggle'),status.running?'停止 FTP 服务':'启动 FTP 服务',status.running);
   }
   async function toggleFtp() {

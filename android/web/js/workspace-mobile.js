@@ -43,7 +43,7 @@
     const instance=crypto.getRandomValues(new Uint32Array(1))[0];
     const currentRoute=()=>state.route;
     // A file-list model is only needed for directory-shaped tools.
-    const formKey=()=>state.route.screen==='tool'&&['tasks','settings','apps'].includes(state.route.tool)&&visible($('tool-page'))?state.route.tool:'';
+    const formKey=()=>state.route.screen==='tool'&&['tasks','settings','apps','trash','remote','providers','usage','server','nearby'].includes(state.route.tool)&&visible($('tool-page'))?state.route.tool:'';
     const toolKey=()=>state.route.screen==='tool'&&state.route.tool==='history'?'history':'';
     function list(value,requested,position){
       entries=value;scene++;swiped=-1;
@@ -438,13 +438,14 @@
         const waterfall=win.document.getElementById('media-waterfall-overlay');
         const gallery=visible(sheet)&&sheet.querySelector('#sheet-panel.image-viewer');
         const pdf=visible(sheet)&&sheet.querySelector('#sheet-panel.pdf-viewer-sheet .pdf-reader');
+        const text=visible(sheet)&&sheet.querySelector('#sheet-panel.text-preview')&&!sheet.querySelector('iframe');
         const form=win.rhfilesWorkspacePane?.formKey();
-        if(!gallery&&!pdf&&!visible(waterfall)&&!form)continue;
+        if(!gallery&&!pdf&&!text&&!visible(waterfall)&&!form)continue;
         if(!gallery&&!pdf&&visible(sheet)&&sheet.querySelector('video,canvas,iframe'))continue;
-        const fullPage=form&&!gallery&&!pdf&&!visible(waterfall);
-        const node=gallery||pdf?sheet:fullPage?win.document.body:waterfall;
-        const kind=pdf?'pdf-reader':gallery?'image-gallery':fullPage?'mobile-'+form:'image-waterfall';
-        const dark=fullPage?win.document.documentElement.dataset.theme==='dark':true;
+        const fullPage=form&&!gallery&&!pdf&&!text&&!visible(waterfall);
+        const node=gallery||pdf||text?sheet:fullPage?win.document.body:waterfall;
+        const kind=text?'text-preview':pdf?'pdf-reader':gallery?'image-gallery':fullPage?'mobile-'+form:'image-waterfall';
+        const dark=fullPage||text?win.document.documentElement.dataset.theme==='dark':true;
         const background=dark?'#1c2026':'#ffffff';
         const offset=el&&win!==root?el.getBoundingClientRect():{x:0,y:0};
         if(win===root||frames.length===1)return {node,offset,kind,dark,background};

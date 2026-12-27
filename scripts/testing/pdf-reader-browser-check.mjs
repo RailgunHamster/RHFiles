@@ -20,6 +20,16 @@ const fixture=await browserFixture(root,(req,res)=>{
 });
 const context=await fixture.browser.newContext({viewport:{width:1100,height:820}}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('BROWSER '+m.text());});
 const renderer=process.argv.includes('--native')?runProtocol():null;
+if(legacy)await page.addInitScript(()=>{
+  const supports=CSS.supports.bind(CSS);
+  CSS.supports=(...args)=>args.some(x=>String(x).includes('round('))?false:supports(...args);
+  for(const property of ['width','height']){
+    const desc=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype,property);
+    if(desc?.set&&desc.configurable)Object.defineProperty(CSSStyleDeclaration.prototype,property,{...desc,set(value){
+      if(!String(value).includes('round('))desc.set.call(this,value);
+    }});
+  }
+});
 if(renderer){
  await renderer.bind(page);
  await page.addInitScript(()=>{
@@ -78,7 +88,13 @@ try{
  await page.keyboard.press('Control+f');check(await page.locator('.pdf-search').isVisible(),'keyboard find');await action('close');check((await action('state')).opened===false,'close releases reader');
  await open('encrypted.pdf');await page.waitForFunction(()=>RHFilesPdfReader.state().passwordRequired);await capture('password',false);await action('password.submit',{password:'wrong'});await page.waitForFunction(()=>RHFilesPdfReader.state().passwordRequired);check(await page.locator('.pdf-password').innerText().then(t=>t.includes('密码不正确')),'wrong password prompts again without download');await action('password.submit',{password:'qa-reader'});await loaded();check((await action('state')).pageCount===3,'AES-encrypted PDF opens after correct password');
  await open('large.pdf');await loaded();const ranges=requests.filter(r=>r.name==='large.pdf'&&r.range);check(ranges.length>0,'URL source issues HTTP Range requests');check(ranges.reduce((sum,r)=>sum+r.end-r.start+1,0)<8*1024*1024,'first page does not fetch the entire 20 MB document');check((await action('state')).renderedPages<20,'500-page document keeps canvas count bounded');await action('page.set',{page:500});await page.waitForFunction(()=>RHFilesPdfReader.state().page===500&&document.querySelector('.page[data-page-number="500"] canvas'));check((await action('state')).renderedPages<20,'last-page jump remains bounded');
- await page.setViewportSize({width:412,height:820});await open('large.pdf',{bridge:true,mobile:true});await loaded();await capture('phone');check((await page.evaluate('qaReads.reduce((n,r)=>n+r.length,0)'))<8*1024*1024,'Android bridge uses bounded partial reads');check((await page.evaluate('qaReads.every(r=>r.length<=1048576)')),'native chunks never exceed 1 MB');await page.screenshot({path:'test-artifacts/pdf-reader-mobile.png'});await action('page.set',{page:250});check((await action('state')).page===250,'mobile native-range source can jump directly');
+ await page.setViewportSize({width:412,height:820});await open('large.pdf',{bridge:true,mobile:true});await loaded();await capture('phone');
+ if(legacy)check(await page.evaluate(()=>{
+  const sheet=document.querySelector('.pdf-basic-layout .pdfViewer .page');
+  const page=sheet.getBoundingClientRect(),canvas=sheet.querySelector('canvas[data-rh-page]').getBoundingClientRect();
+  return page.width>0&&page.width<=innerWidth+1&&Math.abs(page.width-canvas.width)<=1&&Math.abs(page.height-canvas.height)<=1;
+ }),'legacy WebView canvas fits the mobile viewport without CSS round()');
+ check((await page.evaluate('qaReads.reduce((n,r)=>n+r.length,0)'))<8*1024*1024,'Android bridge uses bounded partial reads');check((await page.evaluate('qaReads.every(r=>r.length<=1048576)')),'native chunks never exceed 1 MB');await page.screenshot({path:'test-artifacts/pdf-reader-mobile.png'});await action('page.set',{page:250});check((await action('state')).page===250,'mobile native-range source can jump directly');
  await action('close');check(await page.evaluate('document.querySelectorAll("#host canvas").length===0'),'closing discards canvases');
  await open('rotated.pdf',{language:'en'});await loaded();check(await page.getByRole('button',{name:'Fit width',exact:true}).isVisible(),'English controls');
  check(errors.length===0,'no uncaught browser errors: '+errors.join('; '));console.log('PASS '+checks+' PDF reader checks');
