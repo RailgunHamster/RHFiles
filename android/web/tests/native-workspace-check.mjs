@@ -19,11 +19,20 @@ try{
     const root='/storage/emulated/0';
     const file=(name,dir=false)=>({name,path:root+'/'+name,kind:dir?'folder':'document',isDir:dir,size:46,modifiedMs:1700000000000});
     const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
+    entries.splice(4,3,{...file('测试-1-bad.png'),kind:'image'},{...file('测试-1-sample.zip'),kind:'archive'},{...file('测试-1-good.png'),kind:'image'});
+    const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+XfJytAAAAABJRU5ErkJggg==';
     window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
       if(cmd==='workspace_frame'){
         if(args.frame.model?.notice)(window.fixtureNotices??=[]).push(args.frame.model.notice);
         const text=args.frame.pages.flatMap(p=>p.items).find(row=>row.name==='测试-0.txt');
         if(text)window.fixtureTextIcon=[text.icon,text.thumb];
+        const rows=window.fixtureIcons??={};
+        for(const item of args.frame.pages.flatMap(p=>p.items)){
+          if(['Download','测试-1-sample.zip','测试-1-bad.png','测试-1-good.png'].includes(item.name)&&rows[item.name]?.thumb!==item.thumb)rows[item.name]=item;
+        }
+        for(const image of args.frame.images){
+          for(const item of Object.values(rows))if(item.thumb===image.key)item.result=image.data;
+        }
       }
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,args);
       switch(cmd){
@@ -33,7 +42,7 @@ try{
         case 'index_start':window.fixtureIndexStarted=true;return null;
         case 'index_status':return {entryCount:entries.length+(window.fixtureIndexStarted?1:0),lastFinishedMs:Date.now(),indexing:false};
         case 'list_dir':return {path:args.path,parent:args.path===root?null:root,entries:args.path===root?entries:[]};
-        case 'read_thumbnail':return null;
+        case 'read_thumbnail':return args.path.endsWith('/测试-1-good.png')?png:null;
         case 'get_logs':return {entries:[]};
         case 'plugin_catalog':return [];
         case 'component_status':return {plugins:[{id:'workspace-bridge',scope:'components',state:'active',origin:'update'}]};
@@ -230,6 +239,14 @@ try{
   await tap('phone:0:tile-storage-0');
   await until(async()=>(await state()).layout[0].count===1002,'open storage');
   assert.deepEqual(await page.evaluate(()=>window.fixtureTextIcon),['txt',''],'generic icons must not cover the TXT label');
+  await until(()=>page.evaluate(()=>['Download','测试-1-bad.png','测试-1-good.png'].every(k=>typeof window.fixtureIcons[k]?.result==='string')),'thumbnail completion');
+  const icons=await page.evaluate(()=>window.fixtureIcons);
+  assert.equal(icons['测试-1-sample.zip'].thumb,'');
+  assert.equal(icons['测试-1-sample.zip'].icon,'archive');
+  assert.equal(icons.Download.result,'','a folder without a cover keeps its first icon');
+  assert.equal(icons['测试-1-bad.png'].result,'','decode failure never uploads a replacement glyph');
+  assert.match(icons['测试-1-good.png'].result,/^data:image\/png/);
+  checks.push('stable native icons, successful thumbnails only');
   await capture('folder');
   await checkNavigation('path navigation');
   await tap('rowmenu:0:2');

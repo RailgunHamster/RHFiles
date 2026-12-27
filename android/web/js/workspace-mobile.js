@@ -163,37 +163,35 @@
         if(entry.isDir&&!entry.isRecycleEntry&&activeRoute.screen==='folder'&&!app.entryVolumeSpace(entry))return entry;
         return null;
       }
-      const symbols=new Map();
-      function symbol(entry){
-        // A generic document SVG would hide the native type label. Keep the
-        // original typed icon and avoid scheduling a bitmap for every type.
-        if(!entry.isDir&&!entry.isRecycleEntry&&['txt','md','pdf','apk','code'].includes(icon(entry.name,false)))return '';
-        const kind=entry.isRecycleEntry?'trash':app.entryVolumeSpace(entry)?'storage':entry.isDir?'folder':entry.kind;
-        if(!symbols.has(kind)){
-          const ink=({folder:'#d29b3a',image:'#9463bd',audio:'#268d88',video:'#c96669',document:'#528dc1',code:'#528dc1',archive:'#ad8255',apk:'#27877f'})[kind]||'#7b8795';
-          const shape=ui.icon(kind).replace('<svg ',kind==='folder'?
-            '<svg stroke="#d29b3a" fill="#f1c66e" stroke-width="1.2" stroke-linejoin="round" ':
-            '<svg stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" ');
-          const id=glyph(shape,'file',ink);
-          symbols.set(kind,id.startsWith('glyph:')?id:'');
-        }
-        return symbols.get(kind);
+      // Native type icons are final unless a real image becomes available.
+      // Keep the request map local to this listing. Never expose file paths
+      // to the renderer or substitute a second placeholder for a cache miss.
+      const thumbTargets=new Map();
+      const coverEpoch=Math.floor(Date.now()/60000);
+      function thumbnail(entry,index){
+        let target=media(entry);
+        if(!target)return '';
+        if(target.isDir)target={...target,coverShowHidden:state.hidden,coverEpoch};
+        const id=app.thumbnails.textureKey(target)||'m:'+epoch+':'+index+':'+coverEpoch;
+        thumbTargets.set(id,target);
+        return id;
       }
       function row(entry,index){
         const name=activeRoute.screen==='favorites'?app.favoriteLabel(entry):entry.name;
         const volume=app.entryVolumeSpace(entry);
         const detail=volume?.summary||(entry.libraryAlbum?entry.count+' 项 · '+app.pathLabel(entry.path):entry.isRecycleEntry?'远程回收站':
           (entry.isDir?'文件夹':fmt.size(entry.size))+(entry.modifiedMs?' · '+fmt.date(entry.modifiedMs).split(' ')[0]:''));
-        return {index,name:String(name||''),folder:!!entry.isDir,icon:entry.isRecycleEntry?'trash':icon(entry.name,entry.isDir),detail,
-          thumb:media(entry)?'m:'+epoch+':'+index:symbol(entry),selected:state.selected.has(entry.path),hidden:!!entry.hidden,
+        const type=entry.isRecycleEntry?'trash':volume?'storage':icon(entry.name,entry.isDir);
+        const kind=type==='file'&&['image','video','audio','archive','code','apk'].includes(entry.kind)?entry.kind:type;
+        const color=({audio:'#268d88',archive:'#ad8255',storage:'#7b8795',trash:'#7b8795'})[kind]||'file';
+        return {index,name:String(name||''),folder:kind==='folder',icon:kind,color,detail,
+          thumb:thumbnail(entry,index),selected:state.selected.has(entry.path),hidden:!!entry.hidden,
           cut:state.clipboard?.mode==='cut'&&state.clipboard.paths.includes(entry.path)};
       }
       function image(key){
-        const entry=listing[Number(key.split(':')[2])];if(!entry||!current())return '';
-        let target=media(entry);if(!target)return '';
-        if(target.isDir)target={...target,coverShowHidden:state.hidden,coverEpoch:Math.floor(Date.now()/60000)};
-        return Promise.resolve(app.thumbnails.load(target,current)).catch(()=>'').then(data=>
-          data||(current()?RHWorkspaceRuntime.glyphImage(symbol(entry)):''));
+        const target=thumbTargets.get(key);
+        if(!target||!current())return '';
+        return app.thumbnails.load(target,current,key).catch(()=>'');
       }
       function action(a){
         if(!current())return;
@@ -214,7 +212,7 @@
       }
       const targets=[...state.selected];
       const sameSelection=()=>targets.length===state.selected.size&&targets.every(path=>state.selected.has(path));
-      return {model,rail,selected,action,image,current,sameSelection,rows:(start,end)=>listing.slice(start,end).map((v,n)=>row(v,start+n)),save(offset){if(current())saved=offset;}};
+      return {model,rail,selected,action,image,ownsImage:id=>thumbTargets.has(id),current,sameSelection,rows:(start,end)=>listing.slice(start,end).map((v,n)=>row(v,start+n)),save(offset){if(current())saved=offset;}};
     }
     function ready(){
       app.renderDrawer();
@@ -455,7 +453,7 @@
             }
             return '';
           }
-          return batch.find(p=>p.model.epoch===key.split(':')[1])?.image(key);},
+          return batch.find(p=>p.ownsImage(key))?.image(key);},
         current(a){return batch[a.pane]?.current()&&batch[a.pane].model.epoch===a.epoch&&visible(frames[a.pane].el)
           &&(!map.has(a.id)||batch[a.pane].sameSelection());},
         activate(a){
