@@ -5,7 +5,9 @@ function run(value){return spawnSync('pwsh',['-NoProfile','-NonInteractive','-Co
 $ErrorActionPreference='Stop';. $env:RHFILES_HELPER;$case=$env:RHFILES_CASE|ConvertFrom-Json;$script:reads=0;
 function Invoke-WebRequest($Uri,$Headers,$TimeoutSec){
  if($Headers.Authorization){throw 'Credentials leaked into download'}
- if($Uri -notlike 'https://api.github.com/repos/example/repo/releases/assets/12*' -and $Uri -cne $case.release.assets[0].browser_download_url){throw 'Unexpected public asset endpoint'}
+ if($script:reads -eq 1){
+   if($Uri -cne ($case.release.assets[0].browser_download_url+'?version=12')){throw 'Replacement feed reused a stale cache key'}
+ }elseif($Uri -notlike 'https://api.github.com/repos/example/repo/releases/assets/12*'){throw 'Unexpected public asset endpoint'}
  $script:reads++;if($case.failAll -or ($case.failFirst -and $script:reads -eq 1)){throw 'Temporary gateway failure'}
  [pscustomobject]@{Content=[Text.Encoding]::UTF8.GetBytes($case.body)}
 };
@@ -23,7 +25,7 @@ for(const [name,mutate]of Object.entries({
   'missing digest':f=>f.release.assets[0].digest='',
 }))test('rejects '+name+' before starting a download',windows,()=>{const f=fixture();mutate(f);const r=run(f);assert.notEqual(r.status,0);assert.match(r.stderr,/reads=0/);});
 test('a corrupt downloaded body cannot become accepted release metadata',windows,()=>{const f=fixture();f.body='{"verified":false}';const r=run(f);assert.notEqual(r.status,0);assert.match(r.stderr,/checksum\/size mismatch; reads=1/);});
-test('a failed API read can use the canonical browser URL without repeating any write',windows,()=>{const f=fixture();f.failFirst=true;const r=run(f);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout.trim().split(/\r?\n/).at(-1)),{reads:2,result:{verified:true}});});
+test('a failed API read keys the fallback feed URL by verified asset ID without repeating any write',windows,()=>{const f=fixture();f.failFirst=true;const r=run(f);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout.trim().split(/\r?\n/).at(-1)),{reads:2,result:{verified:true}});});
 test('unavailable asset endpoints stop after three bounded reads',windows,()=>{const f=fixture();f.failAll=true;const r=run(f);assert.notEqual(r.status,0);assert.match(r.stderr,/reads=3/);});
 
 function metadata(sequence,{retryAfter=null,date=false}={}){

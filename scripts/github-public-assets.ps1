@@ -43,7 +43,12 @@ function Read-RHFilesGithubPublicAsset {
     if($Proxy){$options.Proxy=$Proxy};if($OutFile){$options.OutFile=$OutFile}
     # Three read-only paths share one deadline; writes are never retried here.
     # Deliberately no Authorization header in any download request.
-    $routes=@($options.Uri,$asset.browser_download_url,$asset.url)
+    # The Android bridge replaces a JSON asset on the existing Windows tag.
+    # A CDN can retain the previous bytes at the same path. Scope its cache
+    # entry to the verified asset ID while leaving package links untouched.
+    $download=$asset.browser_download_url
+    if($FileName.EndsWith('.json',[StringComparison]::OrdinalIgnoreCase)){$download+='?version='+[string]$asset.id}
+    $routes=@($options.Uri,$download,$asset.url)
     $clock=[Diagnostics.Stopwatch]::StartNew();$response=$null;$received=$false
     for($attempt=0;$attempt -lt $routes.Count;$attempt++){
         $remaining=[int][Math]::Ceiling($TimeoutSec-$clock.Elapsed.TotalSeconds)
