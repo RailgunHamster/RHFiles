@@ -44,6 +44,12 @@ try{
           if(['Download','测试-1-sample.zip','测试-1-bad.png','测试-1-good.png','测试-1-test.pdf'].includes(item.name)&&rows[item.name]?.thumb!==item.thumb)rows[item.name]=item;
         }
         if(args.frame.model?.presentation)window.fixtureGallery=args.frame.model.presentation.draw;
+        for(const op of args.frame.model?.presentation?.draw||[]){
+          const key=op.Photo?.[1];
+          if(!key?.endsWith(':raster'))continue;
+          const tickets=window.fixtureRasters??={};
+          tickets[key]??=args.frame.images.some(image=>image.key===key&&image.data.startsWith('data:image/png;base64,'));
+        }
         for(const image of args.frame.images){
           if(image.key.startsWith('photo:')&&image.data)(window.fixtureUploads??=new Set()).add(image.key);
           for(const item of Object.values(rows))if(item.thumb===image.key)item.result=image.data;
@@ -74,7 +80,7 @@ try{
         queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
         return;
       }
-      const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true,storageAnalysis:true,nearby:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
+      const result=({'media.image':{dataUrl:png},'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true,storageAnalysis:true,nearby:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
         apps:[{name:'示例应用',package:'test.invalid.demo',version:'1.0',apkBytes:1024},{name:'音乐',package:'test.invalid.music',version:'2.0',apkBytes:2048}],'app.icon':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4AYXBMQEAIAzEwPCyUIAqdGCtA1pg7Za7sdd9NGcWXRBBBBFEEEEE8QFTBARd95yHpQAAAABJRU5ErkJggg==',
         'lan.start':'fixture-session','lan.state':{devices:[],warnings:[],running:false},
         connections:[{name:'Demo NAS',type:'smb',id:'demo',path:'remote://demo/',needsPassword:true}],
@@ -338,11 +344,40 @@ try{
   checks.push('stable native icons, successful thumbnails only');
   await capture('folder');
   await checkNavigation('path navigation');
+  const nativeForm=label=>page.evaluate(label=>RHWorkspace.state().panels.includes('mobile-form')&&fixtureGallery.some(d=>d.Text?.[3]===label),label);
+  await child.locator('body').evaluate(el=>{const w=el.ownerDocument.defaultView;w.promptResult=ui.prompt('重命名','示例.png','保存');});
+  const filename=child.locator('#sheet-panel .sheet-form input');
+  await filename.fill('新图片.png');
+  await until(()=>nativeForm('新图片.png'),'native rename editor follows input');
+  await capture('rename-entry');
+  await child.locator('#sheet-panel .sheet-form button').filter({hasText:'取消'}).tap();
+  assert.equal(await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.promptResult),null);
+  await until(async()=>!(await state()).panels.includes('mobile-form'),'dismissing editor returns to native folder');
+  await child.locator('body').evaluate(el=>{
+    return androidFeatures.form('连接',[{name:'password',type:'password',label:'密码',value:'test-secret-form'}],()=>{}).then(()=>true);
+  });
+  await until(()=>nativeForm('连接'),'native credentials form');
+  assert.ok(await page.evaluate(()=>!JSON.stringify(fixtureGallery).includes('test-secret-form')&&fixtureGallery.some(d=>d.Text?.[3]?.includes('•••'))));
+  await child.locator('body').evaluate(()=>ui.closeSheet());
+  await until(async()=>!(await state()).panels.includes('mobile-form'),'dismissing credentials restores folder');
+  await child.locator('#task-bar').evaluate(el=>{el.hidden=false;el.querySelector('#task-label').textContent='正在重命名';});
+  await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('mobile-operation')&&fixtureGallery.some(d=>d.Text?.[3]==='正在重命名')),'short operation draws over the native folder');
+  await child.locator('#task-bar').evaluate(el=>{el.hidden=true;el.querySelector('#task-label').textContent='';});
+  await until(async()=>!(await state()).panels.includes('mobile-operation'),'short operation restores the list');
   const galleryLoaded=()=>page.evaluate(()=>{
     const photos=window.fixtureGallery?.filter(p=>p.Photo);
     return RHWorkspace.state().panels.includes('image-gallery')&&photos?.length&&photos.every(p=>window.fixtureUploads?.has(p.Photo[1]));
   });
   const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
+  await child.locator('body').evaluate(()=>{
+    const image={kind:'image',name:'sample.png',path:'remote://demo/sample.png',size:70};
+    return androidFeatures.media(image,[image]);
+  });
+  await until(galleryLoaded,'native remote photo');
+  assert.deepEqual(await page.evaluate(()=>Object.values(window.fixtureRasters||{})),[true]);
+  checks.push('small remote bitmap accompanies its first native draw');
+  await child.locator('body').evaluate(()=>ui.closeSheet());
+  await until(async()=>!(await state()).panels.includes('image-gallery'),'remote photo restores folder');
   const pictureId=await page.evaluate(()=> 'file:0:'+window.fixtureIcons['测试-1-good.png'].index);
   await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.androidTextPreview.open({name:'fixture.json',path:'rhfiles-device://fixture/docs/fixture.json'},{
     readTextPreview:async()=>({encoding:'UTF-8',text:JSON.stringify({probe:'VisibleHead',items:Array.from({length:625},(_,i)=>'Sample-'+i)},null,2)}),

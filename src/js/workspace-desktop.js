@@ -17,7 +17,9 @@
   let currentPanes=[], submenu=null, imageToken=0, previousImage='', menuOpen=false;
   const nativeMenu = () => Array.from(document.querySelectorAll('.context-menu')).filter(visible).pop();
   function previewLayer(){
-    if(!G.previewOn||G.inspectorTab!=='preview')return '';
+    if(!G.previewOn)return '';
+    if(G.inspectorTab==='disk')return 'disk-usage';
+    if(G.inspectorTab!=='preview')return '';
     const content=$('preview-content');
     if(!content||shown('#preview-content :is(iframe,video,audio,canvas,object)'))return '';
     if(content.querySelector('.preview-code-shell,.docx-preview'))return 'text-preview';
@@ -95,7 +97,7 @@
     if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest,#search-help-popover')) return 'dialog';
     if (visible($('settings-dialog'))) return preferences.open()||settingsSheet()?'':'settings-editor';
     if (shown('.file-transfer-panel')) return 'transfers';
-    if (G.previewOn && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
+    if (G.previewOn && !previewLayer() && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
       shown('#preview-content :is(iframe,video,audio,canvas,object,.json-preview,.html-preview,.pdf-preview)'))) return 'document';
     if (shown('.recycle-report:not([hidden]),.recycle-banner'))return 'recycle-report';
     if (shown('.rename-input,.inline-rename,.renaming,.tab-rename-input')) return 'rename';
@@ -124,6 +126,7 @@
   }
   function preview(bind) {
     if(!G.previewOn)return null;
+    if(G.inspectorTab==='disk')return {title:t('diskUsage.tab'),kind:'preview',items:[]};
     const content=$('preview-content'), title=trim($('preview-file-name').textContent);
     const img=content.querySelector('img');
     const src=img?.src||'';
@@ -281,7 +284,7 @@
     return false;
   }
   function key(e,send){
-    if(settingsSheet()||dialogStack().length||nameEditor())return false;
+    if(settingsSheet()||dialogStack().length||nameEditor()||e.target?.closest?.('#preview-pane'))return false;
     if(e.key==='Escape'&&mousePointer!==null){
       send({kind:'cancel',pointer:mousePointer,time:e.timeStamp});
       mousePointer=null;

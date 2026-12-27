@@ -11,7 +11,14 @@ await context.addInitScript(()=>{
   window.__TAURI_INTERNALS__={convertFileSrc:()=>pixel,invoke:async(command,args={})=>{switch(command){case 'get_permission_status':return {manageExternalStorage:true,sharedStorageReadable:true};case 'index_status':return {entryCount:1,indexing:false};case 'index_start':return;case 'app_info':return {version:'preview-qa'};case 'debug_note':return;case 'get_logs':return {entries:[]};case 'list_dir':return {path:args.path,entries:m.entries};default:throw Error('Unmocked Rust '+command)}}};
   window.RHFilesNative={postMessage(raw){const {id,command,args={}}=JSON.parse(raw);m.calls.push({command,args});Promise.resolve().then(async()=>{switch(command){
     case 'groups.state':return {groups:[],deviceId:'0'.repeat(64),defaultDeviceName:'Preview QA'};case 'capabilities':return {version:3,nativeBack:true};case 'theme':case 'permission':return true;case 'roots':return [{path:local,label:'内部存储'},{path:remote,label:'QA 网络',network:true,provider:true,protocol:'rhfiles'}];case 'shares':case 'connection.retired':return [];case 'fileServer.requested':return false;
-    case 'connection.get':return {id:args.id,type:'rhfiles',name:'QA 网络',needsPassword:false};case 'list':return {path:args.path,entries:m.remoteEntries};case 'media.image':return {dataUrl:pixel,width:400,height:700};
+    case 'connection.get':return {id:args.id,type:'rhfiles',name:'QA 网络',needsPassword:false};case 'list':return {path:args.path,entries:m.remoteEntries};case 'media.image':{
+      if(m.queue&&args.maxEdge===1920){
+        const ticket={path:args.path};m.queue.push(ticket);
+        await new Promise((resolve,reject)=>{ticket.finish=resolve;ticket.fail=()=>reject(Error('QA unavailable'));});
+        return {dataUrl:pixel.replace('150','450'),width:450,height:700};
+      }
+      return {dataUrl:pixel,width:150,height:700};
+    }
     case 'text.preview':{const name=args.path.split('/').pop();if(name==='delayed.json')await new Promise(resolve=>setTimeout(resolve,500));const text=m.texts[name];if(text===undefined)throw Error('二进制文件');const bytes=new TextEncoder().encode(text),max=args.maxBytes||256*1024;return {text:new TextDecoder().decode(bytes.slice(0,max)),truncated:bytes.length>max,encoding:'UTF-8',bytesRead:Math.min(bytes.length,max),maxBytes:max};}
     case 'text.preview.cancel':return true;
     case 'create':{if(args.name==='拒绝创建')throw Error('服务器拒绝写入 HTTP 403');if(m.remoteEntries.some(e=>e.name===args.name))throw Error('目标已存在；未覆盖');const value={name:args.name,path:args.parent.replace(/\/$/,'')+'/'+encodeURIComponent(args.name),isDir:args.directory,kind:args.directory?'folder':'document',size:0,modifiedMs:1};m.remoteEntries.push(value);return value.path;}
@@ -57,6 +64,42 @@ try{
   check(!(await call('preview.text.state')).open&&await page.evaluate(()=>__previewQA.calls.some(row=>row.command==='text.preview.cancel')),'closing a pending preview cancels its request and ignores late data');
   await page.locator('#filelist .name').getByText('sample.apk',{exact:true}).click();await page.waitForFunction(()=>__previewQA.calls.some(row=>row.command==='cache.install'));
   check(await page.evaluate(()=>__previewQA.calls.find(row=>row.command==='job.start').args.op==='cache-open'),'APK uses a background cache task and then the system installer');await page.evaluate(()=>ui.closeSheet());
+  await page.evaluate(()=>{
+    const qa=__previewQA;qa.queue=[];
+    qa.remoteEntries=Array.from({length:60},(_,i)=>{
+      const name='image-'+String(i).padStart(2,'0')+'.jpg';
+      return {name,kind:'image',path:qa.remote+name,isDir:false,size:1024,modifiedMs:2};
+    });
+  });
+  await call('navigation.refresh');
+  const imageRow=page.locator('#filelist [data-path]').filter({hasText:'image-02.jpg'}).first();
+  await imageRow.locator('img').waitFor();
+  for(const mode of ['continuous','paged']){
+    await call('gallery.mode.set',{mode});
+    await page.evaluate(()=>__previewQA.queue=[]);
+    await imageRow.locator('.name').click();
+    await page.waitForFunction(()=>__previewQA.queue.length>0);
+    check(await page.evaluate(()=>__previewQA.queue.length===1&&__previewQA.queue[0].path.endsWith('image-02.jpg')),mode+' opens the selected remote frame before its neighbors');
+    await page.waitForFunction(()=>[...document.querySelectorAll('.gallery-page img')].some(e=>e.alt==='image-02.jpg'&&e.naturalWidth===150&&getComputedStyle(e).visibility==='visible'));
+    check(true,mode+' shows the cached thumbnail during a slow full read');
+    await call('gallery.seek',{index:24});await call('gallery.seek',{index:45});
+    await page.evaluate(()=>__previewQA.queue[0].finish());
+    await page.waitForFunction(()=>__previewQA.queue.length>1);
+    check(await page.evaluate(()=>__previewQA.queue.length===2&&__previewQA.queue[1].path.endsWith('image-45.jpg')),mode+' skips stale work after fast seeks');
+    await page.evaluate(()=>__previewQA.queue[1].finish());
+    await page.waitForFunction(()=>[...document.querySelectorAll('.gallery-page img')].some(e=>e.alt==='image-45.jpg'&&e.naturalWidth===450&&getComputedStyle(e).visibility==='visible'));
+    check((await call('gallery.state')).index===45,mode+' ignores the old response and displays the requested photo');
+    await page.waitForFunction(()=>__previewQA.queue.length>2);
+    await page.evaluate(()=>{ui.closeSheet();__previewQA.queue[2].finish();});
+    await page.waitForTimeout(50);
+    check(await page.evaluate(()=>__previewQA.queue.length===3),mode+' closing the gallery cancels queued reads');
+  }
+  await page.evaluate(()=>__previewQA.queue=[]);await imageRow.locator('.name').click();
+  await page.waitForFunction(()=>__previewQA.queue[0]?.fail);
+  await page.evaluate(()=>__previewQA.queue[0].fail());
+  await page.locator('.gallery-load-state.danger').filter({hasText:'QA unavailable'}).waitFor();
+  check(true,'a cached thumbnail never hides the remote error');
+  await page.evaluate(()=>{ui.closeSheet();__previewQA.queue[1]?.finish();__previewQA.queue=null;});
   await call('navigation.open',{path:'/storage/emulated/0'});await page.locator('#filelist .name').getByText('b.jpg',{exact:true}).click();
   check((await call('gallery.state')).mode==='paged','existing paged mode stays the default');await page.getByRole('button',{name:'连续浏览',exact:true}).click();await page.locator('.continuous-viewer').waitFor();
   const viewport=page.locator('.media-viewport');

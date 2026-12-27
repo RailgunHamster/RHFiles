@@ -1,4 +1,17 @@
 const test=require('node:test'),assert=require('node:assert/strict'),m=require('../js/list-model.js');
+test('gallery can reuse only a current, authorized thumbnail without refetching it',async()=>{
+  let reads=0;
+  const loader=m.thumbnailLoader(async()=>({dataUrl:'sample'+(++reads)}));
+  const entry={path:'remote://sample/01.png',modifiedMs:1,size:2,revision:'v1'};
+  assert.equal(loader.peek(entry),'');
+  await loader.load(entry,()=>true,'test-key');
+  assert.equal(loader.peek(entry),'sample1');
+  assert.equal(loader.peek({...entry,revision:'v2'}),'');
+  assert.equal(loader.textureKey({...entry,revision:'v2'}),undefined);
+  loader.clear();
+  assert.equal(loader.peek(entry),'');
+  assert.equal(reads,1);
+});
 test('virtual window stays bounded and aligns grid rows',()=>{for(let s=0;s<100000;s+=97){const r=m.range(s,800,136,4,20000);assert.equal(r.first%4,0);assert.ok(r.last-r.first<=56);assert.ok(r.first<=r.last)}});
 test('albums use full parent path, not identical folder leaf names',()=>{const groups=m.albums([{path:'/a/Pictures/1.jpg',size:3},{path:'/b/Pictures/2.jpg',size:5},{path:'/a/Pictures/3.jpg',size:7}],p=>p.slice(0,p.lastIndexOf('/')),p=>p.split('/').pop());assert.equal(groups.length,2);assert.equal(groups[0].count,2);assert.equal(groups[0].size,10);assert.equal(groups[0].cover.path,'/a/Pictures/1.jpg')});
 test('layout avoids vertical hinge and horizontal tabletop gap',()=>{assert.equal(m.layout(390,800).rail,0);assert.equal(m.layout(1280,800).left,232);let b=m.layout(900,800,{separating:true,orientation:'vertical',bounds:{left:430,right:470,top:0,bottom:800}});assert.equal(b.left,470);assert.equal(b.width,430);b=m.layout(800,1000,{separating:true,orientation:'horizontal',bounds:{left:0,right:800,top:490,bottom:510}});assert.equal(b.height,490);});

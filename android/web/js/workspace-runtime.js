@@ -257,6 +257,16 @@
         const animation=needsModel?snapshot.animation:null;
         const bitmaps=animation?[animation.frame]:[];let bytes=animation?.frame.data.length||0;
         const byteBudget=snapshot.model.phone?4800000:9400000;
+        // Bound first-frame uploads separately so animation and regular misses
+        // still have room in the frame. Larger photos retain the tiled path.
+        const submitted=[];
+        if(needsModel&&snapshot.initial?.length){
+          for(const item of snapshot.initial.sort((a,b)=>b.area-a.area)){
+            if(submitted.length>=3||bytes+item.data.length>1400000)break;
+            bitmaps.push({key:item.key,data:item.data});bytes+=item.data.length;
+            submitted.push(item.record);
+          }
+        }
         while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<byteBudget){
           const entry=images.shift();bytes+=entry.data.length;bitmaps.push(entry);
         }
@@ -270,6 +280,7 @@
         if(!shown)markStartup(true);
         const result=await invoke('workspace_frame',{frame});
         if(!shown)markStartup(false);
+        for(const record of submitted)record.submitted=true;
         animation?.ack();
         lastDuration=Math.round((performance.now()-begin)*10)/10;
         if(!enabled||stopped||document.hidden||adapter.blocked()){

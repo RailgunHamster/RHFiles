@@ -25,6 +25,8 @@
 
 | 入口 | 原生图层 | 回归检查 |
 |---|---|---|
+| 桌面空间占用侧栏 | disk-usage | workspace-browser-check.mjs 从图片切入占用分析、用方向键换行、确认未改变文件选择，再切回图片 |
+| 安卓表单、短任务 | mobile-form、mobile-operation | native-workspace-check.mjs 检查重命名、取消、密码遮罩及完成后的文件列表 |
 | 桌面空格预览、侧栏、全屏 | image-preview、image-preview-fullscreen | workspace-browser-check.mjs 检查四种显示模式和 Esc 后选择不变 |
 | 独立窗口、连续浏览、双击看图 | image-viewer | file-viewer-browser-check.mjs --native 检查图片像素、描边图标、缩放、平移与右键操作 |
 | 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
@@ -44,7 +46,7 @@ PDF.js 继续解析文件、栅格化页面并提供可选择的文本层。页�
 
 移动端表单沿用系统输入法、焦点与无障碍树。控件通过现有自动化接口发出业务操作，原生层按可见范围绘制文本、选择状态、图标、进度和弹窗。任务轮询仅在任务顺序、状态、结果或可用操作改变时重建卡片。文件进度变化时原地更新数值。
 
-本地与设备端资源继续走各自的授权读取接口。桌面使用应用资源协议或设备资源地址，手机远程预览使用 media.image 的结果。解码后进入同一绘制路径。测试中使用合成目录的成功记录不能证明真实网络服务可用。
+本地与设备端资源继续走各自的授权读取接口。桌面使用应用资源协议或设备资源地址，手机远程预览使用 media.image 的结果。逐张和连续浏览优先读取当前照片，丢弃已离开的排队请求。每个视图只启动一个远程读取，已交给原生层的读取在关闭后允许结束，结果丢弃。列表中的缓存缩略图可作临时预览。对已由安卓校正方向和缩放的 PNG、JPEG，最长边不超过 1920 像素且数据地址不超过 120 万字符时，原生层可以直接接收压缩图。首帧预送总计不超过 140 万字符、三张图。其余图片继续分块。解码后进入同一绘制路径。测试中使用合成目录的成功记录不能证明真实网络服务可用。
 
 运行 node scripts/testing/workspace-suite.mjs 生成 test-artifacts/workspace/fixture-*.png。在 Windows 指定 RHFILES_TEST_EXECUTABLE 后运行 node scripts/testing/workspace-picture-window.mjs，用隔离的配置目录启动完整程序，验证独立窗口中的资源协议、插件和 GPU 后端。切换渲染器可调用 workspace.mode.set。workspace.state 返回当前后端、图层、帧数与停止原因。
 

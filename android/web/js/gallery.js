@@ -78,11 +78,102 @@ const androidGallery=(()=>{
     if(selected==='download-device'){ui.closeSheet();return androidFeatures.download([entry.path]);}
     if(selected==='delete')return remove(entry.path);
   }
+  // The native remote decoder is serialized. Keep the queue here so a seek can
+  // still change which frame starts next. A closed view never retains a URL.
+  function imageLoader(app,signal,capacity){
+    const cache=new Map(),requests=new Map(),probes=new Set(),limit=16*1024*1024;
+    let chars=0,busy=false,scheduled=false;
+    function forget(key){const url=cache.get(key);if(url){cache.delete(key);chars-=url.length;}}
+    function remember(key,url){
+      if(!url||url.length>limit)return;
+      forget(key);cache.set(key,url);chars+=url.length;
+      while(chars>limit||cache.size>capacity)forget(cache.keys().next().value);
+    }
+    function prune(job){job.targets=job.targets.filter(target=>target.alive());}
+    function schedule(){if(!scheduled&&!signal.aborted){scheduled=true;queueMicrotask(pump);}}
+    async function pump(){
+      scheduled=false;
+      if(signal.aborted)return;
+      let best=null,distance=Infinity;
+      for(const job of requests.values()){
+        prune(job);
+        if(job.running)continue;
+        if(!job.targets.length){requests.delete(job.key);continue;}
+        for(const target of job.targets){
+          const next=target.distance();
+          if(next<distance){distance=next;best=job;}
+        }
+      }
+      if(!best||busy)return;
+      busy=true;best.running=true;
+      try{
+        const url=await api.imageUrl(best.item);
+        if(signal.aborted)return;
+        prune(best);
+        if(best.targets.length)remember(best.key,url);
+        for(const target of best.targets)if(target.alive())target.show(url);
+      }catch(error){
+        for(const target of best.targets)if(target.alive())target.fail(error);
+      }finally{requests.delete(best.key);busy=false;schedule();}
+    }
+    signal.addEventListener('abort',()=>{
+      for(const job of requests.values())job.targets.length=0;
+      requests.clear();cache.clear();chars=0;
+      for(const probe of probes){
+        probe.onload=probe.onerror=null;probe.removeAttribute('src');
+      }
+      probes.clear();
+    },{once:true});
+    return function bind(item,image,status,current,distance,measure){
+      const key=JSON.stringify([item.path,item.modifiedMs,item.size,item.revision]);
+      const alive=()=>!signal.aborted&&current();
+      let preview=false,failed=false;
+      const visible=()=>{image.style.visibility='';status.hidden=!failed;measure?.();};
+      const fail=error=>{
+        if(!alive())return;
+        failed=true;status.hidden=false;status.textContent=error?'无法查看图片：'+(error.message||error):'图片无法解码';status.classList.add('danger');
+      };
+      image.style.visibility='hidden';
+      const show=url=>{
+        if(!alive())return;
+        if(!url){fail();return;}
+        const apply=()=>{
+          if(!alive())return;
+          image.onload=()=>{if(alive())visible();};
+          image.onerror=()=>{if(alive()){forget(key);image.style.visibility='hidden';fail();}};
+          image.src=url;
+        };
+        // Keep a decoded thumbnail on the native surface until the replacement
+        // can be drawn. Do not create a second decoder for ordinary local files.
+        if(!preview){apply();return;}
+        const probe=new Image();
+        probes.add(probe);
+        const done=()=>{probes.delete(probe);probe.onload=probe.onerror=null;};
+        probe.onload=()=>{done();apply();};
+        probe.onerror=()=>{done();if(alive()){forget(key);fail();}};
+        probe.src=url;
+      };
+      if(!item.path.startsWith('remote://')){api.imageUrl(item).then(show,fail);return;}
+      image.dataset.remoteRaster='1';
+      const url=cache.get(key);
+      if(url){remember(key,url);show(url);return;}
+      const thumb=app.thumbnails?.peek?.(item);
+      if(thumb){
+        image.onload=()=>{if(alive()){preview=true;visible();}};
+        image.onerror=()=>{};
+        image.src=thumb;
+      }
+      let job=requests.get(key);
+      if(!job){job={key,item,targets:[]};requests.set(key,job);}
+      job.targets.push({alive,distance,show,fail});
+      schedule();
+    };
+  }
   function open(entry,entries,app){
     if(mode()==='continuous')return androidContinuousGallery.open(entry,entries,app,register);
     const images=entries.filter(e=>!e.isDir&&e.kind==='image');if(!images.some(e=>e.path===entry.path))images.push(entry);
     let index=images.findIndex(e=>e.path===entry.path),epoch=0,zoom=1,rotation=0,x=0,y=0,origin,samples=[],dx=0,dy=0,moved=false,sliding=false,settling=false,tapTimer,settleTimer;
-    const controller=new AbortController(),signal=controller.signal,points=new Map(),cache=new Map();
+    const controller=new AbortController(),signal=controller.signal,points=new Map(),bind=imageLoader(app,signal,5);
     if(!ui.openSheet('',[]))return;const panel=document.getElementById('sheet-panel');panel.classList.add('viewer','image-viewer');
     const viewport=ui.el('div','media-viewport'),track=ui.el('div','gallery-track'),header=ui.el('header','viewer-topbar'),title=ui.el('div','viewer-filename'),toolbar=ui.el('div','viewer-toolbar'),info=ui.el('div','viewer-info');
     title.id='viewer-filename';viewport.append(track);panel.append(viewport,header,toolbar,info);let currentImage;
@@ -100,7 +191,6 @@ const androidGallery=(()=>{
     header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
     const clearView=register({mode:'paged',signal,entry:()=>images[index],entries:images,app,controls,seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:index,zoom,rotation,fullscreen:ui.isPreviewFullscreen(),previewIndex:progressBar.preview(),loopBoundary:boundary.state()})});
     function seekAt(at){clearTimeout(settleTimer);settling=sliding=false;points.clear();origin=null;index=at;render();}
-    function source(item){const key=JSON.stringify([item.path,item.modifiedMs,item.size]);if(!cache.has(key)){if(cache.size>=5)cache.delete(cache.keys().next().value);const task=api.imageUrl(item);cache.set(key,task);task.catch(()=>{if(cache.get(key)===task)cache.delete(key);});}return cache.get(key);}
     function render(){
       const token=++epoch;currentImage=null;
       for(const old of track.querySelectorAll('img')){old.onload=old.onerror=null;old.removeAttribute('src');}
@@ -111,8 +201,7 @@ const androidGallery=(()=>{
         const page=ui.el('div','gallery-page');page.style.left=relative*100+'%';page.dataset.relative=relative;
         const image=new Image();image.crossOrigin='anonymous';image.className='full-media';image.alt=relative===0?item.name:'';image.decoding='async';image.draggable=false;
         const status=ui.el('div','gallery-load-state','正在读取图片…');page.append(image,status);track.append(page);if(relative===0)currentImage=image;
-        image.onload=()=>{status.hidden=true;};image.onerror=()=>{cache.delete(JSON.stringify([item.path,item.modifiedMs,item.size]));status.hidden=false;status.textContent='图片无法解码';};
-        source(item).then(url=>{if(!signal.aborted&&token===epoch)image.src=url;}).catch(error=>{if(!signal.aborted&&token===epoch){status.textContent='无法查看图片：'+(error.message||error);status.classList.add('danger');}});
+        bind(item,image,status,()=>token===epoch,()=>Math.abs(relative));
       }
     }
     function animate(delta){
@@ -150,8 +239,8 @@ const androidGallery=(()=>{
     RHFilesUI.listen(viewport,'dblclick',()=>{clearTimeout(tapTimer);zoom=zoom===1?2:1;x=y=0;transform();},{signal},"android.web.js.gallery.open.ecc9bd5c139a");
     RHFilesUI.listen(viewport,'wheel',event=>{event.preventDefault();zoom=Math.max(.25,Math.min(8,zoom*(event.deltaY>0?.9:1.1)));transform();},{passive:false,signal},"android.web.js.gallery.open.eb6ce9fd7939");
     RHFilesUI.listen(document,'keydown',event=>{if(event.target.closest?.('dialog')||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName))return;if(event.key==='ArrowRight')animate(1);if(event.key==='ArrowLeft')animate(-1);if(event.key==='Home')seekAt(0);if(event.key==='End')seekAt(images.length-1);},{signal},"android.web.js.gallery.open.ea5a60ea371d");
-    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();clearTimeout(tapTimer);clearTimeout(settleTimer);epoch++;for(const image of track.querySelectorAll('img'))image.removeAttribute('src');cache.clear();});
+    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();clearTimeout(tapTimer);clearTimeout(settleTimer);epoch++;for(const image of track.querySelectorAll('img'))image.removeAttribute('src');});
     render();
   }
-  return {open,mode,setMode,state,control,auto,seek,progress,modeSwitch,more,remove};
+  return {open,imageLoader,mode,setMode,state,control,auto,seek,progress,modeSwitch,more,remove};
 })();

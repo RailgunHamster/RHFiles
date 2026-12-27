@@ -241,7 +241,7 @@
       }
       if(root!==parent()){
         api()?.observe(document.body);
-        root.RHWorkspaceDocuments?.observe(document,invalidate,()=>formKey()||visible($('sheet'))||visible($('media-waterfall-overlay')));
+        root.RHWorkspaceDocuments?.observe(document,invalidate,()=>formKey()||visible($('sheet'))||visible($('task-bar'))||visible($('media-waterfall-overlay')));
       }
       invalidate();
     }
@@ -433,14 +433,32 @@
     function documentView(){
       if(!root.RHWorkspaceDocuments)return null;
       const frames=sources(),layers=[];
-      for(const {el,win} of [{win:root,el:null},...frames]){
+      const panes=frames.some(f=>f.win===root)?frames:[{win:root,el:null},...frames];
+      for(const {el,win} of panes){
         const sheet=win.document.getElementById('sheet');
         const waterfall=win.document.getElementById('media-waterfall-overlay');
         const gallery=visible(sheet)&&sheet.querySelector('#sheet-panel.image-viewer');
         const pdf=visible(sheet)&&sheet.querySelector('#sheet-panel.pdf-viewer-sheet .pdf-reader');
         const text=visible(sheet)&&sheet.querySelector('#sheet-panel.text-preview')&&!sheet.querySelector('iframe');
         const form=win.rhfilesWorkspacePane?.formKey();
-        if(!gallery&&!pdf&&!text&&!visible(waterfall)&&!form)continue;
+        if(!gallery&&!pdf&&!text&&!visible(waterfall)&&!form){
+          // Use the native list as the backdrop. The sheet retains the actual
+          // input for the IME, selection handles and platform autofill.
+          if(!win.rhfilesWorkspacePane||!frames.length)continue;
+          const offset=el&&win!==root?el.getBoundingClientRect():{x:0,y:0};
+          if(visible(sheet)&&sheet.querySelector('.sheet-form,.feature-form')&&!sheet.querySelector('iframe,video,canvas,textarea')){
+            layers.push({node:sheet,kind:'mobile-form',offset,background:'#10182070',
+              region:{x:offset.x,y:offset.y,w:win.innerWidth,h:win.innerHeight}});
+          }else if(!visible(sheet)){
+            const task=win.document.getElementById('task-bar');
+            if(visible(task)){
+              const r=task.getBoundingClientRect();
+              layers.push({node:task,kind:'mobile-operation',offset,background:'#00000000',
+                region:{x:offset.x+r.x,y:offset.y+r.y,w:r.width,h:r.height}});
+            }
+          }
+          continue;
+        }
         if(!gallery&&!pdf&&visible(sheet)&&sheet.querySelector('video,canvas,iframe'))continue;
         const fullPage=form&&!gallery&&!pdf&&!text&&!visible(waterfall);
         const node=gallery||pdf||text?sheet:fullPage?win.document.body:waterfall;

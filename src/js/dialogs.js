@@ -1145,7 +1145,7 @@ function renderDiskUsage(data) {
     const isDirectory = typeof node.is_dir==='boolean'?node.is_dir:Array.isArray(node.children);
     return `<button class="disk-usage-row${isDirectory ? ' is-directory' : ''}" data-index="${index}" data-path="${esc(path)}" title="${esc(displayPath(path))}" aria-selected="false">
       <span class="disk-usage-indent" style="width:${Math.min(level, 8) * 16}px"></span>
-      <span class="disk-usage-icon">${isDirectory ? '&#128193;' : '&#128196;'}</span>
+      <span class="disk-usage-icon">${_fluentIcon({is_dir:isDirectory,path,name:dustDisplayName(path),extension:path.split('.').pop()})}</span>
       <span class="disk-usage-name">${esc(dustDisplayName(path))}</span>
       <span class="disk-usage-bar-track"><span class="disk-usage-bar" style="width:${percent.toFixed(2)}%"></span></span>
       <span class="disk-usage-size">${esc(String(node.size || ''))}</span>

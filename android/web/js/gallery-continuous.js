@@ -7,7 +7,7 @@ const androidContinuousGallery=(()=>{
     if(!ui.openSheet('',[]))return;
     const panel=document.getElementById('sheet-panel');panel.classList.add('viewer','image-viewer','continuous-viewer');
     const strip=RHFilesImageStrip.create(images.length,{loop:true});let stripFrames=new Map();
-    const controller=new AbortController(),signal=controller.signal,points=new Map(),pages=new Map(),cache=new Map();
+    const controller=new AbortController(),signal=controller.signal,points=new Map(),pages=new Map(),bind=androidGallery.imageLoader(app,signal,32);
     const viewport=ui.el('div','media-viewport'),track=ui.el('div','gallery-track'),header=ui.el('header','viewer-topbar'),title=ui.el('div','viewer-filename'),toolbar=ui.el('div','viewer-toolbar'),info=ui.el('div','viewer-info');
     title.id='viewer-filename';viewport.append(track);panel.append(viewport,header,toolbar,info);
     const boundary=RHFilesImageStrip.boundaryLayer(viewport,{label:'末张 · 首张',first:'已回到第一张',last:'已回到最后一张'});
@@ -36,10 +36,12 @@ const androidContinuousGallery=(()=>{
         if(!page){
           const item=images[strip.item(at)];page=ui.el('div','gallery-page');page.dataset.imageIndex=String(strip.item(at));page.dataset.slot=String(at);pages.set(at,page);
           const image=new Image(),status=ui.el('div','gallery-load-state','正在读取图片…');image.crossOrigin='anonymous';image.className='full-media';image.alt=item.name;image.decoding='async';image.draggable=false;
-          image.onload=()=>{status.hidden=true;if(signal.aborted||pages.get(at)!==page)return;const anchor=Math.round(position),shift=strip.offset(position)-strip.offset(anchor);strip.measure(strip.item(at),image.naturalWidth,image.naturalHeight);position=strip.move(anchor,shift);render();};image.onerror=()=>{status.hidden=false;status.textContent='图片无法解码';};page.append(image,status);track.append(page);
-          const key=JSON.stringify([item.path,item.modifiedMs,item.size]);
-          if(!cache.has(key)){if(cache.size>=32)cache.delete(cache.keys().next().value);const task=api.imageUrl(item);cache.set(key,task);task.catch(()=>{if(cache.get(key)===task)cache.delete(key);});}
-          cache.get(key).then(url=>{if(!signal.aborted&&pages.get(at)===page)image.src=url;}).catch(error=>{if(!signal.aborted&&pages.get(at)===page){status.textContent='无法查看图片：'+(error.message||error);}});
+          page.append(image,status);track.append(page);
+          bind(item,image,status,()=>pages.get(at)===page,()=>Math.abs(at-position),()=>{
+            const anchor=Math.round(position),shift=strip.offset(position)-strip.offset(anchor);
+            strip.measure(strip.item(at),image.naturalWidth,image.naturalHeight);
+            position=strip.move(anchor,shift);render();
+          });
         }
         const f=stripFrames.get(at);page.style.left=f.left+'px';page.style.width=f.width+'px';page.dataset.relative=String(at-index);
       }
@@ -98,7 +100,7 @@ const androidContinuousGallery=(()=>{
     RHFilesUI.listen(document,'keydown',event=>{if(event.target.closest?.('dialog')||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName)||event.target.isContentEditable)return;if(event.key===' '){event.preventDefault();if(!event.repeat)void RHFilesAPI.invoke('gallery.auto.toggle').catch(error=>ui.toast(error.message||String(error)));return;}if(event.key==='Home'){event.preventDefault();seekAt(0);}if(event.key==='End'){event.preventDefault();seekAt(images.length-1);}if(event.key==='ArrowRight'){event.preventDefault();jump(1);}if(event.key==='ArrowLeft'){event.preventDefault();jump(-1);}},{signal},'android.gallery.continuous.keys');
     let viewportSize='';
     const resize=new ResizeObserver(()=>{const size=viewport.clientWidth+':'+viewport.clientHeight;if(viewportSize&&size!==viewportSize){stop();resetGesture();}viewportSize=size;render();});resize.observe(viewport);
-    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();stop();auto.pause();clearTimeout(tapTimer);resize.disconnect();for(const page of pages.values())page.querySelector('img').removeAttribute('src');pages.clear();cache.clear();});
+    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();stop();auto.pause();clearTimeout(tapTimer);resize.disconnect();for(const page of pages.values())page.querySelector('img').removeAttribute('src');pages.clear();});
     render();
   }
   return {open};

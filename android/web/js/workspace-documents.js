@@ -203,7 +203,7 @@
     const scale=fit==='cover'?Math.max(b.w/w,b.h/h):Math.min(b.w/w,b.h/h,fit==='scale-down'?1:Infinity);
     return box(b.x+(b.w-w*scale)/2,b.y+(b.h-h*scale)/2,w*scale,h*scale);
   }
-  function photo(draw,bitmaps,image,b,clip,style,opacity,ratio) {
+  function photo(draw,bitmaps,image,b,clip,style,opacity,ratio,initial) {
     if(!positive(b))return false;
     const page=image.tagName==='CANVAS';
     if(page?(!image.dataset.rhPage||!image.width||!image.height):(!image.complete||!image.naturalWidth||!image.naturalHeight))return false;
@@ -216,6 +216,17 @@
     if(record===playing?.record&&playing.frame){
       const {key,data}=playing.frame;
       bitmaps.set(key,()=>data);
+      draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
+      return true;
+    }
+    // Android's remote reader already returns an oriented, resized static bitmap.
+    // Submit small ones with their first visible geometry. The native texture can
+    // then be sampled directly without waiting for a canvas round trip per tile.
+    if(initial&&image.dataset.remoteRaster==='1'&&w<=1920&&h<=1920&&record.url.length<=1200000&&
+        /^data:image\/(?:png|jpeg);base64,/.test(record.url)){
+      const key='photo:'+record.id+':raster';
+      bitmaps.set(key,()=>record.url);
+      if(!record.submitted)initial.push({key,data:record.url,record,area:clip.w*clip.h});
       draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
       return true;
     }
@@ -245,7 +256,7 @@
   }
 
   function snapshot(view,phone=false){
-    const draw=[],bitmaps=new Map(),screen=box(0,0,innerWidth,innerHeight);
+    const draw=[],bitmaps=new Map(),initial=phone?[]:null,screen=box(0,0,innerWidth,innerHeight);
     const budget=phone?4400000:9600000;
     const ratio=Math.min(devicePixelRatio||1,Math.sqrt(budget/(screen.w*screen.h)));
     const fill=(b,r,bg,edge='')=>{if(positive(b)&&(bg||edge))draw.push({Box:[b,Math.max(0,Math.min(512,r||0)),bg,edge]})};
@@ -382,7 +393,7 @@
               if(!record.still)candidate={image:el,type,record,score};
             }
           }
-          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
+          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio,initial)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
           return;
         }
         if(el.localName==='svg'){
@@ -492,14 +503,14 @@
     for(const layer of view.layers||[view])rootLayer(layer.node,layer.offset||{x:0,y:0},layer.region,layer.background);
     const model={phone,dark:view.dark!==false,active:0,panes:[{epoch:'document-'+view.kind,count:0,layout:'document'}],presentation:{kind:view.kind,draw}};
     chooseAnimation(candidate);
-    return {model,animated,bitmaps,regions,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
+    return {model,animated,bitmaps,regions,initial,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
       image:key=>key.startsWith('glyph:')?glyphImage(key):bitmaps.get(key)?.()};
   }
   function overlay(base,view){
     const layer=snapshot(view,base.model.phone);
     const image=base.image;
     base.model.presentation={...layer.model.presentation,overlay:true};
-    return {...base,animation:layer.animation,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
+    return {...base,animation:layer.animation,initial:layer.initial,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
       image:key=>layer.bitmaps.has(key)?layer.image(key):image(key)};
   }
   function forget(image){sources.delete(image);}

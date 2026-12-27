@@ -344,6 +344,26 @@ try{
   assert.ok((await page.evaluate(()=>RHWorkspace.state())).panels.includes('image-preview'));
   await renderer.capture('fixture-docked');
   await page.evaluate(()=>{
+    setInspectorMode('disk',false);
+    renderDiskUsage({name:'C:/Workspace',size:'1 GB',children:[
+      {name:'C:/Workspace/Folder',size:'750 MB',children:[]},
+      {name:'C:/Workspace/photo.png',size:'250 MB',is_dir:false}
+    ]});
+  });
+  await settle(()=>RHWorkspace.state().panels.includes('disk-usage')&&
+    window.fixtureImageLayer.draw.some(d=>d.Text?.[3]==='750 MB'));
+  const beforeDiskKeys=await page.evaluate(()=>Array.from(getTab().sel));
+  const rows=page.locator('#disk-usage-results .disk-usage-row');
+  await rows.first().click();
+  await page.keyboard.press('ArrowDown');
+  await settle(()=>document.querySelectorAll('#disk-usage-results .disk-usage-row')[1]?.ariaSelected==='true');
+  assert.deepEqual(await page.evaluate(()=>Array.from(getTab().sel)),beforeDiskKeys);
+  await renderer.capture('fixture-disk-usage');
+  await page.evaluate(()=>setInspectorMode('preview',false));
+  await settle(()=>RHWorkspace.state().panels.includes('image-preview'));
+  await settle(complete);
+  console.log('PASS native photo / disk usage / photo switch, sizing and keyboard focus');
+  await page.evaluate(()=>{
     showProgress('Synthetic copy',{taskId:'qa-copy',currentName:'sample.png'});
     updateProgress({percentage:46,totalBytes:200,bytesTransferred:92},'qa-copy');
   });

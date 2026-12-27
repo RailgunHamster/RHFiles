@@ -33,7 +33,7 @@
     function pump(){while(active<limit&&queue.length){const job=queue.shift();job.targets=job.targets.filter(t=>t.alive());if(!job.targets.length){pending.delete(job.key);continue;}active++;
       Promise.resolve().then(()=>read(job.entry)).then(result=>{if(job.generation!==generation)return;const value=typeof result==='string'?result:result?.dataUrl;remember(job.key,value||'');for(const target of job.targets)if(target.alive()&&value)target.apply(value);},()=>{if(job.generation===generation)remember(job.key,'');}).finally(()=>{for(const target of job.targets)target.done?.();if(pending.get(job.key)===job)pending.delete(job.key);active--;pump();});
     }}
-    const keyOf=entry=>JSON.stringify([entry.path,entry.modifiedMs,entry.size,entry.coverShowHidden,entry.coverEpoch]);
+    const keyOf=entry=>JSON.stringify([entry.path,entry.modifiedMs,entry.size,entry.revision,entry.coverShowHidden,entry.coverEpoch]);
     function request(entry,apply,alive,done){const key=keyOf(entry);const hit=cache.get(key);
       if(hit&&(hit.value||now()-hit.at<60000)){cache.delete(key);cache.set(key,hit);if(hit.value)apply(hit.value);done?.();return;}
       const target={apply,alive,done};const existing=pending.get(key);if(existing){existing.targets.push(target);return;}
@@ -54,7 +54,8 @@
         },()=>{if(alive())return true;finish();return false;},finish);
       });
     }
-    return {request,prune,clear,load,textureKey};
+    const peek=entry=>cache.get(keyOf(entry))?.value||'';
+    return {request,prune,clear,load,textureKey,peek};
   }
   function layout(width,height,hinge){
     let left=0,top=0,right=width,bottom=height,rail=width>=840?232:0;

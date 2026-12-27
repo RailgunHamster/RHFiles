@@ -2177,6 +2177,12 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   flex: 0 0 auto;
 }
 
+.disk-usage-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
 .disk-usage-name {
   min-width: 90px;
   flex: 0 1 230px;
@@ -2198,7 +2204,8 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 58%, #8b5cf6));
+  background-color: var(--accent);
+  background-image: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 58%, #8b5cf6));
 }
 
 .disk-usage-size {

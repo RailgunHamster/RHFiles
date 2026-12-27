@@ -1405,7 +1405,7 @@
     if(await workbench.boot())return;
     configBackup.init(error);
     configSync.init({error,go});
-    androidFeatures.init({state,go,task,setClipboard,paintSelection,refresh:refreshCurrent,refreshLocations,removeFavoritePrefix,button,action,error,favorite,promptDeviceWindowsPath,internalRoot:internalStorageRoot,defaultDownloadDir,setDefaultDownloadDir,chooseDownloadFolder,pathLabel,failures,paneHost});
+    androidFeatures.init({state,go,task,thumbnails,setClipboard,paintSelection,refresh:refreshCurrent,refreshLocations,removeFavoritePrefix,button,action,error,favorite,promptDeviceWindowsPath,internalRoot:internalStorageRoot,defaultDownloadDir,setDefaultDownloadDir,chooseDownloadFolder,pathLabel,failures,paneHost});
     androidUsage.init({state,go,button,action,error,pathLabel,copyablePath});
     androidWaterfall.init({state,go,folderRoute,button,action,error,pathLabel,folderDisplayName,copyablePath,setClipboard,remove,openMedia:openWaterfallMedia});
     androidUpdates.init({go,error});

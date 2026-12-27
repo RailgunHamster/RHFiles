@@ -40,7 +40,23 @@ try {
     log.push({key:'json',...tree});
     console.log('PASS real native JSON tree',JSON.stringify(tree));
     await app.evaluate(`togglePreviewFullscreen(false);
-      showProgress('QA',{taskId:'fixture-operation',currentName:'file.png'});
+      setInspectorMode('disk',false);
+      renderDiskUsage({name:'Workspace',size:'1 GB',children:[
+        {name:'Folder',size:'750 MB',children:[]},
+        {name:'image.png',size:'250 MB',is_dir:false}
+      ]});true`);
+    await until(()=>app.evaluate("RHWorkspace.state().panels.includes('disk-usage')"),'native disk inspector',20000);
+    assert.ok(await app.evaluate(`(()=>{
+      const rows=document.querySelectorAll('.disk-usage-row');
+      const before=JSON.stringify([...getTab().sel]);
+      rows[0].click();
+      rows[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+      return rows[1].getAttribute('aria-selected')==='true'&&before===JSON.stringify([...getTab().sel]);
+    })()`));
+    await app.evaluate("setInspectorMode('preview',false);true");
+    await until(()=>app.evaluate("RHWorkspace.state().panels.includes('text-preview')"),'return from disk inspector',20000);
+    console.log('PASS real native disk inspector, arrow key selection and return');
+    await app.evaluate(`showProgress('QA',{taskId:'fixture-operation',currentName:'file.png'});
       updateProgress({percentage:46,totalBytes:200,bytesTransferred:92},'fixture-operation');true`);
     const panel=key=>until(()=>app.evaluate(`(()=>{
       const {backend,active,panels,frames}=RHWorkspace.state();
