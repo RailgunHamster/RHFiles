@@ -719,6 +719,7 @@ function toggleDualPane(force) {
 }
 
 function updatePaneFocusUI() {
+  syncSearchPane();
   const rightActive = G.dualOn && G.lastActivePane === 'right';
   document.getElementById('pane-left')?.classList.toggle('active-pane', !rightActive);
   document.getElementById('pane-right')?.classList.toggle('active-pane', rightActive);
@@ -730,9 +731,7 @@ function updatePaneFocusUI() {
 let _rpNavigationToken = 0;
 async function rpNavigateTo(path, pushHistory) {
   const pane = G.rp;
-  _searchRequestToken++;
-  G.searchActive = false;
-  G.searchQuery = '';
+  resetPaneSearch(pane);
   pane._archiveToken = (pane._archiveToken || 0) + 1;
   pane._refreshToken = (pane._refreshToken || 0) + 1;
   pane._archiveOpening = null;

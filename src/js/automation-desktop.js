@@ -53,6 +53,38 @@
   register('navigation.state',object({pane}),p=>state(p.pane),'read');
   register('navigation.address.edit',object({pane}),p=>{const {right}=focus(p.pane);enterEditMode(right);return {value:document.getElementById(right?'right-path-input':'path-input').value};});
   register('navigation.address.close',object({pane}),p=>{exitEditMode(target(p.pane).right);return {closed:true};});
+  const searchState=which=>{
+    const {right,state:tab}=target(which),result=tab._searchResult;
+    return {pane:right?'right':'left',tabId:tab.id,query:result?.query||'',scopePath:result?.scopePath||'',
+      mode:result?.mode||_searchMode,active:!!result,running:tab===_searchOwner&&(_searchRunning||!!_searchTimer),
+      count:result?tab.entries.length:0,error:result?.error?describeSearchError(result.error):null};
+  };
+  register('search.state',object({pane}),p=>searchState(p.pane),'read');
+  register('search.focus',object({pane}),p=>{
+    focus(p.pane);const input=document.getElementById('filter-input');input.focus();input.select();return searchState(p.pane);
+  });
+  register('search.run',object({pane,query:string,scope:{type:'string',enum:['folder','global']},
+    mode:{type:'string',enum:['normal','regex','wildcard']}},['query']),async p=>{
+    const {state:tab,right}=focus(p.pane);
+    const query=p.query.trim(),scope=p.scope||_searchScope;
+    if(!query||isRecyclePath(tab.path))reject('INVALID_SEARCH','Use a nonempty folder or index query outside the recycle bin');
+    if(scope==='global'&&G.settings.globalSearchEnabled===false)reject('SEARCH_DISABLED','Global search is disabled');
+    if(scope==='folder'&&!getSearchFolderPath())reject('NO_FOLDER','Select a searchable folder or request global search');
+    const input=document.getElementById('filter-input');
+    input.value='';
+    _searchScope=scope;
+    if(p.mode)toggleSearchMode(p.mode);
+    updateSearchScopeUI();
+    input.value=query;
+    if(!await runSearch(query)||getActivePaneState()!==tab)reject('STALE_SEARCH','The original query or folder changed');
+    return searchState(right?'right':'left');
+  });
+  register('search.close',object({pane}),async p=>{focus(p.pane);await closeFolderSearch();return searchState(p.pane);});
+  register('search.help',object({open:boolean},['open']),p=>{
+    const help=document.getElementById('search-help-popover');
+    if(p.open!==(help.style.display==='block'))toggleSearchHelp();
+    return {open:p.open};
+  });
   window.RHPreviewPdf?.register(api);
   register('preview.media.state',object(),()=>RHPreviewMedia.state(),'read');
   register('preview.media.control',object({

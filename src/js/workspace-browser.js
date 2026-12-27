@@ -203,7 +203,27 @@ const desktopWorkspaceBrowser = (() => {
       groups:order.groups,focus:cursor>=0?order.view(cursor):null,anchor:state.lastIdx>=0?order.view(state.lastIdx):null,
       busy:state._loaded===false,empty:trim(list.querySelector('.file-list-empty,.nav-error,.error,.loading')?.textContent)||t('nav.folderEmpty'),
       cards:path==='home://'?home(bind):[]};
-    if(trash){
+    const results=state._searchResult;
+    const failed=list.querySelector('.navigation-error');
+    if(results){
+      model.home=false;
+      model.cards=[];
+      model.busy=false;
+      model.empty=t(results.error?'search.failedTitle':'search.noResults');
+      if(model.layout==='details')model.rowHeight=Math.max(model.rowHeight,44);
+    }
+    if(failed){
+      model.home=false;
+      model.count=0;
+      model.busy=false;
+      model.selected=0;
+      model.layout='details';
+      model.groups=[];
+      model.focus=null;
+      model.anchor=null;
+      chosen.length=0;
+    }
+    if(trash&&!failed){
       model.layout='recycle';
       model.rowHeight=43;
       model.sort=trash.sort;model.desc=trash.descending;
@@ -291,7 +311,7 @@ const desktopWorkspaceBrowser = (() => {
       const modified=trash?(file.modified_ts?new Date(file.modified_ts).toLocaleString(_lang==='zh'?'zh-CN':_lang,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'):formatFileDate(file.modified_ts,file.modified)||'';
       return {index,name:String(file.name),kind:String(fileTypeLabel(file)||''),folder,icon:kind,thumb,size,
         created:String(formatFileDate(file.created_ts,file.created)||''),modified:String(modified),
-        detail:trash?String(file.original_path||'').replace(/[\\/][^\\/]*$/,''):folder?String(modified):[size,modified].filter(Boolean).join(' · '),selected:sel.has(order.original(index)),
+        detail:results&&file.path?displayPath(parentFolderPath(file.path)):trash?String(file.original_path||'').replace(/[\\/][^\\/]*$/,''):folder?String(modified):[size,modified].filter(Boolean).join(' · '),selected:sel.has(order.original(index)),
         hidden:!!(file.is_hidden||file.hidden),cut:G.clipboard?.op==='cut'&&!!G.clipboard.paths?.has(file.path),
         badge:String(file.git_status||'')};
     }
@@ -357,6 +377,7 @@ const desktopWorkspaceBrowser = (() => {
         return showMenuAt(a.x,a.y,items);
       }
       if(!current())return;
+      if(failed&&['file','selection','blank','sort','column'].includes(what))return;
       focusPane(i);
       if(what==='column-nav'&&strip){
         strip.first=Math.max(0,strip.first+(key==='back'?-1:1));return;

@@ -85,6 +85,20 @@
 .search-box:focus-within { border-color:var(--accent); }
 .search-box svg { color:var(--text-4); flex-shrink:0; }
 .search-box input { flex:1; min-width:0; border:none; outline:none; background:transparent; color:var(--text); }
+.workspace-search #filter-input:focus {
+  position:fixed; z-index:120; box-sizing:border-box; margin:0; padding:0 7px;
+  top:var(--query-top); left:var(--query-left); width:var(--query-width); height:var(--query-height);
+  background:var(--bg-input); border-radius:7px;
+}
+.workspace-search #search-help-popover {
+  position:fixed; right:var(--query-right); top:calc(var(--query-top) + var(--query-height));
+  max-width:calc(100vw - 12px); max-height:min(420px,100vh - var(--query-top) - var(--query-height) - 12px);
+}
+.navigation-error.workspace-search-failure {
+  position:fixed; z-index:55; top:var(--failure-top); left:var(--failure-left);
+  width:var(--failure-width); height:var(--failure-height); margin:0; min-height:0; box-sizing:border-box;
+  max-width:none; overflow:auto; background:var(--bg-card);
+}
 
 .command-bar { display:flex; align-items:center; gap:2px; height:36px; padding:0 10px; background:var(--bg-card); border-bottom:1px solid var(--border); }
 .cmd { display:flex; align-items:center; gap:5px; height:28px; padding:0 10px; background:none; border:none; border-radius:4px; color:var(--text-2); font-size:12px; font-family:inherit; cursor:pointer; white-space:nowrap; transition:background .08s,color .08s; }
@@ -123,6 +137,7 @@
 .search-help-row { display:flex; gap:8px; padding:2px 0; align-items:baseline; }
 .search-help-row code { background:var(--bg-2); padding:1px 5px; border-radius:3px; font-family:monospace; font-size:11px; color:var(--accent); white-space:nowrap; min-width:100px; }
 .search-help-row span { color:var(--text-3); font-size:11px; }
+.search-help-row:has(code + code) code { min-width:0; }
 .search-help-footer { border-top:1px solid var(--border); padding-top:8px; margin-top:4px; font-size:11px; color:var(--text-4); }
 .search-help-footer a { color:var(--accent); text-decoration:none; }
 .search-help-footer a:hover { text-decoration:underline; }

@@ -783,11 +783,51 @@ fn filesystem_search(
 
 // ── Tauri commands ─────────────────────────────────────────────────────────
 
+// The Everything SDK is synchronous and process-global. Keep all its probes
+// behind the same admission gate as the actual query. A stalled IPC call must
+// not accumulate a worker (or a mutex waiter) for every keypress.
+static INDEX_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn timed_index<T: Send + 'static>(
+    busy: &'static AtomicBool,
+    timeout: Duration,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err("SEARCH_TIMEOUT|A previous index query is still running".into());
+    }
+    struct Permit(&'static AtomicBool);
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let permit = Permit(busy);
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("rhfiles-index".into())
+        .spawn(move || {
+            let answer = work();
+            drop(permit);
+            let _ = send.send(answer);
+        })
+        .map_err(|e| format!("EVERYTHING_IPC_UNAVAILABLE|{e}"))?;
+    recv.recv_timeout(timeout)
+        .map_err(|_| "SEARCH_TIMEOUT|The index did not respond in time".to_string())?
+}
+
+fn supports_name_query(query: &str) -> bool {
+    query.starts_with("regex:") || query.starts_with("wildcards:")
+        || !query.contains([':', '|', '!', '"', '<', '>', '*', '?', '/', '\\'])
+}
+
 #[tauri::command(async)]
 pub fn quick_search(query: String, max_results: usize) -> Result<Vec<FileInfo>, String> {
     #[cfg(target_os = "macos")]
     { return filesystem_search(Path::new(&std::env::var("HOME").map_err(|e| e.to_string())?), &query, max_results.min(5_000)); }
-    run_ev_sdk_query(&query, max_results)
+    timed_index(&INDEX_BUSY, Duration::from_secs(9), move || {
+        run_ev_sdk_query(&query, max_results.min(5_000))
+    })
 }
 
 #[tauri::command(async)]
@@ -798,14 +838,15 @@ pub fn search_recursive(
 ) -> Result<Vec<FileInfo>, String> {
     #[cfg(target_os = "macos")]
     { return filesystem_search(Path::new(&path), &query, max_results.min(5_000)); }
-    // Folder-scoped searches must feel immediate even on the first run of the
-    // portable build. Start Everything opportunistically, but use the bounded
-    // filesystem engine until IPC and the database are both ready.
-    if !everything_ipc_alive() || !everything_db_loaded() {
-        kickstart_everything_in_background();
+    let max_results = max_results.min(5_000);
+    let local_matcher = supports_name_query(&query);
+    // Index paths are usually long names. Walk short DOS aliases directly
+    // so returned paths stay under the folder the user actually opened.
+    if local_matcher && path.split(['/', '\\']).any(|p| {
+        p.rsplit_once('~').is_some_and(|(_, suffix)| suffix.starts_with(|c: char| c.is_ascii_digit()))
+    }) {
         return filesystem_search(Path::new(&path), &query, max_results);
     }
-
     let mut scope_query = path.replace('/', "\\");
     while scope_query.len() > 3 && scope_query.ends_with('\\') {
         scope_query.pop();
@@ -816,16 +857,29 @@ pub fn search_recursive(
         format!("path:\"{}\" {}", scope_query, query)
     };
     let query_limit = max_results.saturating_mul(2).max(max_results).min(5_000);
-    let mut results = match run_ev_sdk_query(&everything_query, query_limit) {
+    let wait = if local_matcher { Duration::from_millis(450) } else { Duration::from_secs(9) };
+    let mut results = match timed_index(&INDEX_BUSY, wait, move || {
+        if !everything_ipc_alive() || !everything_db_loaded() {
+            kickstart_everything_in_background();
+            return Err("EVERYTHING_DB_NOT_READY|The search index is not ready".to_string());
+        }
+        run_ev_sdk_query(&everything_query, query_limit)
+    }) {
         Ok(results) => results,
         // Current-folder search must remain useful on a clean portable setup
         // where the Everything service/index is not ready yet. The bounded
         // walker skips protected descendants and never follows junctions.
-        Err(_) => return filesystem_search(Path::new(&path), &query, max_results),
+        Err(_) if local_matcher => return filesystem_search(Path::new(&path), &query, max_results),
+        Err(e) => return Err(e),
     };
     // Everything's path: matcher is substring based. Keep the final boundary
     // check here so a scope such as C:\\work never leaks C:\\workspace results.
     results.retain(|entry| is_path_in_scope(&entry.path, &path));
+    if results.is_empty() && local_matcher {
+        // A valid empty response can precede a just-created file or come
+        // from a non-indexed location. Keep the bounded traversal policy.
+        return filesystem_search(Path::new(&path), &query, max_results);
+    }
     results.truncate(max_results);
     Ok(results)
 }
@@ -840,6 +894,36 @@ mod tests {
     use super::{
         BuiltinMatcher, aliases_for_name, filesystem_search, is_path_in_scope, wildcard_matches,
     };
+
+    #[test]
+    fn slow_index_is_bounded_and_does_not_stack_workers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (send, recv) = std::sync::mpsc::channel::<()>();
+        let slow = super::timed_index(&BUSY, Duration::from_millis(40), move || {
+            recv.recv_timeout(Duration::from_secs(3)).unwrap();
+            Ok("expired")
+        });
+        assert!(slow.unwrap_err().starts_with("SEARCH_TIMEOUT|"));
+        assert!(super::timed_index(&BUSY, Duration::from_secs(1), || Ok("second")).is_err());
+        send.send(()).unwrap();
+        for _ in 0..100 {
+            if !BUSY.load(Ordering::Acquire) { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(super::timed_index(&BUSY, Duration::from_secs(1), || Ok(7)).unwrap(), 7);
+    }
+
+    #[test]
+    fn filters_use_the_index_while_name_modes_can_walk_directories() {
+        for query in ["春日同名", "portrait 2026", "regex:^a.*", "wildcards:*.jpg"] {
+            assert!(super::supports_name_query(query));
+        }
+        for query in ["ext:jpg", "dm:today", "foo|bar", "!draft", "size:>1mb"] {
+            assert!(!super::supports_name_query(query));
+        }
+    }
 
     #[test]
     fn scoped_search_never_leaks_a_similarly_named_unc_share() {

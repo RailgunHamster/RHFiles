@@ -179,6 +179,7 @@
 .type-search-hud { position:fixed; z-index:1200; display:flex; align-items:center; gap:9px; max-width:min(520px,82vw); padding:8px 10px; border:1px solid color-mix(in srgb, var(--accent) 34%, var(--border)); border-radius:9px; background:var(--bg-card); color:var(--text-2); box-shadow:0 7px 24px var(--shadow); font-size:12px; white-space:nowrap; overflow:hidden; pointer-events:none; transform:translateX(-50%); animation:typeSearchIn .12s ease-out; }
 .type-search-query { flex:0 1 auto; min-width:20px; max-width:min(220px,42vw); padding:3px 8px; border-radius:6px; overflow:hidden; text-overflow:ellipsis; background:var(--accent); color:#fff; font-size:14px; line-height:1.25; font-weight:750; letter-spacing:.02em; }
 .type-search-detail { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--text-3); }
+body:has(#rh-workspace-input:not([hidden])) .type-search-detail { padding-right:2em; }
 .type-search-hud.no-match .type-search-query { background:var(--danger, #d14b4b); }
 @keyframes typeSearchIn { from { opacity:0; transform:translate(-50%, -4px); } to { opacity:1; transform:translate(-50%, 0); } }
 

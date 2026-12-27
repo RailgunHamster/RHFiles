@@ -94,6 +94,7 @@ try{
     if(mod.shift)await page.keyboard.up('Shift');
   }
   const box=async id=>page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
+  await (await import('./workspace-search-check.mjs')).checkSearch({page,renderer,click,box,settle});
   const coords=async (row,name)=>{
     const r=await box('file:0:'+row),header=await box('sort:0:name');
     assert.ok(r&&header,'details row '+row+' and header visible');

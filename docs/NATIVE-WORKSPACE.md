@@ -36,6 +36,7 @@
 | 桌面 RHFiles 设备瀑布流 | image-waterfall、video-waterfall | workspace-waterfall-preview.mjs --device 通过延时响应验证竞态，加 --real --device 验证两个隔离进程之间的缩略图和原始媒体 |
 | 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
 | 桌面标签 | ui-desktop | workspace-tabs-check.mjs 用同一批路径对照原标签宽度、换行和固定状态，读取 GPU 画面末尾像素，检查跨行拖动和 50 个标签时的溢出菜单 |
+| 桌面搜索和图片结果 | search-editor、search-help、type-search、search-failure、navigation-failure | workspace-search-check.mjs 检查异步响应、左右窗格、错误面板、重试和同名图片的目录标注。workspace-search-window.mjs 在隔离的 Windows 程序创建两个同名 PNG，通过系统输入法组合、递归搜索和实际预览尺寸核对选中的图片 |
 | 桌面地址栏 | address-editor | workspace-address-check.mjs 验证鼠标和键盘选择、输入框位置、乱序和退出后的建议。navigation.address.edit 和 navigation.address.close 控制输入，navigation.open 可直接跳转 |
 | 桌面回收站 | recycle-filter、file-dialog | workspace-recycle-check.mjs 配合桌面浏览器检查列表滚动、结果分页和错误提示。workspace-recycle-window.mjs 在隔离窗口用生成的本机和只读远程列表测试左右窗格、中文输入法和焦点恢复，不读写系统回收站 |
 | 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |
@@ -47,6 +48,8 @@
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
+
+桌面搜索框使用与地址栏相同的输入法和原生绘制方式。普通搜索与回收站筛选分别管理状态。在当前目录查找普通名称时，Windows 等待索引的时间上限为 450 毫秒，索引不可用或返回空列表时可切换到有界的本地遍历。显式索引语法仍交给 Everything。每个进程最多有一个索引调用在执行，迟到的结果不能覆盖已切换的窗格。结果行展示的父目录只用于显示，预览、复制和打开所在位置都使用完整路径。
 
 回收站的操作摘要和查看详情入口由 ui-files 在列表上方绘制。详情每页展示 40 个跳过和失败项，自动化接口使用 recycle.results、recycle.results.open、recycle.results.page 和 recycle.results.close，页码从 0 起算。搜索使用对齐当前窗格的原生输入层，输入法提交后才筛选，Esc 退出输入并保留当前筛选。
 

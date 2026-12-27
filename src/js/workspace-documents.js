@@ -266,7 +266,8 @@
     // Even-odd clip paths would re-enable the native input surface in
     // overlaps. Keep the hit-test holes disjoint while painting in z order.
     const regions=[];
-    for(const {region:r} of view.layers||[]){
+    for(const {region:r,passive} of view.layers||[]){
+      if(passive)continue;
       for(let i=regions.length-1;i>=0;i--){
         const b=regions[i],o=cut(b,r);
         if(!positive(o))continue;
@@ -279,7 +280,7 @@
       }
       regions.push(r);
     }
-    if(!regions.length)fill(screen,0,view.background||'#090b0e');
+    if(!view.layers?.length)fill(screen,0,view.background||'#090b0e');
     let animated=false,candidate=null,video=null;
     function rootLayer(node,offset,region,bg){
       const win=node.ownerDocument.defaultView;

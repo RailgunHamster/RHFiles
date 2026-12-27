@@ -2019,22 +2019,14 @@ function showContextMenu(x, y, isRight) {
     ...(!IS_MAC&&sel.some(file=>isDevicePath(file.path)||isFtpPath(file.path))?[{label:String(_lang).startsWith('zh')?'准备拖到其他应用…':'Prepare for dragging into other apps…',icon:'copy',action:()=>RHFilesAPI.invoke('files.prepareExternalDrag',{paths:sel.map(file=>file.path)}).catch(error=>showNotice(String(error)))}]:[]),
     { label: t('search.openLocation'), icon:"location", action: () => {
         if (singleSelection) {
-            document.getElementById("filter-input").value = '';
-            G.searchActive = false;
-            G.searchQuery = '';
             const f = sel[0];
             const parent = parentFolderPath(f.path);
-            navigateTo(parent).then(() => {
-                const tab = getTab();
-                const idx = tab.entries.findIndex(e => e.path === f.path);
-                if (idx >= 0) {
-                    tab.sel.clear(); tab.sel.add(idx); tab.lastIdx = idx;
-                    renderFiles(tab, "file-list", "status-count", "status-selection");
-                    scrollToVisible(idx);
-                }
+            const tab=isRight?G.rp:getTab();
+            (isRight?rpNavigateTo:navigateTo)(parent).then(ok => {
+                if(ok!==false&&tab===(isRight?G.rp:getTab()))selectNavigatedPath(f.path,!!isRight);
             });
         }
-    }, hidden: !G.searchActive || !singleSelection },
+    }, hidden: !(isRight?G.rp:getTab())?._searchResult || !singleSelection },
     { label: t('ctx.share'), icon:"windows-share", action: () => shareSelection(sel), disabled: !hasSelection || hasVirtualRecycle },
     { label: t('ctx.compress'), icon:"archive", submenu: [
       { label: "ZIP", icon:"zip", action: () => compressSelection(sel, currentPath, "zip") },

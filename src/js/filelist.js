@@ -398,7 +398,7 @@ function renderFiles(tabOrPane, listId, countId, selId, isRight) {
   teardownVirtualList(list);
   clearFileListForRender(list);
   if (typeof renderArchiveHeader === 'function') renderArchiveHeader(tabOrPane, list, !!isRight);
-  list.classList.toggle("search-results", !!G.searchActive && !isRight);
+  list.classList.toggle("search-results", !!tabOrPane._searchResult);
   const header = list.closest('.content')?.querySelector('.file-header');
   const recycle=typeof isRecyclePath==='function'&&isRecyclePath(tabOrPane.path);
   list.classList.toggle('recycle-location',recycle);
@@ -406,11 +406,11 @@ function renderFiles(tabOrPane, listId, countId, selId, isRight) {
   if(recycle){if(header)header.classList.remove('details-mode');recycleRender(tabOrPane,list,!!isRight);if(countId)updateStatus(tabOrPane,countId,selId);return;}
   if (header) header.classList.toggle('details-mode', G.layout === 'details');
   scheduleFileHeaderGeometry();
-  if (!entries.length && tabOrPane._loaded === true && !(G.searchActive && !isRight)) {
+  if (!entries.length && (tabOrPane._loaded === true || tabOrPane._searchResult)) {
     const empty = document.createElement('div');
     empty.className = 'file-list-empty';
     empty.setAttribute('role', 'status');
-    empty.textContent = t('nav.folderEmpty');
+    empty.textContent = t(tabOrPane._searchResult?'search.noResults':'nav.folderEmpty');
     list.appendChild(empty);
     if (countId) updateStatus(tabOrPane, countId, selId);
     return;
@@ -546,8 +546,8 @@ function renderDetailsLayout(list, entries, sel, isRight, tabOrPane, listId) {
     }
 
     let pathHtml = "";
-    if (G.searchActive && file.path) {
-      const dirPath = file.path.replace(/\\[^\\]+$/, '');
+    if (tabOrPane._searchResult && file.path) {
+      const dirPath = parentFolderPath(file.path);
       pathHtml = `<span class="row-path" title="${esc(displayPath(file.path))}">${esc(displayPath(dirPath))}</span>`;
     }
 
@@ -653,8 +653,8 @@ function renderCardLayout(list, entries, sel, isRight, tabOrPane, listId) {
     item.draggable = !file.archive_entry && !file.is_recycle_entry && !(typeof isRecyclePath === 'function' && isRecyclePath(file.path));
 
     let pathHtml = "";
-    if (G.searchActive && file.path) {
-      const dirPath = file.path.replace(/\\[^\\]+$/, '');
+    if (tabOrPane._searchResult && file.path) {
+      const dirPath = parentFolderPath(file.path);
       pathHtml = `<div class="thumb-path" title="${esc(displayPath(file.path))}">${esc(displayPath(dirPath))}</div>`;
     }
     item.innerHTML = `
@@ -859,8 +859,8 @@ function renderThumbnailLayout(list, entries, sel, isRight, tabOrPane, listId) {
     nameEl.title = file.name;
 
     let pathEl = null;
-    if (G.searchActive && file.path) {
-      const dirPath = file.path.replace(/\\[^\\]+$/, '');
+    if (tabOrPane._searchResult && file.path) {
+      const dirPath = displayPath(parentFolderPath(file.path));
       pathEl = document.createElement("div");
       pathEl.className = "thumb-path";
       pathEl.textContent = dirPath;

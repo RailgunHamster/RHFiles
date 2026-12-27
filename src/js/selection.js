@@ -66,7 +66,7 @@ function initBoxSelection(listEl) {
   // Click on empty area: clear selection. Capture phase so the click that ends
   // a marquee drag can be stopped before it reaches the row handlers.
   RHFilesUI.listen(listEl,'click', e => {
-    if(e.target.closest('[data-recycle-controls],.recycle-columns,.recycle-more,.recycle-report'))return;
+    if(e.target.closest('.navigation-error,[data-recycle-controls],.recycle-columns,.recycle-more,.recycle-report'))return;
     if (suppressNextClick) {
       suppressNextClick = false;
       e.stopPropagation();
@@ -87,7 +87,7 @@ function initBoxSelection(listEl) {
   }, true,"src.js.selection.initBoxSelection.171b20ce488a");
 
   RHFilesUI.listen(listEl,'mousedown', e => {
-    if (e.target.closest('input.rename-input')) return;
+    if (e.target.closest('input.rename-input,.navigation-error')) return;
     if (e.button === 0 || e.button === 2) {
       // Cancel pending type-search before mouseup/click: its asynchronous
       // completion must not replace the row while this gesture is in flight.

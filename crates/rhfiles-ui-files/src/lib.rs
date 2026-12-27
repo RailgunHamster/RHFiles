@@ -78,19 +78,31 @@ fn file_icon(s: &mut Scene, b: Bounds, row: &Row) {
         );
     }
 }
-fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str) {
+fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str, result: bool) {
     let c = columns(b);
     let leading = c[0];
     file_icon(s, leading.inner(6., 0., 16., b.h).square(16.), row);
     let badge = if row.badge.is_empty() { 0. } else { 24. };
+    let width = leading.w - 38. - badge;
+    let name_height = if result { b.h - 20. } else { b.h };
     s.text(
-        leading.inner(31., 0., leading.w - 38. - badge, b.h),
+        leading.inner(31., 0., width, name_height),
         &row.name,
         12.5,
         main,
         -1,
         row.folder,
     );
+    if result {
+        s.text(
+            leading.inner(31., name_height - 2., width, 20.),
+            &row.detail,
+            11.,
+            "muted",
+            TAB_PATH,
+            false,
+        );
+    }
     if badge > 0. {
         s.center(
             leading.inner(leading.w - badge, 0., badge, b.h),
@@ -163,7 +175,7 @@ fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize, scro
         "divider",
     );
 }
-fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool) {
+fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool, result: bool) {
     let label = if card { 50. } else { 32. };
     let frame = b.inner(7., 5., b.w - 14., b.h - label - 5.);
     let large = if row.thumb.is_empty() {
@@ -186,7 +198,12 @@ fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool
         } else {
             &row.detail
         };
-        s.center(b.inner(6., b.h - 26., b.w - 12., 20.), meta, 11., "muted");
+        let area = b.inner(6., b.h - 26., b.w - 12., 20.);
+        if result {
+            s.text(area, meta, 11., "muted", TAB_PATH, false);
+        } else {
+            s.center(area, meta, 11., "muted");
+        }
     }
     if row.selected {
         s.icon(b.inner(6., 6., 19., 19.), "checked", "accent");
@@ -200,6 +217,7 @@ pub fn layout(req: &Request) -> Scene {
     let mut b = req.slot.rect;
     s.fill(b, "card");
     let tiles = matches!(p.layout.as_str(), "grid" | "cards" | "thumbnails");
+    let result = !phone && req.model.labels.contains_key(&format!("results-{i}"));
     let card = p.layout == "cards";
     let miller = p.layout == "columns";
     if miller && !p.columns.is_empty() {
@@ -375,7 +393,7 @@ pub fn layout(req: &Request) -> Scene {
         if trash {
             recycle::row(&mut s, row_bounds, row, main, i)
         } else if tiles {
-            tile(&mut s, row_bounds, row, main, card, phone);
+            tile(&mut s, row_bounds, row, main, card || result, phone, result);
             if phone {
                 let menu = row_bounds.inner(w - 34., 0., 34., 36.);
                 s.round(menu.square(25.), 12.5, "card", "divider");
@@ -399,7 +417,7 @@ pub fn layout(req: &Request) -> Scene {
                 );
             }
         } else {
-            detail(&mut s, row_bounds, row, main)
+            detail(&mut s, row_bounds, row, main, result)
         }
         if phone && p.swiped == Some(idx) && p.selected == 0 {
             let remove = row_bounds.inner(w - 70., 2., 68., h - 4.);

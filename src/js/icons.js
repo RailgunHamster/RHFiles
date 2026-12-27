@@ -386,7 +386,7 @@ function _useSystemForFile(file) {
 function fileTypeLabel(file) {
   if (_isRecycleEntry(file)) return typeof recycleText === 'function' ? recycleText('title') : t('recycle.title');
   if (file.is_dir) return t('type.fileFolder');
-  const ext = file.extension.toUpperCase();
+  const ext = String(file.extension ?? file.name?.match(/^.+\.([^.]+)$/)?.[1] ?? '').toUpperCase();
   if (!ext) return t('type.file');
   const labels = {
     TXT: t('type.textDoc'), MD: t('type.markdown'), RS: t('type.rustSource'), PY: t('type.pythonFile'), JS: t('type.javascript'), TS: t('type.typescript'),

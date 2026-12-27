@@ -52,47 +52,47 @@
 
     <div class="search-box">
       <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="3.5" stroke="currentColor" stroke-width="1.3"/><path d="M8.5 8.5L12.5 12.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-      <input type="text" id="filter-input" placeholder="Search" spellcheck="false" oninput="applyFilter()">
+      <input type="text" id="filter-input" placeholder="Search" spellcheck="false" oninput="applyFilter(event)">
       <span class="search-engine-chip" id="search-engine-chip" aria-hidden="true">⚡ Everything</span>
       <button class="tb search-scope-btn" id="btn-search-scope" onclick="toggleSearchScope()" title="Search this folder" aria-label="Search this folder"></button>
       <button class="tb search-mode-btn" id="btn-search-mode" onclick="toggleSearchMode()" title="Search mode: Normal">Ab</button>
-      <button class="tb search-help-btn" id="btn-search-help" onclick="toggleSearchHelp()" title="Search syntax help">
+      <button class="tb search-help-btn" id="btn-search-help" onclick="toggleSearchHelp()" data-i18n-title="search.help.title" title="Search syntax help">
         <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.2"/><path d="M6 6a2 2 0 113 1.5C8 8.5 8 9 8 10" stroke="currentColor" stroke-width="1" stroke-linecap="round"/><circle cx="8" cy="12" r="0.5" fill="currentColor"/></svg>
       </button>
       <div class="search-help-popover" id="search-help-popover" style="display:none">
-        <div class="search-help-title">Search Syntax</div>
+        <div class="search-help-title" data-i18n="search.help.title">Search Syntax</div>
         <div class="search-help-section">
-          <div class="search-help-heading">Filters</div>
-          <div class="search-help-row"><code>size:&gt;1mb</code> <span>File size</span></div>
-          <div class="search-help-row"><code>dm:today</code> <span>Modified today</span></div>
-          <div class="search-help-row"><code>dm:thisweek</code> <span>Modified this week</span></div>
-          <div class="search-help-row"><code>ext:mp3;wav</code> <span>File extensions</span></div>
-          <div class="search-help-row"><code>type:audio</code> <span>File type</span></div>
-          <div class="search-help-row"><code>file:</code> / <code>folder:</code> <span>Files/folders only</span></div>
+          <div class="search-help-heading" data-i18n="search.help.filters">Filters</div>
+          <div class="search-help-row"><code>size:&gt;1mb</code> <span data-i18n="search.help.size">File size</span></div>
+          <div class="search-help-row"><code>dm:today</code> <span data-i18n="search.help.today">Modified today</span></div>
+          <div class="search-help-row"><code>dm:thisweek</code> <span data-i18n="search.help.week">Modified this week</span></div>
+          <div class="search-help-row"><code>ext:mp3;wav</code> <span data-i18n="search.help.extension">File extensions</span></div>
+          <div class="search-help-row"><code>type:audio</code> <span data-i18n="search.help.type">File type</span></div>
+          <div class="search-help-row"><code>file:</code> / <code>folder:</code> <span data-i18n="search.help.only">Files/folders only</span></div>
         </div>
         <div class="search-help-section">
-          <div class="search-help-heading">Operators</div>
-          <div class="search-help-row"><code>word1 word2</code> <span>AND</span></div>
-          <div class="search-help-row"><code>word1|word2</code> <span>OR</span></div>
-          <div class="search-help-row"><code>!word</code> <span>NOT</span></div>
-          <div class="search-help-row"><code>"exact phrase"</code> <span>Exact match</span></div>
+          <div class="search-help-heading" data-i18n="search.help.operators">Operators</div>
+          <div class="search-help-row"><code>word1 word2</code> <span data-i18n="search.help.and">AND</span></div>
+          <div class="search-help-row"><code>word1|word2</code> <span data-i18n="search.help.or">OR</span></div>
+          <div class="search-help-row"><code>!word</code> <span data-i18n="search.help.not">NOT</span></div>
+          <div class="search-help-row"><code>"exact phrase"</code> <span data-i18n="search.help.exact">Exact match</span></div>
         </div>
         <div class="search-help-section">
-          <div class="search-help-heading">Size examples</div>
-          <div class="search-help-row"><code>size:empty</code> <span>0 bytes</span></div>
-          <div class="search-help-row"><code>size:&gt;100mb</code> <span>Larger than 100MB</span></div>
-          <div class="search-help-row"><code>size:1mb..10mb</code> <span>1MB to 10MB</span></div>
+          <div class="search-help-heading" data-i18n="search.help.sizes">Size examples</div>
+          <div class="search-help-row"><code>size:empty</code> <span data-i18n="search.help.empty">0 bytes</span></div>
+          <div class="search-help-row"><code>size:&gt;100mb</code> <span data-i18n="search.help.larger">Larger than 100MB</span></div>
+          <div class="search-help-row"><code>size:1mb..10mb</code> <span data-i18n="search.help.range">1MB to 10MB</span></div>
         </div>
         <div class="search-help-section">
-          <div class="search-help-heading">Type macros</div>
-          <div class="search-help-row"><code>audio:</code> <span>Music files</span></div>
-          <div class="search-help-row"><code>video:</code> <span>Video files</span></div>
-          <div class="search-help-row"><code>pic:</code> <span>Image files</span></div>
-          <div class="search-help-row"><code>doc:</code> <span>Documents</span></div>
-          <div class="search-help-row"><code>exe:</code> <span>Executables</span></div>
-          <div class="search-help-row"><code>zip:</code> <span>Archives</span></div>
+          <div class="search-help-heading" data-i18n="search.help.macros">Type macros</div>
+          <div class="search-help-row"><code>audio:</code> <span data-i18n="search.help.music">Music files</span></div>
+          <div class="search-help-row"><code>video:</code> <span data-i18n="search.help.video">Video files</span></div>
+          <div class="search-help-row"><code>pic:</code> <span data-i18n="search.help.photo">Image files</span></div>
+          <div class="search-help-row"><code>doc:</code> <span data-i18n="search.help.doc">Documents</span></div>
+          <div class="search-help-row"><code>exe:</code> <span data-i18n="search.help.exe">Executables</span></div>
+          <div class="search-help-row"><code>zip:</code> <span data-i18n="search.help.zip">Archives</span></div>
         </div>
-        <div class="search-help-footer">Full syntax at <a href="https://www.voidtools.com/support/everything/searching/" target="_blank">voidtools.com</a></div>
+        <div class="search-help-footer"><span data-i18n="search.help.full">Full syntax at</span> <a href="https://www.voidtools.com/support/everything/searching/" target="_blank">voidtools.com</a></div>
       </div>
     </div>
   </div>
@@ -695,6 +695,7 @@
 <script src="js/workspace-runtime.js"></script>
 <script src="js/workspace-documents.js"></script>
 <script src="js/workspace-browser.js"></script>
+<script src="js/workspace-search.js"></script>
 <script src="js/workspace-settings.js"></script>
 <script src="js/workspace-desktop.js"></script>
 <script src="js/main.js"></script>
