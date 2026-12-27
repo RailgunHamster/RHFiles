@@ -369,7 +369,7 @@ const desktopWorkspaceBrowser = (() => {
         }
       }
     }
-    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
+    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
       save(scroll){positions.set(tab,{path,epoch:token,offset:scroll.offset,layout:model.layout});}};
   }
   return {read,sidebar,active,displayChoice};
