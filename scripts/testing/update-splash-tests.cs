@@ -20,6 +20,12 @@ internal static class SplashTests
     {
         if(args.Length>0 && args[0]=="--window")
         { Application.Run(new Form {Text="RHFiles synthetic splash test",Width=300,Height=100});return 0; }
+        if(args.Length>0 && args[0]=="--hidden")
+        {
+            using(var ready=new EventWaitHandle(true,EventResetMode.ManualReset,@"Local\RHFiles.MainReady."+Process.GetCurrentProcess().Id))
+                Thread.Sleep(15000);
+            return 0;
+        }
         if(args.Length>0 && args[0]=="--exit") {Thread.Sleep(1500);return 7;}
         if(args.Length>0 && args[0]=="--pipe-test")
         {
@@ -55,6 +61,19 @@ internal static class SplashTests
                     rightProcess=Spawn(me,"--window");
                     Wait(()=>(IntPtr)Invoke(form,"FindNewMainWindow")!=IntPtr.Zero,"Must find the new window from this installation");
                     form.Close();
+                }
+                Stop(rightProcess);rightProcess=null;
+                Stop(wrongProcess);wrongProcess=null;
+                using(var form=new RHFilesSplashForm(new SplashConfig {RootDir=root,MainExe=Path.GetFileName(me),Language="en"}))
+                {
+                    form.Show();Application.DoEvents();
+                    wrongProcess=Spawn(wrong,"--hidden");
+                    Wait(()=>(bool)typeof(RHFilesSplashForm).GetMethod("MainSignaled",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{wrongProcess.Id}),"Other installation did not signal");
+                    Invoke(form,"ProbeUpdate");
+                    Check(form.Visible,"An unrelated tray instance must not close this helper");
+                    rightProcess=Spawn(me,"--hidden");
+                    Wait(()=>!form.Visible,"Tray startup from this installation must close the helper without a visible HWND");
+                    Check(rightProcess.MainWindowHandle==IntPtr.Zero,"The fixture must have no visible main window");
                 }
                 Stop(rightProcess);rightProcess=null;
                 using(var pipe=Process.Start(new ProcessStartInfo(me,"--pipe-test"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
@@ -100,9 +119,13 @@ internal static class SplashTests
                 using(var form=new RHFilesSplashForm(new SplashConfig {Theme="dark",CustomBg="#123456",CustomText="#ffffff",CustomAccent="#ff9500",Language="en",TimeoutMs=1000}))
                 {
                     form.Show();Application.DoEvents();Thread.Sleep(1100);Invoke(form,"OnProbeTick",new object[]{null,EventArgs.Empty});
-                    Check(form.Visible && form.GetType().GetField("failure",Private).GetValue(form)!=null,"Timeout remains explicit and is not treated as success");form.Close();
+                    Check(form.Visible && form.GetType().GetField("failure",Private).GetValue(form)!=null,"Timeout remains explicit and is not treated as success");
+                    Check(((System.Windows.Forms.Timer)form.GetType().GetField("probeTimer",Private).GetValue(form)).Enabled,"Failure must not stop its dismissal timer");
+                    form.GetType().GetField("failureDeadline",Private).SetValue(form,0L);
+                    Invoke(form,"ProbeUpdate");
+                    Check(!form.Visible,"Unattended error must dismiss without closing the main process");
                 }
-                Console.WriteLine("PASS: ready handshake, exact installation/new-process matching, updater failure, timeout, 12 theme/locale renders");
+                Console.WriteLine("PASS: ready handshake, exact installation/new-process matching, hidden startup, unrelated ready signal, updater failure, bounded timeout, 12 theme/locale renders");
             }
             finally {Stop(wrongProcess);Stop(rightProcess);Stop(updateProcess);}
             return 0;

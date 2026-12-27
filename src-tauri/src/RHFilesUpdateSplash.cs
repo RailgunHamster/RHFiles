@@ -128,6 +128,9 @@ internal sealed class RHFilesSplashForm : Form
     private Process previousProcess;
     private Process updater;
     private string failure;
+    private long failureDeadline;
+    private bool mainReady;
+    private readonly int sessionId = Process.GetCurrentProcess().SessionId;
     private string transferPhase;
     private int downloadPercent;
     private long downloadedBytes, totalBytes, downloadSpeed;
@@ -510,7 +513,13 @@ internal sealed class RHFilesSplashForm : Form
     private void ProbeUpdate()
     {
         if (config.DemoMs > 0 || !string.IsNullOrEmpty(config.ScreenshotPath)) return;
-        if (failure != null) return;
+        if (failure != null)
+        {
+            // An unattended server must not accumulate one taskbar window per
+            // update. Do not turn an unknown outcome into a successful install.
+            if (elapsed.ElapsedMilliseconds >= failureDeadline) Close();
+            return;
+        }
         if (transferPhase != "applying")
         {
             if (!PreviousProcessAlive() && config.WaitPid > 0)
@@ -559,11 +568,11 @@ internal sealed class RHFilesSplashForm : Form
         }
 
         IntPtr newMainWindow = FindNewMainWindow();
-        if (newMainWindow != IntPtr.Zero)
+        if (mainReady || newMainWindow != IntPtr.Zero)
         {
             displayProgress = 1f;
             Invalidate(); Update();
-            try { SetForegroundWindow(newMainWindow); } catch { }
+            if (newMainWindow != IntPtr.Zero) { try { SetForegroundWindow(newMainWindow); } catch { } }
             Close();
             return;
         }
@@ -578,9 +587,11 @@ internal sealed class RHFilesSplashForm : Form
 
     private void Fail(string message)
     {
+        if (failure != null) return;
         failure = message;
+        failureDeadline = elapsed.ElapsedMilliseconds + 60000;
         Text = config.Title + L(" · 请检查更新", " · Check update");
-        probeTimer.Stop(); animTimer.Stop(); Invalidate();
+        animTimer.Stop(); probeTimer.Start(); Invalidate();
     }
 
     private bool PreviousProcessAlive()
@@ -631,6 +642,18 @@ internal sealed class RHFilesSplashForm : Form
         catch { return false; }
     }
 
+    private static bool MainSignaled(int pid)
+    {
+        // Open an existing event only. Hooks and older executables never set it.
+        try
+        {
+            using (var signal = System.Threading.EventWaitHandle.OpenExisting(
+                @"Local\RHFiles.MainReady." + pid, System.Security.AccessControl.EventWaitHandleRights.Synchronize))
+                return signal.WaitOne(0);
+        }
+        catch { return false; }
+    }
+
     private IntPtr FindNewMainWindow()
     {
         try
@@ -643,10 +666,13 @@ internal sealed class RHFilesSplashForm : Form
                 {
                     try
                     {
-                        if (p.Id == config.WaitPid || p.Id == selfPid || p.HasExited) continue;
+                        if (p.Id == config.WaitPid || p.Id == selfPid || p.HasExited || p.SessionId != sessionId) continue;
                         if (p.StartTime.ToUniversalTime() < launchedAt) continue;
                         string path = p.MainModule == null ? null : p.MainModule.FileName;
                         if (!SamePath(path, Path.Combine(config.RootDir, "current", config.MainExe))) continue;
+                        // Match the exact installation and new process before
+                        // accepting a readiness event. Never foreground a tray app.
+                        if (MainSignaled(p.Id)) { mainReady = true; return IntPtr.Zero; }
                         IntPtr hwnd = p.MainWindowHandle;
                         if (hwnd != IntPtr.Zero && IsWindowVisible(hwnd)) return hwnd;
                     }

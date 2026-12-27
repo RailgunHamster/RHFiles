@@ -21,9 +21,18 @@ pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
     let p = r.pane();
     let mut x = 10.;
     let mut y = 14.;
-    for c in p.commands.iter().filter(|c| !c.id.ends_with(":all")) {
-        let w = (advance(&c.title, 12.) + if c.icon.is_empty() { 20. } else { 41. })
-            .min((b.w - 20.).max(1.));
+    let notice = p.commands.iter().find(|c| c.id.ends_with(":notice"));
+    for c in p
+        .commands
+        .iter()
+        .filter(|c| !c.id.ends_with(":all") && !c.id.ends_with(":notice"))
+    {
+        let width = if c.id.ends_with(":search") {
+            210.
+        } else {
+            advance(&c.title, 12.) + if c.icon.is_empty() { 20. } else { 41. }
+        };
+        let w = width.min((b.w - 20.).max(1.));
         if x + w > b.w - 5. && x > 10. {
             x = 10.;
             y += 35.;
@@ -37,6 +46,32 @@ pub(crate) fn heading(s: &mut Scene, b: Bounds, r: &Request) -> Bounds {
         );
         s.button(btn, c, true);
         x += w + 6.;
+    }
+    // The summary belongs to this pane. Reserve its height before building
+    // the virtual list so the first visible row and its hit target stay aligned.
+    if let Some(c) = notice {
+        let band = b.inner(10., y + 37., (b.w - 20.).max(1.), 32.);
+        let color = if c.color == "danger" {
+            "danger"
+        } else {
+            "accent"
+        };
+        s.round(band, 6., "soft", "divider");
+        let end = (advance(&c.sub, 12.) + 26.).min(band.w * 0.36);
+        s.left(
+            band.inner(10., 0., (band.w - end - 13.).max(0.), band.h),
+            &c.title,
+            12.,
+            color,
+        );
+        s.center(
+            band.inner(band.w - end, 0., end, band.h),
+            &c.sub,
+            12.,
+            "accent",
+        );
+        s.hit(band, &c.id, 6.);
+        y += 37.;
     }
     let bar = b.inner(0., y + 49., b.w, 35.);
     s.fill(bar, "header");

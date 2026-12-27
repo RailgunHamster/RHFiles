@@ -20,6 +20,15 @@ const receipt={scope:'New helper code in an isolated older manifest; real Velopa
 const extraction=spawnSync(path.join(root,'src-tauri/thirdparty/7z.exe'),['x','-y','-o'+installation,previous],{windowsHide:true,encoding:'utf8'});
 if(extraction.status!==0)throw Error('Could not extract owned fixture');
 fs.copyFileSync(path.join(root,'target/release/rhfiles.exe'),exe);
+// The Cordis host contains no updater logic. Exercise the new embedded
+// helper from the tested core while keeping the fixture's older manifest.
+const core=path.join(installation,'current','cordis','rhfiles_tauri_lib.dll');
+const useCordis=fs.existsSync(path.join(root,'target/release/rhfiles_tauri_lib.dll'));
+if(useCordis){
+  fs.mkdirSync(path.dirname(core),{recursive:true});
+  fs.copyFileSync(path.join(root,'target/release/rhfiles_tauri_lib.dll'),core);
+}
+const expectedCore=useCordis?hash(core):null;
 const expectedHash=hash(exe),feed=JSON.parse(fs.readFileSync(path.join(release,'releases.win.json')));
 const version=feed.Assets.find(a=>a.Type==='Full').Version;
 receipt.targetVersion=version;receipt.expectedMainSHA256=expectedHash;
@@ -119,6 +128,15 @@ try{
   const after=await evaluate("call('check_updates',{source:"+JSON.stringify(source)+"})");
   if(after.currentVersion!==version||after.pendingRestart)throw Error('Actual update did not commit the target manifest');
   if(hash(exe)!==expectedHash)throw Error('Applied main binary differs from final build');
+  if(useCordis){
+    if(hash(core)!==expectedCore)throw Error('Applied core differs from final build');
+    const query="$p=Get-Process RHFiles -ErrorAction SilentlyContinue|Where-Object{$_.Path -eq '"+exe.replaceAll("'","''")+"'};foreach($process in $p){try{$e=[Threading.EventWaitHandle]::OpenExisting('Local\\RHFiles.MainReady.'+$process.Id);if($e.WaitOne(0)){'ready'};$e.Dispose()}catch{}}";
+    await until(()=>{
+      const probe=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(query,'utf16le').toString('base64')],{windowsHide:true,encoding:'utf8',timeout:6000});
+      return probe.status===0&&probe.stdout.trim()==='ready';
+    },'new production process readiness signal',12000);
+    receipt.startupSignaled=true;
+  }
   const theme=await evaluate('G.theme');if(theme!=='sand')throw Error('Theme configuration was lost');
   const failures=await evaluate("call('get_last_update_failure')");
   if(failures)throw Error('Update diagnostics reported failure: '+JSON.stringify(failures));

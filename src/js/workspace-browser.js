@@ -17,6 +17,66 @@ const desktopWorkspaceBrowser = (() => {
     G.lastActivePane=i?'right':'left';updatePaneFocusUI();
     focusFilePane(i?'right-file-list':'file-list');
   }
+  // The recycle list replaces its hidden rows on every filter change. Keep
+  // the real IME control outside that subtree and align it with the GPU hit.
+  let filter=null;
+  function endFilter(){
+    if(!filter)return;
+    const {input,controller}=filter;
+    filter=null;
+    controller.abort();
+    input.remove();
+    RHWorkspace.invalidate();
+  }
+  function filterInput(){
+    if(!filter)return null;
+    if(!filter.live()||!filter.input.isConnected){endFilter();return null;}
+    return filter.input;
+  }
+  async function startFilter(i,tab,state,element){
+    endFilter();
+    const path=state.path;
+    const live=()=>active()===i&&tabAt(i)===tab&&paneAt(i)===state&&state.path===path;
+    const locate=async()=>{
+      const hits=await RHWorkspace.inspect();
+      return hits.find(hit=>hit.id==='trash:'+i+':search')?.rect;
+    };
+    const rect=await locate();
+    if(!rect||!live()||!RHWorkspace.active()||!element.isConnected)return;
+    const input=element.cloneNode(false);
+    input.value=recycleModel(state).query;
+    input.className='workspace-recycle-filter';
+    input.removeAttribute('data-recycle-control');
+    input.maxLength=8192;
+    const align=rect=>Object.assign(input.style,{top:rect.y+'px',left:rect.x+'px',width:rect.w+'px',height:rect.h+'px'});
+    align(rect);
+    const controller=new AbortController();
+    const on=(node,type,fn)=>RHFilesUI.listen(node,type,fn,{signal:controller.signal},'recycle.filter.'+type);
+    filter={input,controller,live};
+    const update=()=>{
+      if(filterInput()!==input||input.value===recycleModel(state).query)return;
+      state._workspaceReveal=0;
+      recycleSetQuery(input.value,state);
+      RHWorkspace.invalidate();
+    };
+    on(input,'input',e=>{if(!e.isComposing)update();});
+    on(input,'compositionend',update);
+    on(input,'blur',()=>{if(filter?.input===input)endFilter();});
+    on(input,'keydown',e=>{
+      e.stopPropagation();
+      if(e.isComposing||!['Escape','Enter'].includes(e.key))return;
+      e.preventDefault();endFilter();if(live())focusPane(i);
+    });
+    on(window,'resize',()=>locate().then(next=>{
+      if(filterInput()!==input)return;
+      if(!next){endFilter();return;}
+      align(next);RHWorkspace.invalidate();
+    }).catch(()=>{if(filter?.input===input)endFilter();}));
+    document.body.append(input);
+    input.focus({preventScroll:true});
+    input.select();
+    RHWorkspace.invalidate();
+  }
   function displayChoice(node,action){
     if(!node?.isConnected)return;
     if(action.kind==='context'||action.kind==='middle'){
@@ -156,6 +216,12 @@ const desktopWorkspaceBrowser = (() => {
         const label=key==='all'?recycleText('all'):key==='search'?el.value||el.placeholder:key==='sort'?el.selectedOptions[0]?.text:el.textContent;
         model.commands.push({id:'trash:'+i+':'+key,title:trim(label),icon:RHWorkspaceRuntime.glyph(el,icons[key]||''),selected:!!el.checked,
           color:key==='empty'||key==='remove'?'danger':'',disabled:!!el.disabled});
+      }
+      const notices=recycleNotices(trash);
+      if(notices.length){
+        const error=trash.error||trash.report?.error||trash.report?.failed?.length;
+        model.commands.push({id:'trash:'+i+':notice',title:trim(notices.join(' · ')).slice(0,480),
+          sub:recycleText('details')+' ›',color:error?'danger':'accent'});
       }
     }
     const previous=positions.get(tab);
@@ -308,9 +374,13 @@ const desktopWorkspaceBrowser = (() => {
           return;
         }
         if(what==='trash'){
+          if(key==='notice'){
+            if(a.kind==='click'&&recycleNotices(trash).length)return openRecycleResults(state);
+            return;
+          }
           const element=recycleControl(recycleRoot(state),key);
           if(!element||element.disabled||a.kind!=='click')return;
-          if(key==='search'){await RHWorkspace.suspend();element.focus();element.select();return;}
+          if(key==='search')return startFilter(i,tab,state,element);
           if(key==='sort')return showMenuAt(a.x,a.y,[...element.options].map(o=>({label:o.text,action:()=>recycleSetSort(o.value,trash.descending,state)})));
           element.click();return;
         }
@@ -324,12 +394,7 @@ const desktopWorkspaceBrowser = (() => {
           return;
         }
       }
-      if(what==='address'){
-        await RHWorkspace.suspend();
-        const where=right?'right-':'';
-        const box=$(where+'path-input');const bc=$(where+'breadcrumb');
-        bc.style.display='none';box.style.display='block';box.value=displayPath(state.path);box.focus();box.select();return;
-      }
+      if(what==='address')return enterEditMode(right);
       if(what==='favorite')return toggleCurrentFolderFavorite(right,new MouseEvent('click'));
       if(what==='nav')return ({
         back:goBack,forward:goForward,up:goUp,home:()=>right?rpNavigateTo('home://'):navigateTo('home://')
@@ -372,5 +437,5 @@ const desktopWorkspaceBrowser = (() => {
     return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
       save(scroll){positions.set(tab,{path,epoch:token,offset:scroll.offset,layout:model.layout});}};
   }
-  return {read,sidebar,active,displayChoice};
+  return {read,sidebar,active,displayChoice,filterInput,endFilter};
 })();

@@ -15,6 +15,27 @@ use velopack::{
     bundle::Manifest, sources::UpdateSource,
 };
 
+/// Signal only after the main UI has initialized, even on a locked desktop
+/// or a tray restart with no visible top-level window. The handle lives with
+/// this process. A short-lived Velopack hook never reaches this command.
+#[cfg(windows)]
+#[tauri::command]
+pub fn update_main_window_ready(window: tauri::WebviewWindow) -> Result<(), String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::{Win32::System::Threading::CreateEventW, core::HSTRING};
+
+    static READY: std::sync::OnceLock<OwnedHandle> = std::sync::OnceLock::new();
+    if window.label() != "main" || READY.get().is_some() {
+        return Ok(());
+    }
+    let name = HSTRING::from(format!("Local\\RHFiles.MainReady.{}", std::process::id()));
+    // SAFETY: CreateEventW returns an owned, non-null kernel handle on success.
+    let event = unsafe { CreateEventW(None, true, true, &name) }.map_err(|e| e.to_string())?;
+    let owned = unsafe { OwnedHandle::from_raw_handle(event.0) };
+    let _ = READY.set(owned);
+    Ok(())
+}
+
 const DEFAULT_UPDATE_SOURCE: &str = "https://cnb.cool/railgunhamster/RHFiles";
 const FEED_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

@@ -379,7 +379,7 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
             crate::updates::download_update,
             crate::updates::apply_update,
             crate::updates::defer_update,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos"))]
             crate::updates::update_main_window_ready,
             crate::types::get_update_readiness,
         ],

@@ -51,6 +51,8 @@
   api.provideState('application',()=>({platform:IS_MAC?'macos':'windows',ready:G.startupReady===true,window:G.windowLabel,dualPane:!!G.dualOn,activePane:G.lastActivePane,tabs:G.tabs.map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true})),rightTabs:(G.rpTabs||[]).map(t=>({id:t.id,path:t.path,pinned:!!t.pinned,loaded:t._loaded===true}))}));
   register('navigation.open',object({path:string,pane},['path']),async p=>{const t=focus(p.pane);const ok=typeof RHFilesDevicePaths!=='undefined'&&RHFilesDevicePaths.isAddress(p.path)?await navigateAddressInput(p.path,t.right):await(t.right?rpNavigateTo(p.path):navigateTo(p.path));if(ok===false)reject('NAVIGATION_FAILED','The requested location could not be opened');return state(p.pane);});
   register('navigation.state',object({pane}),p=>state(p.pane),'read');
+  register('navigation.address.edit',object({pane}),p=>{const {right}=focus(p.pane);enterEditMode(right);return {value:document.getElementById(right?'right-path-input':'path-input').value};});
+  register('navigation.address.close',object({pane}),p=>{exitEditMode(target(p.pane).right);return {closed:true};});
   window.RHPreviewPdf?.register(api);
   register('preview.media.state',object(),()=>RHPreviewMedia.state(),'read');
   register('preview.media.control',object({
@@ -126,6 +128,10 @@
   register('recycle.open',object({pane,newTab:boolean}),p=>{const t=focus(p.pane);return openRecycleBin(t.right,!!p.newTab);});
   register('recycle.close',object(),()=>closeRecycleBin());
   register('recycle.state',object(),()=>recycleViewState(),'read');
+  register('recycle.results',object({pane,page:integer}),p=>recycleResultData(recycleReportSnapshot(target(p.pane).state),p.page),'read');
+  register('recycle.results.open',object({pane}),p=>openRecycleResults(focus(p.pane).state));
+  register('recycle.results.page',object({page:integer},['page']),p=>showRecyclePage(p.page));
+  register('recycle.results.close',object(),()=>closeRecycleResults());
   register('recycle.refresh',object(),()=>recycleRefresh());
   register('recycle.list',object({offset:integer,limit:{type:'integer',minimum:1,maximum:2000}}),p=>{const items=recycleViewItems(),offset=p.offset??0;return {...recycleViewState(),matched:items.length,offset,items:items.slice(offset,offset+(p.limit??500))};},'read');
   register('recycle.filter',object({query:{type:'string',maxLength:8192}},['query']),p=>recycleSetQuery(p.query));

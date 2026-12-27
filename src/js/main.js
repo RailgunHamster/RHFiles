@@ -41,7 +41,7 @@ function completeStartup() {
   document.documentElement.dataset.appReady = 'true';
   clearTimeout(_startupWatchdogTimer);
   _startupWatchdogTimer = null;
-  if (IS_MAC && G.windowLabel === 'main') {
+  if (G.windowLabel === 'main' && (IS_MAC || /^Win/i.test(globalThis.navigator?.platform || ''))) {
     call('update_main_window_ready', {}).catch(error => reportStartupIssue('update-window', error));
   }
 }

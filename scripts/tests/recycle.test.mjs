@@ -4,6 +4,19 @@ import vm from 'node:vm';
 import {context,load,plain,deferred} from '../testing/source.mjs';
 
 function model(){const c=context({Intl});load(c,'recycle.js',['recycleVisibleItems','recycleClickSelection']);return c;}
+test('result pages slice both groups without mutating the source or expanding every conflict',()=>{
+  const c=context({Intl});load(c,'recycle.js',['recycleReportPage']);
+  const page=(report,index)=>plain(c.recycleReportPage(report,index));
+  const rows=(n,prefix)=>Object.freeze(Array.from({length:n},(_,i)=>Object.freeze({name:prefix+i})));
+  const report=Object.freeze({skipped:rows(25,'s'),failed:rows(20,'f')});
+  assert.deepEqual(page(null,4),{index:0,pages:1,rows:[]});
+  assert.equal(page({skipped:rows(40,'s')},7).pages,1);
+  const first=page(report,-8),last=page(report,42);
+  assert.equal(first.rows.length,40);
+  assert.deepEqual(first.rows.slice(24,27).map(x=>x.name),['s24','f0','f1']);
+  assert.equal(last.pages,2);assert.equal(last.index,1);assert.equal(last.rows.length,5);
+  assert.deepEqual([...first.rows,...last.rows],[...report.skipped,...report.failed]);
+});
 const item=(id,name,extra={})=>({id,name,originalPath:'C:\\测试\\'+name,originalFolder:'C:\\测试',itemType:'Text',...extra});
 test('Recycle Bin searches Unicode names, paths and multiple terms without changing the snapshot',()=>{
   const c=model(),items=[item('a','ＡＢＣ10.txt'),item('b','中文.txt'),item('c','other',{originalPath:'D:\\中文\\other'})];

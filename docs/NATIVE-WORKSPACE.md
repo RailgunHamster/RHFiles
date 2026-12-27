@@ -35,6 +35,8 @@
 | 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
 | 桌面 RHFiles 设备瀑布流 | image-waterfall、video-waterfall | workspace-waterfall-preview.mjs --device 通过延时响应验证竞态，加 --real --device 验证两个隔离进程之间的缩略图和原始媒体 |
 | 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
+| 桌面地址栏 | address-editor | workspace-address-check.mjs 验证鼠标和键盘选择、输入框位置、乱序和退出后的建议。navigation.address.edit 和 navigation.address.close 控制输入，navigation.open 可直接跳转 |
+| 桌面回收站 | recycle-filter、file-dialog | workspace-recycle-check.mjs 配合桌面浏览器检查列表滚动、结果分页和错误提示。workspace-recycle-window.mjs 在隔离窗口用生成的本机和只读远程列表测试左右窗格、中文输入法和焦点恢复，不读写系统回收站 |
 | 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |
 | 安卓设置、应用管理 | mobile-settings、mobile-apps | 检查 8 组设置的字体和横向滑动、应用图标和搜索结果 |
 | 桌面文本侧栏和全屏、安卓文本预览 | text-preview、text-preview-fullscreen | 覆盖 JSON 树、源码、切换到第二段、滚到末行、退出全屏和返回目录。HTML 的隔离框架继续沿用安全沙箱 |
@@ -44,6 +46,8 @@
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
+
+回收站的操作摘要和查看详情入口由 ui-files 在列表上方绘制。详情每页展示 40 个跳过和失败项，自动化接口使用 recycle.results、recycle.results.open、recycle.results.page 和 recycle.results.close，页码从 0 起算。搜索使用对齐当前窗格的原生输入层，输入法提交后才筛选，Esc 退出输入并保留当前筛选。
 
 桌面瀑布流可从 RHFiles 设备的共享目录开始浏览。设备根不会自动扫描全部共享。只接受符合当前目录的直接子路径，跳过回收站和目录链接。并发上限为 3 个目录，最多 256 个目录和 20000 个媒体条目。20 秒后停止发起下一批目录请求，已发出的请求仍受传输超时约束。退出后忽略迟到结果。可见缩略图使用单独的内存缓存，最多保留 128 条和 8 MiB 的 Base64 字符。只在悬停播放或打开原图、视频时申请对应的媒体地址。
 
@@ -83,7 +87,7 @@ Android 在请求首帧前记录一次启动标记，正常返回后清除。如
 
 Windows 播放器沿用 libVLC 解码输出，wgpu 绘制独立视频窗口的操作栏和诊断面板。播放器和工作区使用同一父窗口下的子窗口。全屏时按操作栏高度裁剪画面，切换到图片后恢复工作区层级。运行 scripts/testing/build-owned-native-frame.ps1 后，在 Windows 暂存包上运行 node scripts/testing/workspace-video-window.mjs。测试只为自己启动的进程生成视频和图片，分别验证视频像素、子窗口层级和原生面板，关闭时由主窗口确认操作完成。
 
-原有控制器和部分 DOM 仍提供状态、输入和布局。复杂菜单、地址栏编辑、部分设置和非图片的复杂预览仍会切换到兼容界面。移动端的电子书、HTML 沙箱和部分敏感表单需要单独迁移。视频解码输出、RHVideo 的独立页面以及操作系统管理的窗口也不在上述覆盖范围。外部应用拖放、各平台辅助技术和全部网络提供方的端到端操作需要另行验证。
+原有控制器和部分 DOM 仍提供状态、输入和布局。复杂菜单、部分设置和非图片的复杂预览仍会切换到兼容界面。移动端的电子书、HTML 沙箱和部分敏感表单需要单独迁移。视频解码输出、RHVideo 的独立页面以及操作系统管理的窗口也不在上述覆盖范围。外部应用拖放、各平台辅助技术和全部网络提供方的端到端操作需要另行验证。
 
 ## 本地验证
 

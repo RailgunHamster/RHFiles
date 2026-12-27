@@ -482,7 +482,7 @@
         if(el.id==='image-selection'||el.matches(':focus-visible')&&el.matches('button,select,input')){
           fill(b,6,'','#7ab2ff');
         }
-        if(trim&&el.matches('.preview-content,.preview-text,.text-preview-content,.json-tree-view,.docx-preview,#settings-content,.operation-task-list')&&
+        if(trim&&el.matches('.preview-content,.preview-text,.text-preview-content,.json-tree-view,.docx-preview,#settings-content,.operation-task-list,.recycle-details-body')&&
            el.clientHeight>24&&el.scrollHeight>el.clientHeight+1){
           const track=el.clientHeight-6,thumb=Math.max(18,track*el.clientHeight/el.scrollHeight);
           const fraction=Math.max(0,Math.min(1,el.scrollTop/(el.scrollHeight-el.clientHeight)));

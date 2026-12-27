@@ -1268,9 +1268,8 @@ function currentAddressSuggestion(isRight) {
 async function applyAddressSuggestion(path, isRight) {
   const input = document.getElementById(isRight ? 'right-path-input' : 'path-input');
   if (input) input.value = path;
-  hideAddressSuggestions(isRight);
-  await navigateAddressInput(path, isRight);
   exitEditMode(isRight);
+  await navigateAddressInput(path, isRight);
 }
 
 function enterEditMode(isRight) {
@@ -1279,7 +1278,9 @@ function enterEditMode(isRight) {
   const bar = document.getElementById(barId);
   const input = document.getElementById(inputId);
   bar.classList.add("editing");
-  const path=isRight ? G.rp.path : getTab().path;
+  const pane=isRight ? G.rp : getTab();
+  const path=pane.path;
+  input._addressOrigin={tab:pane.id,path};
   input.value = typeof isDevicePath==='function'&&isDevicePath(path)?deviceBrowser.address(path):path;
   input.style.display = "block";
   input.focus();
@@ -1293,6 +1294,9 @@ function exitEditMode(isRight) {
   const inputId = isRight ? "right-path-input" : "path-input";
   const bar = document.getElementById(barId);
   const input = document.getElementById(inputId);
+  clearTimeout(input._suggestTimer);
+  input._suggestToken = (input._suggestToken || 0) + 1;
+  input._addressOrigin=null;
   hideAddressSuggestions(isRight);
   bar.classList.remove("editing");
   input.style.display = "none";
@@ -2267,6 +2271,7 @@ document.addEventListener("DOMContentLoaded", () => {
     input.setAttribute('autocorrect', 'off');
     input.setAttribute('autocapitalize', 'off');
     RHFilesUI.listen(input,"keydown", e => {
+      if (e.isComposing || e.keyCode===229) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         moveAddressSuggestion(isRight, 1);
@@ -2282,6 +2287,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (suggestion) {
           e.preventDefault();
           input.value = suggestion.path;
+          ++input._suggestToken;
           hideAddressSuggestions(isRight);
         }
         return;
@@ -2301,12 +2307,19 @@ document.addEventListener("DOMContentLoaded", () => {
         input.blur();
       }
     },undefined,"src.js.tabs.setupEditInput.b139a679e52e");
-    RHFilesUI.listen(input,"input", () => {
-      input._suggestToken = (input._suggestToken || 0) + 1;
-      const token = input._suggestToken;
+    const queryChanged = event => {
+      const token = input._suggestToken = (input._suggestToken || 0) + 1;
       clearTimeout(input._suggestTimer);
-      input._suggestTimer = setTimeout(() => refreshAddressSuggestions(input.value, isRight, token), 80);
-    },undefined,"src.js.tabs.setupEditInput.64bf8562d4ff");
+      hideAddressSuggestions(isRight);
+      if(event.isComposing||event.type==='compositionstart'||document.activeElement!==input)return;
+      const query=input.value;
+      input._suggestTimer = setTimeout(() => {
+        if(token===input._suggestToken&&input.value===query&&document.activeElement===input)refreshAddressSuggestions(query, isRight, token);
+      }, 80);
+    };
+    RHFilesUI.listen(input,"input",queryChanged,undefined,"src.js.tabs.setupEditInput.64bf8562d4ff");
+    RHFilesUI.listen(input,"compositionstart",queryChanged,undefined,"address.ime.start");
+    RHFilesUI.listen(input,"compositionend",queryChanged,undefined,"address.ime.end");
     RHFilesUI.listen(input,"blur", () => exitEditMode(isRight),undefined,"src.js.tabs.setupEditInput.1a8f1cf4d832");
   }
   setupEditInput("path-input", false);

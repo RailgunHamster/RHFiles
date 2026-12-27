@@ -16,6 +16,8 @@ RECYCLE_COPY.zh.backToDevice='返回设备';RECYCLE_COPY.en.backToDevice='Back t
 RECYCLE_COPY.zh.noWritePerm='设备组未授予写入权限，无法恢复';RECYCLE_COPY.en.noWritePerm='Write permission is required to restore items';
 RECYCLE_COPY.zh.noDeletePerm='设备组未授予删除权限，无法永久删除或清空';RECYCLE_COPY.en.noDeletePerm='Delete permission is required to permanently delete or empty';
 RECYCLE_COPY.zh.remoteEmptyHelp='此设备共享范围内移入回收站的文件会显示在这里。';RECYCLE_COPY.en.remoteEmptyHelp='Recycled files from this device’s shared folders appear here.';
+Object.assign(RECYCLE_COPY.zh,{resultsTitle:'操作结果',details:'查看详情',resultPrev:'上一页',resultNext:'下一页',failedItem:'失败',skippedItem:'已跳过',resultsUnavailable:'暂无操作结果'});
+Object.assign(RECYCLE_COPY.en,{resultsTitle:'Results',details:'Details',resultPrev:'Previous',resultNext:'Next',failedItem:'Failed',skippedItem:'Skipped',resultsUnavailable:'No results available'});
 function recycleText(key,params={}) {
   let value=(RECYCLE_COPY[String(_lang||'').startsWith('zh')?'zh':'en'][key]||RECYCLE_COPY.en[key]||key);
   for(const [name,text]of Object.entries(params))value=value.replaceAll('{'+name+'}',String(text));
@@ -194,6 +196,122 @@ async function openDeviceRecycleBin(group,peer,right=G.dualOn&&G.lastActivePane=
 }
 async function closeRecycleBin(){const pane=recyclePane(),right=recycleIsRight(pane);if(isRecyclePath(pane.path)){const tabs=right?G.rpTabs:G.tabs;if(tabs.length>1)closeTab(pane.id,right);else await(right?rpNavigateTo(FS_ROOT):navigateTo('home://'));}return {closed:true};}
 function recycleControl(root,name){return root.querySelector('[data-recycle-control="'+name+'"]');}
+// Build a small window, even if a remote device reported thousands of conflicts.
+function recycleReportPage(report,index=0){
+  const skipped=report?.skipped||[],failed=report?.failed||[],size=40;
+  const pages=Math.max(1,Math.ceil((skipped.length+failed.length)/size));
+  index=Math.max(0,Math.min(pages-1,Math.trunc(index)||0));
+  const start=index*size,end=start+size;
+  const rows=skipped.slice(start,end).concat(failed.slice(Math.max(0,start-skipped.length),Math.max(0,end-skipped.length)));
+  return {index,pages,rows};
+}
+function recycleNotices(state){
+  const lines=[],report=state.report;
+  if(state.error)lines.push(recycleText('failed',{error:state.error}));
+  if(state.truncated)lines.push(recycleText('partial'));
+  if(report)lines.push(report.error?recycleText('loadError',{error:report.error}):recycleText('report',{
+    done:report.completed?.length||0,skipped:report.skipped?.length||0,failed:report.failed?.length||0
+  }));
+  return lines;
+}
+function recycleReportSnapshot(pane){
+  recycleRequireLocation(pane);
+  const state=recycleModel(pane);
+  return {title:recycleLocationLabel(pane.path),notices:recycleNotices(state),report:state.report};
+}
+function recycleResultData(snapshot,index){
+  const {report,notices,title}=snapshot;
+  const {index:page,pages,rows}=recycleReportPage(report,index);
+  return {title,notices,page,pages,rows:rows.map((item,i)=>({
+    name:item.name,skipped:page*40+i<(report?.skipped?.length||0),
+    message:item.code==='conflict'?recycleText('conflict'):item.message||item.code||''
+  }))};
+}
+
+let recycleDetails=null;
+function closeRecycleResults(){
+  if(!recycleDetails)return {opened:false};
+  const {layer,pane}=recycleDetails;
+  recycleDetails=null;
+  layer.remove();
+  if(recycleActive(pane))recycleRoot(pane)?.closest('.file-list')?.focus({preventScroll:true});
+  window.RHWorkspace?.invalidate();
+  return {opened:false};
+}
+function showRecyclePage(index){
+  if(!recycleDetails)throw Error(recycleText('resultsUnavailable'));
+  const {layer,snapshot}=recycleDetails;
+  const data=recycleResultData(snapshot,index);
+  recycleDetails.page=data.page;
+  const body=layer.querySelector('.recycle-details-body');
+  body.replaceChildren();
+  for(const message of data.notices){
+    const line=document.createElement('p');
+    line.textContent=message;
+    body.append(line);
+  }
+  for(const item of data.rows){
+    const row=document.createElement('section');
+    const label=document.createElement('strong'),note=document.createElement('div');
+    label.textContent=item.name;
+    note.textContent=recycleText(item.skipped?'skippedItem':'failedItem')+' · '+item.message;
+    row.append(label,note);
+    const divider=document.createElement('div');
+    divider.className='recycle-details-divider';
+    body.append(divider,row);
+  }
+  body.scrollTop=0;
+  layer.querySelector('[data-page="previous"]').disabled=!data.page;
+  layer.querySelector('[data-page="next"]').disabled=data.page+1>=data.pages;
+  layer.querySelector('.recycle-details-pages').hidden=data.pages===1;
+  layer.querySelector('output').textContent=(data.page+1)+' / '+data.pages;
+  // WebView2 moves focus to the document when the active pager becomes disabled.
+  if(!layer.contains(document.activeElement)||document.activeElement.matches(':disabled')){
+    body.focus({preventScroll:true});
+  }
+  window.RHWorkspace?.invalidate();
+  return {...data,opened:true};
+}
+function openRecycleResults(pane){
+  const snapshot=recycleReportSnapshot(pane);
+  if(!snapshot.notices.length)throw Error(recycleText('resultsUnavailable'));
+  closeRecycleResults();
+  const layer=document.createElement('div');
+  layer.className='overlay recycle-details';
+  layer.style.display='flex';
+  layer.innerHTML='<section class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="recycle-details-title">'+
+    '<h2 id="recycle-details-title"></h2><div class="recycle-details-body" tabindex="0"></div>'+
+    '<footer><div class="recycle-details-pages"><button class="dialog-btn" data-page="previous"></button><output aria-live="polite"></output>'+
+    '<button class="dialog-btn" data-page="next"></button></div><button class="dialog-btn primary" data-page="close"></button></footer></section>';
+  layer.querySelector('h2').textContent=snapshot.title+' · '+recycleText('resultsTitle');
+  const button=(key,label,action)=>{
+    const el=layer.querySelector('[data-page="'+key+'"]');
+    el.textContent=recycleText(label);
+    RHFilesUI.listen(el,'click',action,undefined,'recycle.results.'+key);
+  };
+  button('previous','resultPrev',()=>showRecyclePage(recycleDetails.page-1));
+  button('next','resultNext',()=>showRecyclePage(recycleDetails.page+1));
+  button('close','close',closeRecycleResults);
+  RHFilesUI.listen(layer,'click',event=>{
+    if(event.target===layer)return closeRecycleResults();
+    if(recycleDetails?.layer===layer&&!layer.contains(document.activeElement)){
+      layer.querySelector('.recycle-details-body').focus({preventScroll:true});
+    }
+  },undefined,'recycle.results.backdrop');
+  RHFilesUI.listen(layer,'keydown',event=>{
+    event.stopPropagation();
+    if(event.key==='Escape'){event.preventDefault();closeRecycleResults();}
+    if(event.key==='Tab'){
+      const controls=Array.from(layer.querySelectorAll('[tabindex],button:not(:disabled)')).filter(el=>el.getClientRects().length);
+      event.preventDefault();
+      controls[(controls.indexOf(document.activeElement)+(event.shiftKey?-1:1)+controls.length)%controls.length]?.focus();
+    }
+  },undefined,'recycle.results.keyboard');
+  recycleDetails={layer,pane,snapshot};
+  document.body.append(layer);
+  return showRecyclePage(0);
+}
+
 function recycleRender(pane,list,right){
   const state=recycleModel(pane),remote=parseRecycleDevice(pane.path),selected=new Set(recycleSelectedIds(pane)),busy=recycleBusy||state.loading||!!state.error;
   const canWrite=!remote||state.permissions?.write===true,canDelete=!remote||state.permissions?.delete===true;
@@ -256,9 +374,13 @@ function recycleRender(pane,list,right){
     }
   }
   if(state.report){
-    const result=state.report,report=recycleControl(root,'report');report.hidden=false;
-    const summary=document.createElement('div');summary.textContent=result.error?recycleText('loadError',{error:result.error}):recycleText('report',{done:result.completed.length,skipped:result.skipped.length,failed:result.failed.length});report.append(summary);
-    for(const item of [...(result.skipped||[]),...(result.failed||[])]){const p=document.createElement('p');p.textContent=item.name+' — '+(item.code==='conflict'?recycleText('conflict'):item.message);report.append(p);}
+    const report=recycleControl(root,'report');report.hidden=false;
+    const summary=document.createElement('span'),details=document.createElement('button');
+    summary.textContent=recycleNotices(state).at(-1);
+    details.className='dialog-btn';
+    details.textContent=recycleText('details');
+    RHFilesUI.listen(details,'click',()=>openRecycleResults(pane),undefined,'recycle.results.open');
+    report.append(summary,details);
   }
 }
 function recycleShowMenu(x,y,pane=recyclePane()){

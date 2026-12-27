@@ -84,6 +84,7 @@ try{
   });
   assert.equal(stale,false,'a stale toolbar cannot act on a changed selection');
   const settle=async flag=>page.waitForFunction(flag,null,{timeout:14000}).catch(e=>{throw Error(String(flag)+' · '+e.message)});
+  await (await import('./workspace-address-check.mjs')).checkAddress(page,renderer,settle);
   async function click(id,mod={}){
     const b=await page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
     assert.ok(b,'missing control '+id);
@@ -316,6 +317,8 @@ try{
   await settle(()=>recycleSelectedIds(getTab()).length===3);
   await page.evaluate(()=>RHWorkspace.inspect());
   await renderer.capture('fixture-recycle');
+  const {verifyRecycleResults}=await import('./workspace-recycle-check.mjs');
+  await verifyRecycleResults({page,renderer,settle,click});
   await click('trash-check:0:2');
   await settle(()=>recycleSelectedIds(getTab()).length===2);
   await click('trash-check:0:2');
@@ -325,6 +328,22 @@ try{
   assert.equal(await page.evaluate(()=>recycleSelectedIds(getTab()).length),3);
   await click('trash:0:all');
   await settle(()=>getTab().sel.size===321);
+  await click('trash:0:search');
+  await settle(()=>document.activeElement?.matches('.workspace-recycle-filter')&&RHWorkspace.active()&&RHWorkspace.state().panels.includes('recycle-filter'));
+  await page.keyboard.type('Recycled 02');
+  // Token matching includes 002/102/202/302 as well as 020..029.
+  await settle(()=>getTab().entries.length===14&&getTab().entries.every(e=>e.name.includes('02'))&&RHWorkspace.active());
+  await page.evaluate(()=>RHWorkspace.inspect());
+  await renderer.capture('fixture-recycle-find');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('中文 相册');
+  await settle(()=>RHWorkspace.active()&&getTab().entries.length===0&&recycleModel(getTab()).query==='中文 相册');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await settle(()=>RHWorkspace.active()&&getTab().entries.length===321);
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.active()&&!document.querySelector('.workspace-recycle-filter')&&isRecyclePath(getTab().path));
+  console.log('PASS native recycle live filter, Chinese text and exit');
   console.log('PASS grouped selection, settings, recycle commands / sort / 321 selected');
   await page.evaluate(async()=>{
     await navigateTo('C:\\Workspace');
