@@ -13,12 +13,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos:
-    runs-on: macos-15
+    # Use a second Apple Silicon image only for the automatic capacity retry.
+    # A developer rerunning a failed test still gets the original image.
+    runs-on: ${{ github.run_attempt == 2 && github.triggering_actor == 'github-actions[bot]' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record workflow trigger (no credentials)
         run: node scripts/testing/ci-trigger.mjs
+      - name: Identify macOS version for caches and artifacts
+        id: image
+        run: echo "label=macos-$(sw_vers -productVersion | cut -d. -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -26,7 +31,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: macos-15
+          key: ${{ steps.image.outputs.label }}
           cache-on-failure: true
       - run: npm ci --ignore-scripts
       - run: npm test
@@ -38,7 +43,7 @@ jobs:
         run: bash scripts/build-macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: RHFiles-macos-15
+          name: RHFiles-${{ steps.image.outputs.label }}
           path: |
             target/release/bundle/*.app.zip
             target/release/bundle/dmg/*.dmg

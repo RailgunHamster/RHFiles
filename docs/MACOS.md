@@ -4,9 +4,9 @@ RHFiles shares its desktop UI and Rust file-operation engine between Windows and
 
 ## Download and build / 下载与构建
 
-The `macOS build and file business tests` workflow builds only Apple Silicon (`macos-15`, arm64) artifacts. Intel builds are no longer produced; existing historical Intel packages are left unchanged. Download from a successful run: an application ZIP and a DMG. Put `RHFiles.app` in Applications. Minimum deployment target: macOS 12.
+The `macOS build and file business tests` workflow builds Apple Silicon (arm64) artifacts on macOS 15. If GitHub cannot assign a runner for the current main branch push, CI retries once on macOS 26. Both builds target macOS 12 and later. Download the application ZIP or DMG from a successful run and put `RHFiles.app` in Applications. Existing Intel packages remain available.
 
-后续仅构建和提供 Apple Silicon（M 系列、arm64）版本，不再构建 Intel 版本；已发布的历史安装包保持不变。
+仅构建 Apple Silicon（M 系列、arm64）版本，支持 macOS 12 及以上。默认使用 macOS 15 构建。如果主分支最新提交没有分配到运行器，CI 会改用 macOS 26 自动重试一次。已发布的 Intel 安装包保持不变。
 
 目前是开发预览构建：只有 ad-hoc 签名，没有 Developer ID / Apple 公证。Gatekeeper 可能阻止首次运行；仅在核实来源后使用系统的“隐私与安全性 → 仍要打开”。不要关闭系统全局安全检查。正式公证发行和签名自动更新需要另外配置 Apple 开发者证书。
 
