@@ -29,8 +29,11 @@ const androidGallery=(()=>{
   function register(view){active=view;return ()=>{if(active===view)active=null;};}
   function dialog(title,items,view){
     return new Promise(resolve=>{
-      const popup=ui.el('dialog','media-dialog'),heading=ui.el('strong','',title);let settled=false;
-      popup.append(heading);document.body.append(popup);
+      const popup=ui.el('dialog','media-dialog');let settled=false;
+      const [heading,...detail]=title.split('\n');
+      popup.append(ui.el('strong','',heading));
+      for(const line of detail)if(line)popup.append(ui.el('div','media-dialog-detail',line));
+      document.body.append(popup);
       const abort=()=>finish(null);
       const finish=value=>{if(settled)return;settled=true;view.signal.removeEventListener('abort',abort);popup.close();popup.remove();resolve(value);};
       for(const item of items){const button=ui.el('button',item.danger?'danger':'',item.label);button.type='button';button.dataset.mediaAction=item.id;RHFilesUI.listen(button,'click',()=>finish(item.id),undefined,'android.gallery.dialog.'+item.id);popup.append(button);}
@@ -97,16 +100,18 @@ const androidGallery=(()=>{
     header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
     const clearView=register({mode:'paged',signal,entry:()=>images[index],entries:images,app,controls,seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:index,zoom,rotation,fullscreen:ui.isPreviewFullscreen(),previewIndex:progressBar.preview(),loopBoundary:boundary.state()})});
     function seekAt(at){clearTimeout(settleTimer);settling=sliding=false;points.clear();origin=null;index=at;render();}
-    function source(item){const key=JSON.stringify([item.path,item.modifiedMs,item.size]);if(!cache.has(key)){if(cache.size>=5)cache.delete(cache.keys().next().value);cache.set(key,api.imageUrl(item));}return cache.get(key);}
+    function source(item){const key=JSON.stringify([item.path,item.modifiedMs,item.size]);if(!cache.has(key)){if(cache.size>=5)cache.delete(cache.keys().next().value);const task=api.imageUrl(item);cache.set(key,task);task.catch(()=>{if(cache.get(key)===task)cache.delete(key);});}return cache.get(key);}
     function render(){
-      const token=++epoch;currentImage=null;track.replaceChildren();track.style.transition='none';track.style.transform='translateX(0px)';dx=dy=0;zoom=1;x=y=0;rotation=0;
+      const token=++epoch;currentImage=null;
+      for(const old of track.querySelectorAll('img')){old.onload=old.onerror=null;old.removeAttribute('src');}
+      track.replaceChildren();track.style.transition='none';track.style.transform='translateX(0px)';dx=dy=0;zoom=1;x=y=0;rotation=0;
       title.textContent=images[index].name;info.textContent=(index+1)+' / '+images.length;previous.disabled=next.disabled=images.length<2;progressBar.update(index);
       for(const relative of images.length<2?[0]:[0,1,-1]){
         const item=images[((index+relative)%images.length+images.length)%images.length];
         const page=ui.el('div','gallery-page');page.style.left=relative*100+'%';page.dataset.relative=relative;
-        const image=new Image();image.className='full-media';image.alt=relative===0?item.name:'';image.decoding='async';image.draggable=false;
+        const image=new Image();image.crossOrigin='anonymous';image.className='full-media';image.alt=relative===0?item.name:'';image.decoding='async';image.draggable=false;
         const status=ui.el('div','gallery-load-state','正在读取图片…');page.append(image,status);track.append(page);if(relative===0)currentImage=image;
-        image.onload=()=>{status.hidden=true;};image.onerror=()=>{status.hidden=false;status.textContent='图片无法解码';};
+        image.onload=()=>{status.hidden=true;};image.onerror=()=>{cache.delete(JSON.stringify([item.path,item.modifiedMs,item.size]));status.hidden=false;status.textContent='图片无法解码';};
         source(item).then(url=>{if(!signal.aborted&&token===epoch)image.src=url;}).catch(error=>{if(!signal.aborted&&token===epoch){status.textContent='无法查看图片：'+(error.message||error);status.classList.add('danger');}});
       }
     }

@@ -151,12 +151,20 @@ pub struct Model {
     pub notice: String,
     pub overlay: Option<Panel>,
     pub preview: Option<Panel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<Presentation>,
 }
 impl Model {
     pub fn label<'a>(&'a self, s: &'a str) -> &'a str {
         self.labels.get(s).map(String::as_str).unwrap_or(s)
     }
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(layer) = &self.presentation {
+            layer.validate()?;
+            if self.overlay.is_some() {
+                return Err("Document already owns the overlay".into());
+            }
+        }
         if !(1..=2).contains(&self.panes.len()) || self.active >= self.panes.len() {
             return Err("Invalid pane identity".into());
         }

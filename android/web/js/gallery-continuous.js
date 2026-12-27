@@ -35,10 +35,10 @@ const androidContinuousGallery=(()=>{
         let page=pages.get(at);
         if(!page){
           const item=images[strip.item(at)];page=ui.el('div','gallery-page');page.dataset.imageIndex=String(strip.item(at));page.dataset.slot=String(at);pages.set(at,page);
-          const image=new Image(),status=ui.el('div','gallery-load-state','正在读取图片…');image.className='full-media';image.alt=item.name;image.decoding='async';image.draggable=false;
+          const image=new Image(),status=ui.el('div','gallery-load-state','正在读取图片…');image.crossOrigin='anonymous';image.className='full-media';image.alt=item.name;image.decoding='async';image.draggable=false;
           image.onload=()=>{status.hidden=true;if(signal.aborted||pages.get(at)!==page)return;const anchor=Math.round(position),shift=strip.offset(position)-strip.offset(anchor);strip.measure(strip.item(at),image.naturalWidth,image.naturalHeight);position=strip.move(anchor,shift);render();};image.onerror=()=>{status.hidden=false;status.textContent='图片无法解码';};page.append(image,status);track.append(page);
           const key=JSON.stringify([item.path,item.modifiedMs,item.size]);
-          if(!cache.has(key)){if(cache.size>=32)cache.delete(cache.keys().next().value);cache.set(key,api.imageUrl(item));}
+          if(!cache.has(key)){if(cache.size>=32)cache.delete(cache.keys().next().value);const task=api.imageUrl(item);cache.set(key,task);task.catch(()=>{if(cache.get(key)===task)cache.delete(key);});}
           cache.get(key).then(url=>{if(!signal.aborted&&pages.get(at)===page)image.src=url;}).catch(error=>{if(!signal.aborted&&pages.get(at)===page){status.textContent='无法查看图片：'+(error.message||error);}});
         }
         const f=stripFrames.get(at);page.style.left=f.left+'px';page.style.width=f.width+'px';page.dataset.relative=String(at-index);
@@ -46,7 +46,8 @@ const androidContinuousGallery=(()=>{
       track.style.transform='';paintTransform();boundary.update([...stripFrames.values()],{width:viewport.clientWidth,count:images.length,zoom,cycle:Math.floor(Math.round(position)/images.length)});
     }
     function put(value){position=images.length<2?0:value;render();}
-    function jump(delta){stop();auto.pause();points.clear();origin=null;zoom=1;x=y=0;rotation=0;put(Math.round(position)+delta);transform();}
+    function resetGesture(){points.clear();origin=null;pinching=false;moved=false;samples=[];clearTimeout(tapTimer);}
+    function jump(delta){stop();auto.pause();resetGesture();zoom=1;x=y=0;rotation=0;put(Math.round(position)+delta);transform();}
     const controls={previous:()=>jump(-1),next:()=>jump(1),fit:()=>{stop();auto.pause();zoom=1;x=y=0;transform();},rotate:()=>{stop();auto.pause();rotation=(rotation+90)%360;render();},zoomOut:()=>{stop();auto.pause();zoom=Math.max(.25,zoom/1.4);transform();},zoomIn:()=>{stop();auto.pause();zoom=Math.min(8,zoom*1.4);transform();},fullscreen:()=>{ui.setPreviewFullscreen(!ui.isPreviewFullscreen());}};
     const fullscreenButton=icon('全屏','fullscreen',controls.fullscreen);
     function paintFullscreen(on){fullscreenButton.innerHTML=ui.icon(on?'exitFullscreen':'fullscreen');fullscreenButton.setAttribute('aria-label',on?'退出全屏':'全屏');fullscreenButton.title=on?'退出全屏':'全屏';fullscreenButton.setAttribute('aria-pressed',String(!!on));panel.classList.toggle('chrome-hidden',!!on);requestAnimationFrame(render);}
@@ -56,7 +57,7 @@ const androidContinuousGallery=(()=>{
     const previous=icon('上一张','previous',controls.previous),next=icon('下一张','next',controls.next);
     toolbar.append(previous,icon('缩小','zoomOut',controls.zoomOut),icon('适应','fit',controls.fit),icon('旋转','rotate',controls.rotate),icon('放大','zoomIn',controls.zoomIn),next);
     info.hidden=true;const progressBar=androidGallery.progress(panel,images,()=>index,at=>seekAt(at),()=>{stop();auto.pause();},signal);
-    function seekAt(at){stop();auto.pause();points.clear();origin=null;zoom=1;x=y=0;rotation=0;put(at);}
+    function seekAt(at){stop();auto.pause();resetGesture();zoom=1;x=y=0;rotation=0;put(at);}
     header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
     const clearView=register({mode:'continuous',signal,entry:()=>images[index],entries:images,app,controls,auto,seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:strip.normalize(position),zoom,rotation,fullscreen:ui.isPreviewFullscreen(),caption:caption(),previewIndex:progressBar.preview(),loopBoundary:boundary.state(),autoScroll:auto.state()})});
     function momentum(now){
@@ -96,7 +97,7 @@ const androidContinuousGallery=(()=>{
     RHFilesUI.listen(window,'blur',()=>{mousePoint=null;paintCaption();},{signal},'android.gallery.continuous.caption.blur');
     RHFilesUI.listen(document,'keydown',event=>{if(event.target.closest?.('dialog')||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName)||event.target.isContentEditable)return;if(event.key===' '){event.preventDefault();if(!event.repeat)void RHFilesAPI.invoke('gallery.auto.toggle').catch(error=>ui.toast(error.message||String(error)));return;}if(event.key==='Home'){event.preventDefault();seekAt(0);}if(event.key==='End'){event.preventDefault();seekAt(images.length-1);}if(event.key==='ArrowRight'){event.preventDefault();jump(1);}if(event.key==='ArrowLeft'){event.preventDefault();jump(-1);}},{signal},'android.gallery.continuous.keys');
     let viewportSize='';
-    const resize=new ResizeObserver(()=>{const size=viewport.clientWidth+':'+viewport.clientHeight;if(viewportSize&&size!==viewportSize){stop();points.clear();origin=null;}viewportSize=size;render();});resize.observe(viewport);
+    const resize=new ResizeObserver(()=>{const size=viewport.clientWidth+':'+viewport.clientHeight;if(viewportSize&&size!==viewportSize){stop();resetGesture();}viewportSize=size;render();});resize.observe(viewport);
     ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();stop();auto.pause();clearTimeout(tapTimer);resize.disconnect();for(const page of pages.values())page.querySelector('img').removeAttribute('src');pages.clear();cache.clear();});
     render();
   }

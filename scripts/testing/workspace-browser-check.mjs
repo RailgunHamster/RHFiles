@@ -19,8 +19,14 @@ try{
     const names=['A-示例目录',...Array.from({length:329},(_,n)=>'Row '+String(n).padStart(3,'0')+(n%3?'.txt':'.md'))];
     const entries=names.map((name,n)=>({name,path:home+'\\'+name,is_dir:n===0,isDir:n===0,kind:n?name.split('.').at(-1):'folder',extension:n?name.split('.').at(-1):'',size:n*1197,modifiedMs:1700000000000+n*1000}));
     window.__TAURI_INTERNALS__={invoke:async(cmd,p={})=>{
+      if(cmd==='workspace_frame'){
+        if(p.frame.model)window.fixtureImageLayer=p.frame.model.presentation;
+        for(const im of p.frame.images)if(im.key.startsWith('photo:')&&im.data)(window.fixtureImages??=new Set()).add(im.key);
+      }
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,p);
       switch(cmd){
+      case 'scan_media_tree':return {items:Array.from({length:8},(_,i)=>({name:'tile'+i+'.png',kind:'image',path:home+'\\tile'+i+'.png',width:640,height:360,folder:home,folderName:'Workspace',modifiedTs:10+i,size:222}))};
+      case 'get_media_waterfall_thumb':return {thumbPath:p.path};
       case 'get_known_folders':return {home,desktop:home,downloads:home,documents:home,pictures:home};
       case 'copy_with_progress':case 'move_with_progress':
         (window.fixtureDrops??=[]).push({cmd,src:p.src,dest:p.dest});return null;
@@ -280,6 +286,45 @@ try{
   await click('trash:0:all');
   await settle(()=>getTab().sel.size===321);
   console.log('PASS grouped selection, settings, recycle commands / sort / 321 selected');
+  await page.evaluate(async()=>{
+    await navigateTo('C:\\Workspace');
+    G.lastActivePane='left';
+    const tab=getTab();
+    Object.assign(tab.entries[2],{path:'C:\\Workspace\\photo.png',name:'photo.png',extension:'png',kind:'image'});
+    tab.sel=new Set([2]);
+    const data='data:image/svg+xml,'+encodeURIComponent('<svg width="4800" height="2700" xmlns="http://www.w3.org/2000/svg"><rect width="4800" height="2700" fill="teal"/><circle cx="80" cy="80" r="42" fill="coral"/></svg>');
+    window.__TAURI_INTERNALS__.convertFileSrc=()=>data;
+    setInspectorMode('preview',false);
+  });
+  const complete=()=>{
+    const photos=window.fixtureImageLayer?.draw?.filter(p=>p.Photo);
+    return photos?.length&&photos.every(p=>window.fixtureImages?.has(p.Photo[1]));
+  };
+  await settle(complete);
+  assert.ok((await page.evaluate(()=>RHWorkspace.state())).panels.includes('image-preview'));
+  await renderer.capture('fixture-docked');
+  for(const mode of ['cover','width','actual','contain']){
+    await page.locator('[data-image-mode="'+mode+'"]').click({timeout:3000});
+    await page.evaluate(()=>RHWorkspace.inspect());
+    await settle(complete);
+    assert.equal(await page.evaluate(()=>G.settings.imagePreviewMode),mode);
+    if(mode==='actual')await renderer.capture('fixture-actual');
+  }
+  await page.locator('#preview-fullscreen').click({timeout:3000});
+  await settle(()=>RHWorkspace.state().panels.includes('image-preview-fullscreen'));
+  await settle(complete);await renderer.capture('fixture-fullscreen');
+  await page.keyboard.press('Escape');
+  await settle(()=>RHWorkspace.state().panels.includes('image-preview'));
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2],'Escape preserves the selected photo');
+  await page.evaluate(()=>closeInspector());
+  await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('image-preview'));
+  console.log('PASS docked native preview, cover, width, actual, contain, fullscreen, Escape');
+  await page.evaluate(()=>RHFilesAPI.invoke('media.waterfall.open',{path:'C:\\Workspace',mediaType:'image'}));
+  await settle(()=>RHWorkspace.state().panels.includes('image-waterfall'));
+  await settle(complete);await renderer.capture('fixture-desktop-waterfall');
+  await page.evaluate(()=>RHFilesAPI.invoke('media.waterfall.close',{}));
+  await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('image-waterfall'));
+  console.log('PASS native waterfall');
   assert.deepEqual(errors,[]);
 }catch(e){
   console.error(e.message,JSON.stringify(errors.slice(0,6)));

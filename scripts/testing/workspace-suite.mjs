@@ -5,7 +5,7 @@ import {strict as assert} from 'node:assert';
 import {root} from './source.mjs';
 
 const shared=path=>readFileSync(new URL('../../'+path,import.meta.url),'utf8').replaceAll('\r\n','\n');
-for(const file of ['workspace-runtime.js','component-updates.js']){
+for(const file of ['workspace-runtime.js','workspace-documents.js','component-updates.js']){
   assert.equal(shared('src/js/'+file),shared('android/web/js/'+file),file+' differs between platforms');
 }
 const args=['kit','host','desktop','mobile','files','panels'].flatMap(id=>['-p','rhfiles-ui-'+id]);
@@ -15,3 +15,4 @@ run('cargo','build','--locked','-p','rhfiles-ui-host','--examples');
 run('cargo','test','--locked',...args);
 run(process.execPath,'scripts/testing/workspace-browser-check.mjs');
 run(process.execPath,'android/web/tests/native-workspace-check.mjs');
+run(process.execPath,'scripts/testing/file-viewer-browser-check.mjs','--native');

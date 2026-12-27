@@ -19,6 +19,21 @@
 
 文件列表只请求视口附近的行。一个帧包允许两个窗格，各自保留选择、滚动和输入状态。窗口隐藏时停止绘制。桌面使用原生子窗口或 Metal 图层，Android 用 TextureView 接收 Vulkan 输出。输入由 WebView 送入宿主，原生画面本身不争抢焦点。
 
+## 图片入口与验证
+
+原生模式下，文件列表继续通过 ui-files 请求缩略图。预览和看图窗口通过 workspace-documents.js 把可见控件的几何、文本及图片分块交给 ui-panels。宿主用 wgpu 绘制裁剪区域和旋转后的纹理网格。控制器保留焦点、输入法、手势、文件权限和自动化命令。WebView 仍负责控件布局和平台图片解码。原生图层不读取文件路径，不接收整页截图。
+
+| 入口 | 原生图层 | 回归检查 |
+|---|---|---|
+| 桌面空格预览、侧栏、全屏 | image-preview、image-preview-fullscreen | workspace-browser-check.mjs 检查四种显示模式和 Esc 后选择不变 |
+| 独立窗口、连续浏览、双击看图 | image-viewer | file-viewer-browser-check.mjs --native 检查图片像素、描边图标、缩放、平移与右键操作 |
+| 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
+| 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
+
+本地与设备端资源继续走各自的授权读取接口。桌面使用应用资源协议或设备资源地址，手机远程预览使用 media.image 的结果。解码后进入同一绘制路径。测试中使用合成目录的成功记录不能证明真实网络服务可用。
+
+运行 node scripts/testing/workspace-suite.mjs 生成 test-artifacts/workspace/fixture-*.png。在 Windows 指定 RHFILES_TEST_EXECUTABLE 后运行 node scripts/testing/workspace-picture-window.mjs，用隔离的配置目录启动完整程序，验证独立窗口中的资源协议、插件和 GPU 后端。切换渲染器可调用 workspace.mode.set。workspace.state 返回当前后端、图层、帧数与停止原因。
+
 ## 渲染后端与故障定位
 
 Android 仅请求 Vulkan。模拟器的 ranchu 驱动在调试版本设置对象名时曾崩溃，因此 Android 关闭 wgpu 的 DEBUG 实例标记，保留其他实例标记。Windows 使用 Vulkan 或 Direct3D 12，macOS 使用 Metal。应用不尝试 OpenGL 或 GLES 后端。

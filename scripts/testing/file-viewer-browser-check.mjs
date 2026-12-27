@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {runProtocol,workspaceArtifacts} from './workspace-protocol.mjs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {browserFixture} from '../../android/web/tests/browser-fixture.mjs';
@@ -6,6 +8,53 @@ const fixture=await browserFixture(path.resolve('src'));
 const context=await fixture.browser.newContext({viewport:{width:1000,height:750},hasTouch:true});
 const page=await context.newPage(),errors=[];
 page.on('pageerror',error=>errors.push(error.message));
+const renderer=process.argv.includes('--native')?runProtocol():null;
+if(renderer){
+  page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log(m.text());});
+  await renderer.bind(page);
+  await page.addInitScript(()=>{
+    const sent=new Set();
+    window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
+      if(command==='workspace_frame'){
+        for(const item of args.frame.images){
+          if(item.data)sent.add(item.key);
+        }
+        const presentation=args.frame.model?.presentation;
+        if(presentation){
+          const photos=presentation.draw.filter(d=>d.Photo).map(d=>d.Photo[1]);
+          window.__photoKeys=photos;
+          window.__photoReady=()=>photos.length>0&&photos.every(k=>sent.has(k));
+        }
+      }
+      return window.workspaceTestInvoke(command,args);
+    }};
+  });
+}
+async function nativeFrame(label){
+  if(!renderer)return;
+  await page.waitForFunction(()=>window.RHWorkspace?.state().active&&window.__photoReady?.(),null,{timeout:8000}).catch(async e=>{
+    console.log(await page.evaluate(()=>[window.RHWorkspace?.state(),window.__photoKeys?.length]),errors);throw e;
+  });
+  await page.evaluate(()=>RHWorkspace.inspect());
+  check(await page.evaluate(()=>RHWorkspace.state().panels.includes('image-viewer')&&document.getElementById('rh-workspace-input').hidden),'native viewer and passthrough input '+label);
+  const gpu=await renderer.capture('fixture-viewer-'+label);
+  console.log(gpu);
+  const result=await page.evaluate(async src=>{
+    const img=new Image();img.src=src;await img.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=img.width;canvas.height=img.height;
+    const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+    const pixels=ctx.getImageData(0,0,img.width,img.height).data;
+    let teal=0,ink=0;
+    for(let n=0;n<pixels.length;n+=4)if(pixels[n]<10&&Math.abs(pixels[n+1]-128)<10&&Math.abs(pixels[n+2]-128)<10)teal++;
+    // The close glyph is a stroked SVG. An empty button or a black
+    // glyph on a dark header must fail even if all the clicks still work.
+    for(let y=21;y<43;y++)for(let x=30;x<54;x++)if(pixels[(y*img.width+x)*4]>160)ink++;
+    return {teal:teal/(img.width*img.height),ink};
+  },'data:image/png;base64,'+readFileSync(path.join(workspaceArtifacts,'fixture-viewer-'+label+'.png')).toString('base64'));
+  check(result.teal>.03,'photo pixels in wgpu output '+label+' '+result.teal.toFixed(3));
+  if(label!=='focused')check(result.ink>7,'stroke-only close icon is visible in '+label);
+}
 await context.addInitScript(()=>{
   const sizes=[[6000,4000],[4000,6000],[10000,1000],[40,30]];
   const entries=['a.jpg','b.jpg','c.jpg','d.jpg'].map((name,index)=>({name,path:'D:\\QA\\'+name,width:sizes[index][0],height:sizes[index][1]}));
@@ -19,6 +68,7 @@ await context.addInitScript(()=>{
     },
     invoke:async(command,input={})=>{
       const {action,args={}}=input;s.calls.push({command,action,args:command==='file_viewer_request'?args:input});
+      if(command==='device_fs'&&action==='resource')return {url:'https://media.example.invalid/qa.svg'};
       if(command==='open_file')return true;
       if(command!=='file_viewer_request')throw Error('Unexpected native command');
       const value=()=>JSON.parse(JSON.stringify({generation:s.generation,selection:s.selection,index:s.index,kind:s.kind,mode:s.mode,entries:s.entries}));
@@ -61,11 +111,11 @@ try{
   await page.locator('#image-seek').evaluate(e=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}));});check((await call('media.viewer.state')).index===1&&(await call('media.viewer.state')).progress.previewIndex===3&&await page.evaluate(()=>__viewerQA.calls.filter(c=>c.action==='select').length)===requests,'progress dragging previews its target without loading files');
   await page.locator('#image-seek').dispatchEvent('change');await page.waitForFunction(()=>document.getElementById('title').textContent==='d.jpg');check((await call('media.viewer.state')).index===3,'releasing progress jumps to the selected image');
   await Promise.all([call('media.viewer.seek',{index:0}),call('media.viewer.seek',{index:2}),call('media.viewer.seek',{index:1})]);check((await call('media.viewer.state')).index===1,'rapid seeks are serialized and retain the final requested target');
-  await fits('large portrait fits on first open');
+  await fits('large portrait fits on first open');await nativeFrame('portrait');
   await page.locator('#next').click();await page.waitForFunction(()=>document.getElementById('title').textContent==='c.jpg');
   check((await call('media.viewer.state')).index===2,'physical next button follows directory order');
   await call('media.viewer.previous');await call('media.viewer.mode.set',{mode:'continuous'});await loaded();
-  const viewport=page.locator('#viewport');
+  const viewport=page.locator('#viewport');await nativeFrame('continuous');
   await viewport.dispatchEvent('pointerdown',{pointerId:7,pointerType:'touch',button:0,clientX:700,clientY:300});
   await viewport.dispatchEvent('pointermove',{pointerId:7,pointerType:'touch',clientX:620,clientY:300});
   await viewport.dispatchEvent('pointerup',{pointerId:7,pointerType:'touch',clientX:620,clientY:300});
@@ -142,8 +192,28 @@ try{
   await page.mouse.dblclick(target.x,target.y);await page.waitForFunction(()=>document.getElementById('image-focus-image').naturalWidth>0&&!document.getElementById('image-focus').hidden);check((await call('media.viewer.focus.state')).index===1,'double-click focuses the actual picture under the pointer');
   const stage=page.locator('#image-focus-stage');const stageBox=await stage.boundingBox();await stage.dispatchEvent('wheel',{deltaY:-100,clientX:stageBox.x+stageBox.width/2+60,clientY:stageBox.y+stageBox.height/2});check((await call('media.viewer.focus.state')).zoom>1,'wheel zooms in focused mode instead of scrolling the strip');check((await call('media.viewer.state')).position===background.position,'focus zoom preserves the original continuous position');
   await call('media.viewer.focus.fit');await page.mouse.move(stageBox.x+stageBox.width/2,stageBox.y+stageBox.height/2);await page.mouse.down();await page.mouse.move(stageBox.x+stageBox.width/2+80,stageBox.y+stageBox.height/2+50);await page.mouse.up();const panned=await call('media.viewer.focus.state');check(Math.abs(panned.x-80)<1&&Math.abs(panned.y-50)<1,'left dragging pans even at fit zoom');
-  await page.screenshot({path:'test-artifacts/image-focused-view.png'});await call('media.viewer.context.open');check(await page.locator('#image-focus-image').evaluate(n=>n.classList.contains('selected')),'focused-image right click retains save menu and image outline');await page.keyboard.press('Escape');check((await call('media.viewer.focus.state')).opened,'first Escape closes its context menu');await page.keyboard.press('Escape');check(!(await call('media.viewer.focus.state')).opened&&(await call('media.viewer.state')).opened,'Escape exits focused mode without closing the viewer');check((await call('media.viewer.state')).position===background.position&&(await call('media.viewer.state')).mode===background.mode,'Escape restores the exact browsing position and mode');check(await page.locator('#image-focus-image').getAttribute('src')===null,'exiting releases the focused image resource');
+  await nativeFrame('focused');await page.screenshot({path:'test-artifacts/image-focused-view.png'});await call('media.viewer.context.open');check(await page.locator('#image-focus-image').evaluate(n=>n.classList.contains('selected')),'focused-image right click retains save menu and image outline');await page.keyboard.press('Escape');check((await call('media.viewer.focus.state')).opened,'first Escape closes its context menu');await page.keyboard.press('Escape');check(!(await call('media.viewer.focus.state')).opened&&(await call('media.viewer.state')).opened,'Escape exits focused mode without closing the viewer');check((await call('media.viewer.state')).position===background.position&&(await call('media.viewer.state')).mode===background.mode,'Escape restores the exact browsing position and mode');check(await page.locator('#image-focus-image').getAttribute('src')===null,'exiting releases the focused image resource');
+  }
+  if(renderer){
+    // An authorised device resource is cross-origin even on localhost. The
+    // fixture serves it in memory, with the same CORS header as device_fs.
+    let attempts=0;
+    await page.route('https://media.example.invalid/qa.svg',route=>{
+      attempts++;
+      return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'},
+        contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="100%" height="100%" fill="teal"/></svg>'});
+    });
+    await page.evaluate(()=>{
+      const s=__viewerQA;s.mode='paged';s.index=0;s.entries=[{name:'qa.svg',path:'rhfiles-device://fixture/peer/D/qa.svg'}];
+      s.generation++;s.selection++;s.events['file-viewer-changed']();
+    });
+    await page.waitForFunction(()=>document.querySelector('.image-page img')?.currentSrc.endsWith('/qa.svg'));
+    await loaded();await nativeFrame('device');
+    const key=await page.evaluate(()=>__photoKeys[0]);
+    await page.evaluate(()=>{const image=document.querySelector('.image-page img');image.src=image.src;});
+    await page.waitForFunction(key=>window.__photoReady?.()&&!__photoKeys.includes(key),key,{timeout:4000});
+    check(attempts<=2,'same URL refresh replaces native tiles without duplicate device fetches');
   }
   check(errors.length===0,'no unhandled viewer errors');
   console.log('PASS '+checks+' Windows viewer UI checks (native decoding tested separately)');
-}finally{await context.close();await fixture.close();}
+}finally{await context.close();await renderer?.close();await fixture.close();}

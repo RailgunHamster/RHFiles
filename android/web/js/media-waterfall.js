@@ -650,6 +650,7 @@ const androidWaterfall = (() => {
 
     const media = ui.el('div', 'mw-tile-media');
     const img = document.createElement('img');
+    img.crossOrigin = 'anonymous';
     img.className = 'mw-tile-img';
     img.alt = item.name;
     img.decoding = 'async';

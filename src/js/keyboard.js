@@ -552,7 +552,7 @@ RHFilesUI.listen(document,"keydown", async e => {
   }
 
   if (e.key === "Escape") {
-    if (document.body.classList.contains('preview-fullscreen-active')) { togglePreviewFullscreen(false); return; }
+    if (document.body.classList.contains('preview-fullscreen-active')) { e.preventDefault(); togglePreviewFullscreen(false); return; }
     if (G._typeSearch.str || G._typeSearch.lastQuery) resetTypeSearch();
     return;
   }

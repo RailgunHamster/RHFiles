@@ -21,7 +21,7 @@ try{
     const entries=[file('Download',true),file('示例',true),...Array.from({length:1000},(_,n)=>file('测试-'+n+'.txt'))];
     entries.splice(4,3,{...file('测试-1-bad.png'),kind:'image'},{...file('测试-1-sample.zip'),kind:'archive'},{...file('测试-1-good.png'),kind:'image'});
     const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+XfJytAAAAABJRU5ErkJggg==';
-    window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
+    window.__TAURI_INTERNALS__={convertFileSrc:()=> 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1280"><rect width="100%" height="100%" fill="teal"/><circle cx="500" cy="450" r="250" fill="coral"/></svg>'),invoke:async(cmd,args={})=>{
       if(cmd==='workspace_frame'){
         if(args.frame.model)window.fixtureTasks=args.frame.model.tools||[];
         if(args.frame.model?.notice)(window.fixtureNotices??=[]).push(args.frame.model.notice);
@@ -31,7 +31,9 @@ try{
         for(const item of args.frame.pages.flatMap(p=>p.items)){
           if(['Download','测试-1-sample.zip','测试-1-bad.png','测试-1-good.png'].includes(item.name)&&rows[item.name]?.thumb!==item.thumb)rows[item.name]=item;
         }
+        if(args.frame.model?.presentation)window.fixtureGallery=args.frame.model.presentation.draw;
         for(const image of args.frame.images){
+          if(image.key.startsWith('photo:')&&image.data)(window.fixtureUploads??=new Set()).add(image.key);
           for(const item of Object.values(rows))if(item.thumb===image.key)item.result=image.data;
         }
       }
@@ -52,7 +54,7 @@ try{
     }};
     window.RHFilesNative={postMessage(value){
       const {command,id}=JSON.parse(value);
-      const result=({capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
+      const result=({'delete.policy':{recycle:false,message:'操作后无法恢复，请核对路径和文件名。'},capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
         shares:[],'connection.retired':[],roots:[{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}],jobs:window.fixtureJobs||[]})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
@@ -251,6 +253,39 @@ try{
   checks.push('stable native icons, successful thumbnails only');
   await capture('folder');
   await checkNavigation('path navigation');
+  const galleryLoaded=()=>page.evaluate(()=>{
+    const photos=window.fixtureGallery?.filter(p=>p.Photo);
+    return RHWorkspace.state().panels.includes('image-gallery')&&photos?.length&&photos.every(p=>window.fixtureUploads?.has(p.Photo[1]));
+  });
+  const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
+  const pictureId=await page.evaluate(()=> 'file:0:'+window.fixtureIcons['测试-1-good.png'].index);
+  await tap(pictureId);
+  await until(galleryLoaded,'paged gallery textures');
+  await capture('android-image');
+  await galleryTap('图片更多选项');
+  await until(()=>page.evaluate(()=>fixtureGallery.some(p=>p.Text?.[3]==='删除')),'gallery menu is drawn above the image');
+  await capture('android-image-menu');
+  await child.locator('[data-media-action="delete"]').tap({timeout:3000});
+  await until(()=>page.evaluate(()=>fixtureGallery.some(p=>p.Text?.[3]==='永久删除')),'permanent delete confirmation');
+  const message=await page.evaluate(()=>fixtureGallery.filter(p=>p.Text).map(p=>p.Text[3]));
+  assert(message.includes('操作后无法恢复，请核对路径和文件名。'),'the safety message must not be flattened into the filename');
+  await capture('android-confirm');
+  await child.locator('[data-media-action="cancel-delete"]').tap({timeout:3000});
+  await until(galleryLoaded,'cancel delete preserves current gallery');
+  await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.RHFilesAPI.invoke('gallery.mode.set',{mode:'continuous'}));
+  await until(galleryLoaded,'continuous gallery textures');
+  await capture('android-strip');
+  await galleryTap('旋转');
+  await until(()=>page.evaluate(()=>fixtureGallery.some(p=>p.Photo?.[2]===1)),'rotated strip textures');
+  await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.RHFilesAPI.invoke('gallery.mode.set',{mode:'paged'}));
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!!await hit(pictureId),'return from gallery to selection and hit regions');
+  const phoneAction=(name,args={})=>child.locator('body').evaluate((el,p)=>el.ownerDocument.defaultView.RHFilesAPI.invoke(p.name,p.args),{name,args});
+  await phoneAction('waterfall.open',{path:'/storage/emulated/0'});
+  await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('image-waterfall')&&fixtureGallery.some(p=>p.Photo&&fixtureUploads?.has(p.Photo[1]))),'waterfall uses native photos');
+  await capture('android-waterfall');
+  await phoneAction('waterfall.close');
+  await until(async()=>!!await hit(pictureId),'return from waterfall');
   const jobs=async list=>page.evaluate(entries=>{
     window.fixtureJobs=entries;
     for(const frame of document.querySelectorAll('#workbench iframe'))
@@ -359,6 +394,12 @@ try{
   await until(async()=>(await state()).layout.every(p=>p.count===1002),'two storage panes');
   await capture('two');
   await checkNavigation('split navigation');
+  await tap('file:0:3');
+  await until(galleryLoaded,'gallery in a split pane');
+  await until(async()=>!!await hit('file:1:2'),'sibling pane retains file targets');
+  await capture('android-split-image');
+  await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.RHMobileWorkspace.closeSheet());
+  await until(async()=>!(await state()).panels.includes('image-gallery'),'close split gallery');
   const views=(await state()).scrolls.filter(v=>v.id.startsWith('files:'));
   const touches=views.map(({rect},id)=>({id,x:rect.x+rect.w*.5,y:rect.y+rect.h*.75}));
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:touches});
@@ -375,7 +416,7 @@ try{
   console.log(JSON.stringify({pass:true,checks}));
 }catch(error){
   console.error(error.message,JSON.stringify(errors.slice(0,4)));
-  if(page)console.error(JSON.stringify(await page.evaluate(async()=>({state:window.RHWorkspace?.state(),hits:(await window.RHWorkspace?.inspect())?.slice(0,34).map(h=>h.id),surface:document.querySelector('iframe')?.contentDocument?.body?.innerText?.slice(0,100)}))));
+  if(page)console.error(JSON.stringify(await page.evaluate(async()=>({state:window.RHWorkspace?.state(),hits:(await window.RHWorkspace?.inspect())?.slice(0,34).map(h=>h.id),sheet:document.querySelector('iframe')?.contentDocument?.getElementById('sheet-panel')?.outerHTML.slice(0,390),draw:window.fixtureGallery?.length,keys:window.fixtureUploads?.size}))));
   process.exitCode=1;
 }finally{
   await fixture.close();

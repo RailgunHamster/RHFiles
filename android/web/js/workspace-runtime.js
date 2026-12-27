@@ -43,9 +43,10 @@
   // opaque IDs and small PNGs. Never load a document or a path from the listing.
   const glyphs=new Map();
   function glyph(source,fallback,ink) {
-    const svg=typeof source==='string'?source:source?.querySelector('svg')?.outerHTML;
-    if(!svg||svg.length>32768||!/^<svg\b/.test(svg)||/<(?:script|foreignObject|image|use|style|animate)\b|\bon\w+\s*=|(?:href|src)\s*=/i.test(svg))return fallback;
-    const style=typeof source!=='string'&&source?.ownerDocument.defaultView.getComputedStyle(source.querySelector('svg'));
+    const node=typeof source==='string'?null:source?.localName==='svg'?source:source?.querySelector('svg');
+    const svg=node?.outerHTML??source;
+    if(typeof svg!=='string'||!svg||svg.length>32768||!/^<svg\b/.test(svg)||/<(?:script|foreignObject|image|use|style|animate)\b|\bon\w+\s*=|(?:href|src)\s*=/i.test(svg))return fallback;
+    const style=node?.ownerDocument.defaultView.getComputedStyle(node);
     const color=ink||style?.color||'#687895';
     if(!/^(?:#[0-9a-f]{3,8}|rgba?\([\d., %]+\))$/i.test(color))return fallback;
     // Computed stroke and fill are lost when serialized outside the WebView.
@@ -122,7 +123,7 @@
       const observer=new MutationObserver(changes=>{
         if(changes.some(m=>m.target!==input && !input.contains(m.target)))invalidate();
       });
-      observer.observe(node,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','disabled','aria-selected','data-theme','src','open']});
+      observer.observe(node,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','disabled','aria-selected','aria-pressed','data-theme','src','open','value','data-active']});
       return ()=>observer.disconnect();
     }
     function markStartup(pending){
@@ -187,12 +188,15 @@
         (!page||page.epoch!==p.epoch||page.start>view.start||page.start+page.items.length<view.end);
     }
     function pump(){
-      while(jobs<3&&queue.length){
+      while(jobs<3&&queue.length&&images.length<6){
         const item=queue.shift();
-        if(item.epoch!==pageEpoch||!last||!enabled){waiting.delete(item.key);continue}
+        if(item.epoch!==pageEpoch||!last||!enabled||item.key.startsWith('photo:')&&!last.bitmaps?.has(item.key)){waiting.delete(item.key);continue}
         jobs++;
-        Promise.resolve().then(()=>item.snapshot.image?.(item.key)).catch(()=>null).then(data=>{
-          if(item.epoch===pageEpoch&&enabled&&shown){
+        Promise.resolve().then(()=>item.snapshot.image?.(item.key)).catch(()=>'').then(data=>{
+          if(item.epoch===pageEpoch&&enabled&&shown&&(!item.key.startsWith('photo:')||last?.bitmaps?.has(item.key))){
+            if(data==null&&item.key.startsWith('photo:')){invalidate();return;}
+            // Negative acknowledgements also reach the native miss cache. A failed
+            // image must not schedule an unbounded stream of new frames.
             images.push({key:item.key,data:typeof data==='string'&&data.length<3840000?data:''});
             schedule();
           }
@@ -220,6 +224,15 @@
           snapshot=adapter.snapshot(scrolls);
           const epochs=snapshot.model.panes.map(x=>x.epoch).join('/');
           if(epochs!==last?.epochs){pageEpoch++;images=[];queue.splice(0).forEach(i=>waiting.delete(i.key))}
+          if(snapshot.bitmaps){
+            images=images.filter(v=>!v.key.startsWith('photo:')||snapshot.bitmaps.has(v.key));
+            for(let i=queue.length-1;i>=0;i--){
+              const item=queue[i];
+              if(item.key.startsWith('photo:')&&!snapshot.bitmaps.has(item.key)){
+                waiting.delete(item.key);queue.splice(i,1);
+              }else item.snapshot=snapshot;
+            }
+          }
           snapshot.epochs=epochs;
           last=snapshot;
         }else snapshot=last;
@@ -240,7 +253,8 @@
         adapter.motion?.advance(scrolls,inputEvents);
         if(tick){inputEvents.push({kind:'tick',time:now});tick=false}
         const bitmaps=[];let bytes=0;
-        while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<10000000){
+        const byteBudget=snapshot.model.phone?4800000:9400000;
+        while(images.length&&bitmaps.length<16&&bytes+images[0].data.length<byteBudget){
           const entry=images.shift();bytes+=entry.data.length;bitmaps.push(entry);
         }
         inspectRequest=pending;pending=null;
@@ -258,7 +272,19 @@
           inspectRequest?.resolve([]);blocked=true;
           await hide(!enabled||stopped||document.hidden);return
         }
-        if(!shown){input.hidden=false;shown=true;}
+        const presentation=snapshot.model.presentation;
+        if(presentation&&!result.panels?.includes(presentation.kind))throw Error('The installed workspace host does not support document layers');
+        // The native surface is click-through. Keep the existing accessible
+        // control tree in charge of focus, IME, gesture capture and commands.
+        const regions=snapshot.regions;
+        const overlay=!!presentation?.overlay;
+        input.hidden=!!presentation&&!overlay;
+        // The browser routes only the covered part to the original controls.
+        // Split siblings and the file list retain native gestures and selection.
+        const holes=regions?.map(({x,y,w,h})=>[x+'px '+y+'px',(x+w)+'px '+y+'px',(x+w)+'px '+(y+h)+'px',x+'px '+(y+h)+'px',x+'px '+y+'px','0 0'].join(',')).join(',');
+        input.style.clipPath=holes?'polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,'+holes+')':'';
+        shown=true;
+        if(snapshot.animated)dirty=true;
         reason='';frames=result.frame;backend=result.backend;revision=result.revision;scrolls=result.scrolls||[];
         panels=result.panels||[];
         if(result.hits)hits=result.hits;
@@ -280,7 +306,7 @@
             }else invalidate();
           }catch(error){adapter.report?.(String(error));invalidate();}
         }
-        adapter.present?.(scrolls);
+        if(!presentation||overlay)adapter.present?.(scrolls);
         if(adapter.motion?.acknowledge(scrolls,inputEvents))tick=true;
       }catch(e){inspectRequest?.reject(e);pending?.reject(e);pending=null;stop(e);}
       finally{
@@ -315,7 +341,7 @@
     },{passive:false});
     listen(root,'keydown',e=>{
       if(e.ctrlKey&&e.shiftKey&&e.key==='F12'){e.preventDefault();e.stopImmediatePropagation();setMode(enabled?'web':'native');return}
-      if(!shown||e.defaultPrevented||e.isComposing||adapter.blocked())return;
+      if(!shown||input.hidden||e.defaultPrevented||e.isComposing||adapter.blocked())return;
       if(adapter.key?.(e,send)!==true)return;
       e.preventDefault();e.stopImmediatePropagation();
     },true);

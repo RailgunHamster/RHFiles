@@ -167,6 +167,10 @@ pub(crate) fn bounds(b: Bounds) -> Rect {
 }
 fn parse(s: &str) -> Option<Color> {
     let h = s.strip_prefix('#')?;
+    if h.len() == 8 {
+        let [r, g, b, a] = u32::from_str_radix(h, 16).ok()?.to_be_bytes();
+        return Some(Color::from_rgba_unmultiplied(r, g, b, a));
+    }
     if h.len() != 6 {
         return None;
     }
@@ -216,7 +220,26 @@ pub(crate) fn color(m: &Model, key: &str) -> Color {
     let c = if m.dark { dark } else { light };
     Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
-fn decode_image(data: &str) -> Option<e::ColorImage> {
+fn decode_image(data: &str, photo: bool) -> Option<e::ColorImage> {
+    // Limit the pixel buffer *before* decoding. Uncompressed tiles have
+    // already been decoded by the platform codec, including EXIF orientation.
+    if let Some(raw) = data.strip_prefix("rgba8:") {
+        if !photo {
+            return None;
+        }
+        let (size, bytes) = raw.split_once(',')?;
+        let (w, h) = size.split_once('x')?;
+        let w = w.parse::<usize>().ok()?;
+        let h = h.parse::<usize>().ok()?;
+        if !(1..=832).contains(&w) || !(1..=832).contains(&h) {
+            return None;
+        }
+        let bytes = STANDARD.decode(bytes).ok()?;
+        if bytes.len() != w * h * 4 {
+            return None;
+        }
+        return Some(e::ColorImage::from_rgba_unmultiplied([w, h], &bytes));
+    }
     let encoded = data.split_once(',').map_or(data, |(_, bytes)| bytes);
     let bytes = STANDARD.decode(encoded).ok()?;
     let mut read = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -228,8 +251,9 @@ fn decode_image(data: &str) -> Option<e::ColorImage> {
     lim.max_alloc = Some(48 * 1024 * 1024);
     read.limits(lim);
     let mut rgba = read.decode().ok()?;
-    if rgba.width() > 640 || rgba.height() > 640 {
-        rgba = rgba.thumbnail(640, 640)
+    let edge = if photo { 2048 } else { 640 };
+    if rgba.width() > edge || rgba.height() > edge {
+        rgba = rgba.thumbnail(edge, edge)
     }
     let pixels = rgba.to_rgba8();
     Some(e::ColorImage::from_rgba_unmultiplied(
@@ -243,7 +267,9 @@ impl Painter {
             if self.images.contains_key(&key) {
                 continue;
             }
-            if let Some(im) = decode_image(&data) {
+            let photo = key.starts_with("photo:") || key.starts_with("preview:");
+            if let Some(im) = decode_image(&data, photo) {
+                self.failed.remove(&key);
                 let bytes = im.pixels.len() * 4;
                 let handle = self
                     .ctx
@@ -260,19 +286,42 @@ impl Painter {
                 self.failed.insert(key, self.frame);
             }
         }
-        let mut cost: usize = self.images.values().map(|c| c.bytes).sum();
-        let limit = if cfg!(target_os = "android") { 24 } else { 64 } * 1024 * 1024;
-        while cost > limit || self.images.len() > 512 {
-            let Some((id, c)) = self.images.iter().min_by_key(|(_, i)| i.seen) else {
-                break;
-            };
-            cost -= c.bytes;
-            self.images.remove(&id.clone());
-        }
         self.failed
             .retain(|_, t| self.frame.saturating_sub(*t) < 800);
         if self.failed.len() > 1024 {
             self.failed.clear()
+        }
+    }
+    // Prefer textures referenced this frame. Trimming during upload could
+    // evict the tile about to be displayed instead of the page just left.
+    fn trim(&mut self, engine: &Engine) {
+        let mut cost: usize = self.images.values().map(|c| c.bytes).sum();
+        let limit = if cfg!(target_os = "android") { 48 } else { 96 } * 1024 * 1024;
+        if cost <= limit && self.images.len() <= 512 {
+            return;
+        }
+        let visible: std::collections::HashSet<&str> = engine
+            .scene
+            .draw
+            .iter()
+            .filter_map(|op| match op {
+                Paint::Photo(_, key, ..) | Paint::Image(_, key, _) => Some(key.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut order: Vec<_> = self
+            .images
+            .iter()
+            .map(|(k, c)| (visible.contains(k.as_str()), c.seen, k.clone()))
+            .collect();
+        order.sort_unstable();
+        for (_, _, key) in order {
+            if cost <= limit && self.images.len() <= 512 {
+                break;
+            }
+            if let Some(item) = self.images.remove(&key) {
+                cost -= item.bytes;
+            }
         }
     }
     pub fn paint(
@@ -283,6 +332,7 @@ impl Painter {
         wanted: &mut Vec<String>,
     ) -> Painting {
         self.frame += 1;
+        self.trim(engine);
         let screen = bounds(engine.screen);
         let mut raw = e::RawInput {
             screen_rect: Some(screen),
@@ -385,6 +435,48 @@ impl Painter {
                         Paint::Icon(b, name, key) => {
                             crate::icons::draw(&painter, bounds(*b), name, color(m, key), m.dark)
                         }
+                        Paint::Photo(b, key, turns, uv, opacity) => {
+                            let dest = bounds(*b);
+                            if !dest.is_positive()
+                                || !dest.intersects(painter.clip_rect())
+                                || *opacity == 0
+                            {
+                                continue;
+                            }
+                            if let Some(im) = self.images.get_mut(key) {
+                                im.seen = self.frame;
+                                let uv = bounds(*uv);
+                                let source = [
+                                    uv.left_top(),
+                                    uv.right_top(),
+                                    uv.right_bottom(),
+                                    uv.left_bottom(),
+                                ];
+                                let mut mesh = e::Mesh::with_texture(im.handle.id());
+                                for (i, pos) in [
+                                    dest.left_top(),
+                                    dest.right_top(),
+                                    dest.right_bottom(),
+                                    dest.left_bottom(),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    mesh.vertices.push(e::epaint::Vertex {
+                                        pos,
+                                        uv: source[(i + 4 - *turns as usize) % 4],
+                                        color: Color::from_white_alpha(*opacity),
+                                    });
+                                }
+                                mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+                                painter.add(e::Shape::mesh(mesh));
+                            } else if wanted.len() < 64
+                                && !self.failed.contains_key(key)
+                                && !wanted.contains(key)
+                            {
+                                wanted.push(key.clone());
+                            }
+                        }
                         Paint::Image(b, key, icon) => {
                             if let Some(im) = self.images.get_mut(key) {
                                 im.seen = self.frame;
@@ -473,5 +565,36 @@ fn out_of_order_touch_and_reloaded_webview_keep_the_painter_clock_monotonic() {
             assert!(painted >= previous);
             previous = painted;
         }
+    }
+}
+#[cfg(test)]
+mod photo_protocol {
+    use super::*;
+
+    #[test]
+    fn raw_tiles_check_dimensions_and_pixel_count() {
+        let data = "rgba8:1x1,/wAA/w==";
+        let pixel = decode_image(data, true).unwrap();
+        assert_eq!(pixel.pixels, [Color::RED]);
+        assert!(decode_image(data, false).is_none());
+        for bad in [
+            "rgba8:0x1,",
+            "rgba8:2x1,/wAA/w==",
+            "rgba8:1x1000000,AABB",
+            "rgba8:1x1,%%%%",
+        ] {
+            assert!(decode_image(bad, true).is_none());
+        }
+    }
+    #[test]
+    fn full_preview_does_not_use_thumbnail_limit() {
+        let source = image::RgbaImage::new(1280, 120);
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        source
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let data = STANDARD.encode(encoded.into_inner());
+        assert_eq!(decode_image(&data, false).unwrap().size, [640, 60]);
+        assert_eq!(decode_image(&data, true).unwrap().size, [1280, 120]);
     }
 }

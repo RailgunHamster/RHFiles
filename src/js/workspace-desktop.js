@@ -16,10 +16,22 @@
   const shown = selector => Array.from(document.querySelectorAll(selector)).some(visible);
   let currentPanes=[], submenu=null, imageToken=0, previousImage='', menuOpen=false;
   const nativeMenu = () => Array.from(document.querySelectorAll('.context-menu')).filter(visible).pop();
+  function documentView(){
+    if(!root.RHWorkspaceDocuments)return null;
+    const waterfall=$('media-waterfall-overlay');
+    if(visible(waterfall)&&!shown('#media-waterfall-overlay video:not([hidden])')){
+      return {kind:'image-waterfall',node:waterfall,background:'background'};
+    }
+    if(document.body.classList.contains('preview-fullscreen-active')&&shown('#preview-content img')){
+      return {kind:'image-preview-fullscreen',node:$('preview-pane'),background:'background',dark:document.documentElement.dataset.theme==='dark'};
+    }
+    return null;
+  }
   function blocked() {
+    if(documentView())return '';
     if (!G.startupReady || !getTab() || (G.dualOn && !getRightTab())) return 'startup';
     if (editing(document.activeElement) && visible(document.activeElement)) return 'editor';
-    if (document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
+    if (!document.activeElement?.closest('#preview-pane') && document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
     if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest,#search-help-popover')) return 'dialog';
     if (visible($('settings-dialog'))) return preferences.open()?'':'settings-editor';
     if (shown('#operation-center,.file-transfer-panel')) return 'transfers';
@@ -222,7 +234,17 @@
   }
   root.mountDesktopWorkspace=()=>{
     if(root.RHWorkspace||!root.__TAURI_INTERNALS__?.invoke)return;
-    const adapter={blocked,snapshot,present,suspend,pointer,key,install(api){
+    const adapter={blocked,snapshot(scrolls){
+      const doc=documentView();
+      if(doc)return root.RHWorkspaceDocuments.snapshot(doc);
+      const base=snapshot(scrolls);
+      if(base.model.preview&&!base.model.overlay&&shown('#preview-content .preview-image-stage img')){
+        const node=$('preview-pane'),{x,y,width:w,height:h}=node.getBoundingClientRect();
+        if(w&&h)return root.RHWorkspaceDocuments.overlay(base,{kind:'image-preview',layers:[{node,region:{x,y,w,h},background:'card'}]});
+      }
+      return base;
+    },present,suspend,pointer,key,install(api){
+      root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>documentView()||G.previewOn);
       api.observe(document.body);
       for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);
       RHWorkspaceRuntime.register(api);

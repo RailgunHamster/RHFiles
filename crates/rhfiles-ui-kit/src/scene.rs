@@ -67,6 +67,8 @@ pub enum Paint {
     Text(Bounds, f32, String, String, i8, bool),
     Icon(Bounds, String, String),
     Image(Bounds, String, String),
+    /// Output rect, opaque texture key, clockwise quarter turns, source UVs, opacity.
+    Photo(Bounds, String, u8, Bounds, u8),
     Hit(Bounds, String, f32),
     Clip(Bounds),
     EndClip,
@@ -83,6 +85,35 @@ pub struct Scroll {
     pub stride: f32,
     pub start: usize,
     pub end: usize,
+}
+/// A visible document layer supplied by a Cordis feature. No file or network
+/// handles cross this boundary. The shell retains its accessible input tree.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Presentation {
+    pub kind: String,
+    #[serde(default)]
+    pub overlay: bool,
+    pub draw: Vec<Paint>,
+}
+impl Presentation {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.kind.is_empty()
+            || self.kind.len() > 64
+            || self.draw.len() > 16384
+            || self.draw.iter().any(|p| match p {
+                Paint::Text(_, size, _, text, _, _) => {
+                    !(1.0..=256.0).contains(size) || text.len() > 32768
+                }
+                Paint::Box(_, r, _, _) => !(0.0..=8192.0).contains(r),
+                Paint::Icon(_, id, _) | Paint::Image(_, id, _) => id.len() > 256,
+                Paint::Hit(..) => true,
+                _ => false,
+            })
+        {
+            return Err("Invalid document primitives".into());
+        }
+        validate_draw(&self.draw)
+    }
 }
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct Scene {
@@ -106,35 +137,54 @@ impl Scene {
         {
             return Err("Unsupported scene extent or version".into());
         }
-        let mut depth = 0;
-        for op in &self.draw {
-            let b = match op {
-                Paint::Box(b, ..)
-                | Paint::Text(b, ..)
-                | Paint::Icon(b, ..)
-                | Paint::Hit(b, ..)
-                | Paint::Image(b, ..) => b,
-                Paint::Clip(b) => {
-                    depth += 1;
-                    b
-                }
-                Paint::EndClip => {
-                    if depth == 0 {
-                        return Err("Unmatched scene clip".into());
-                    }
-                    depth -= 1;
-                    continue;
-                }
-            };
-            if !b.valid() || depth > 16 {
-                return Err("Invalid workspace rectangle".into());
-            }
-        }
-        if depth != 0 {
-            return Err("Unclosed scene clip".into());
-        }
-        Ok(())
+        validate_draw(&self.draw)
     }
+}
+fn validate_draw(draw: &[Paint]) -> Result<(), String> {
+    let mut depth = 0;
+    for op in draw {
+        let b = match op {
+            Paint::Box(b, ..)
+            | Paint::Text(b, ..)
+            | Paint::Icon(b, ..)
+            | Paint::Hit(b, ..)
+            | Paint::Image(b, ..) => b,
+            Paint::Photo(b, key, turns, uv, _) => {
+                if *turns > 3
+                    || key.len() > 256
+                    || !key.starts_with("photo:")
+                    || !uv.valid()
+                    || uv.x < 0.
+                    || uv.y < 0.
+                    || uv.right() > 1.00001
+                    || uv.bottom() > 1.00001
+                {
+                    return Err("Invalid photo tile".into());
+                }
+                b
+            }
+            Paint::Clip(b) => {
+                depth += 1;
+                b
+            }
+            Paint::EndClip => {
+                if depth == 0 {
+                    return Err("Unmatched scene clip".into());
+                }
+                depth -= 1;
+                continue;
+            }
+        };
+        if !b.valid() || depth > 16 {
+            return Err("Invalid workspace rectangle".into());
+        }
+    }
+    if depth != 0 {
+        return Err("Unclosed scene clip".into());
+    }
+    Ok(())
+}
+impl Scene {
     pub fn merge(&mut self, mut other: Self) {
         self.draw.append(&mut other.draw);
         self.scrolls.append(&mut other.scrolls);
@@ -290,4 +340,34 @@ pub fn advance(text: &str, sz: f32) -> f32 {
         })
         .sum::<f32>()
         * sz
+}
+#[cfg(test)]
+mod photo_protocol {
+    use super::*;
+    #[test]
+    fn document_is_draw_only_and_checks_source_bounds() {
+        let uv = rect(0., 0., 1., 1.);
+        let tile = |turns, source| {
+            Paint::Photo(
+                rect(-3., 20., 300., 400.),
+                "photo:sample".into(),
+                turns,
+                source,
+                255,
+            )
+        };
+        let test = |draw| {
+            Presentation {
+                kind: "image-viewer".into(),
+                overlay: false,
+                draw,
+            }
+            .validate()
+        };
+        assert!(test(vec![Paint::Clip(uv), tile(3, uv), Paint::EndClip]).is_ok());
+        assert!(test(vec![tile(4, uv)]).is_err());
+        assert!(test(vec![tile(0, rect(0.1, 0., 1., 1.))]).is_err());
+        assert!(test(vec![Paint::Hit(uv, "click".into(), 1.)]).is_err());
+        assert!(test(vec![Paint::Clip(uv), tile(1, uv)]).is_err());
+    }
 }

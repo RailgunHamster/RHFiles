@@ -15,7 +15,7 @@
   function focusPan(px,py){if(!focused)throw Error(text('请先双击图片','Double-click an image first'));if(!Number.isFinite(px)||!Number.isFinite(py)||Math.abs(px)>1000000||Math.abs(py)>1000000)throw Error('Invalid image position');focused.x=px;focused.y=py;paintFocus();return focusState();}
   function focusFit(){if(!focused)throw Error(text('请先双击图片','Double-click an image first'));focused.zoom=1;focused.x=focused.y=0;paintFocus();return focusState();}
   function focusLeave(){if(!focused)return focusState();++focusEpoch;focused=null;if(focusPointer)try{$('image-focus-stage').releasePointerCapture(focusPointer.id);}catch{}focusPointer=null;$('image-focus-stage').classList.remove('dragging');$('image-focus-image').onload=$('image-focus-image').onerror=null;$('image-focus-image').removeAttribute('src');$('image-focus').hidden=true;document.body.classList.remove('image-focused');hideImageMenu();$('viewport').focus({preventScroll:true});header();return focusState();}
-  async function focusEnter(at){at=imageIndex(at);if(selectionTask||loading)throw Error(text('请等待图片切换完成','Wait for image navigation'));auto?.pause();hideImageMenu();pointer=null;const token=++focusEpoch;focused={index:at,zoom:1,angle,x:0,y:0,loading:true,error:''};$('image-focus-title').textContent=state.entries[at].name;$('image-focus-image').alt=state.entries[at].name;$('image-focus').hidden=false;document.body.classList.add('image-focused');const image=$('image-focus-image');image.onload=image.onerror=null;image.removeAttribute('src');image.onload=()=>{if(token===focusEpoch&&focused){focused.loading=false;paintFocus();}};image.onerror=()=>{if(token===focusEpoch&&focused){focused.loading=false;focused.error=text('图片无法解码，可使用系统应用打开','Cannot decode this image. Try the system app.');paintFocus();}};paintFocus();header();$('image-focus-stage').focus({preventScroll:true});try{const url=await source(state.entries[at]);if(token===focusEpoch&&focused)image.src=url;}catch(e){if(token===focusEpoch&&focused){focused.loading=false;focused.error=String(e.message||e);paintFocus();}}return focusState();}
+  async function focusEnter(at){at=imageIndex(at);if(selectionTask||loading)throw Error(text('请等待图片切换完成','Wait for image navigation'));auto?.pause();hideImageMenu();pointer=null;const token=++focusEpoch;focused={index:at,zoom:1,angle,x:0,y:0,loading:true,error:''};$('image-focus-title').textContent=state.entries[at].name;$('image-focus-image').alt=state.entries[at].name;$('image-focus').hidden=false;document.body.classList.add('image-focused');const image=$('image-focus-image');image.onload=image.onerror=null;image.removeAttribute('src');image.onload=()=>{if(token===focusEpoch&&focused){focused.loading=false;paintFocus();}};image.onerror=()=>{if(token===focusEpoch&&focused){focused.loading=false;focused.error=text('图片无法解码，可使用系统应用打开','Cannot decode this image. Try the system app.');paintFocus();}};paintFocus();header();$('image-focus-stage').focus({preventScroll:true});try{const url=await source(state.entries[at]);if(token===focusEpoch&&focused){image.crossOrigin='anonymous';image.src=url;}}catch(e){if(token===focusEpoch&&focused){focused.loading=false;focused.error=String(e.message||e);paintFocus();}}return focusState();}
   let volumeJob=null,volumeDragging=false,fullscreen=false,controlsVisible=true,chromeTimer=null,videoWheelAt=-Infinity,chromeHover=false,controlRevision=0;
   let diagnosticsOpen=false,videoPolling=null,pendingToggle=false;
   let seekDrag=null,seekJob=null;
@@ -193,7 +193,7 @@
   function paintAuto(value){autoSpeed=value.speed;$('auto-scroll').textContent=value.running?text('暂停滚动','Pause'):text('自动滚动','Auto scroll');$('auto-scroll').setAttribute('aria-keyshortcuts','Space');$('auto-speed').value=value.speed;$('auto-speed-number').value=value.speed;$('auto-speed-multiplier').textContent=(value.speed/60).toFixed(1)+'×';$('auto-speed').title=text('滚动速度 ','Scroll speed ')+(value.speed/60).toFixed(1)+'×';}
   function autoControl(command,value){if(focused&&command!=='pause')throw Error(text('请先退出专注浏览','Exit focused image viewing first'));if(state?.kind!=='image'||state.mode!=='continuous')throw Error(text('请先打开连续图片浏览','Open continuous image browsing first'));if(command==='start'||command==='toggle'&&!auto.state().running){zoom=1;x=y=0;}return command==='speed'?auto.setSpeed(value):auto[command]();}
   function header(){if(!state)return;const i=index(),shown=caption();$('title').textContent=shown.name;$('title').title=shown.name;document.title=shown.name+' · RHFiles';$('counter').textContent=(shown.index+1)+' / '+state.entries.length;$('previous').disabled=state.kind==='image'?state.entries.length<2:i===0;$('next').disabled=state.kind==='image'?state.entries.length<2:i===state.entries.length-1;for(const mode of ['paged','continuous'])$('mode-'+mode).setAttribute('aria-pressed',String(state.mode===mode));imageProgress();}
-  async function source(entry){const key=entry.path;if(!sources.has(key)){if(sources.size>=32)sources.delete(sources.keys().next().value);sources.set(key,key.startsWith('rhfiles-device:')?core.invoke('device_fs',{action:'resource',args:{path:key}}).then(v=>v.url):Promise.resolve(core.convertFileSrc(key)));}return sources.get(key);}
+  async function source(entry){const key=entry.path;if(!sources.has(key)){if(sources.size>=32)sources.delete(sources.keys().next().value);sources.set(key,key.startsWith('rhfiles-device:')?core.invoke('device_fs',{action:'resource',args:{path:key}}).then(v=>v.url):Promise.resolve(core.convertFileSrc(key)));}const task=sources.get(key);try{return await task;}catch(error){if(sources.get(key)===task)sources.delete(key);throw error;}}
   let stripScale=1;
   function transform(){
     if(state?.mode==='continuous'&&stripScale!==Math.min(zoom,1)){images();return;}
@@ -226,7 +226,7 @@
         };
         image.onerror=()=>{status.dataset.failed='true';status.textContent=text('图片无法解码，可使用系统应用打开','Cannot decode this image. Try the system app.');};
         page.append(image,status);pages.set(at,page);$('track').append(page);const token=epoch;
-        source(state.entries[strip.item(at)]).then(url=>{if(token===epoch&&pages.get(at)===page)image.src=url;}).catch(e=>{if(token===epoch&&pages.get(at)===page)status.textContent=e.message;});
+        source(state.entries[strip.item(at)]).then(url=>{if(token===epoch&&pages.get(at)===page){image.crossOrigin='anonymous';image.src=url;}}).catch(e=>{if(token===epoch&&pages.get(at)===page)status.textContent=e.message;});
       }
       const frame=stripFrames.get(at);page.dataset.active=String(at===center);page.style.left=frame?frame.left+'px':(at-center)*100+'%';page.style.width=frame?frame.width+'px':'100%';
     }
@@ -380,6 +380,7 @@
   async function activate(result) {
     const fresh=result.generation!==state?.generation;
     clear();state=result;position=state.index;
+    window.RHWorkspace?.invalidate();
     strip=RHFilesImageStrip.create(state.entries.length,{loop:state.kind==='image'});
     if(fresh){closing=false;applyLanguage(state.language);}
     header();
@@ -509,5 +510,6 @@
   const resize=new ResizeObserver(()=>{if(focused)paintFocus();if(state?.kind==='image')images();else void bounds().catch(error);});resize.observe($('viewport'));
   window.__TAURI__.event.listen('op-progress',({payload:p})=>{if(saveTask&&p?.operationId===saveTask.id&&!['complete','failed','cancelled'].includes(saveTask.status)){Object.assign(saveTask,{status:'running',percentage:p.percentage??0,speed:p.speed??0,bytesTransferred:p.bytesTransferred??0,totalBytes:p.totalBytes??0});paintSave();}}).catch(error);
   window.__TAURI__.event.listen('file-viewer-video',({payload})=>{if(payload.generation===state?.generation&&payload.selection===state.selection)wakeVideo();}).catch(error);
+  window.RHWorkspaceDocuments?.mountViewer(()=>state?.kind==='image');
   window.__TAURI__.event.listen('file-viewer-changed',()=>refresh().catch(error)).catch(error);void refresh().catch(error);
 })();

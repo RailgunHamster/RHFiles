@@ -6,6 +6,11 @@ pub fn layout(r: &Request) -> Scene {
     let mut s = Scene::new();
     let b = r.slot.rect;
     match r.slot.kind.as_str() {
+        "presentation" => {
+            if let Some(layer) = &r.model.presentation {
+                s.draw.clone_from(&layer.draw);
+            }
+        }
         "home" => home(&mut s, b, r),
         "tool" => {
             if let Some(tool) = &r.pane().tool {

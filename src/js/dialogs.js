@@ -83,7 +83,9 @@ async function openTagDialog(isRight) {
 }
 
 function closeTagDialog() {
-  document.getElementById("tag-dialog").style.display = "none";
+  const dialog = document.getElementById("tag-dialog");
+  if (!dialog || dialog.style.display !== "flex") return;
+  dialog.style.display = "none";
   refresh();
 }
 

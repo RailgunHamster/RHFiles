@@ -58,7 +58,9 @@ impl Runner {
         self.received.extend(images.iter().map(|v| v.key.clone()));
         self.painter.ingest(images);
         for item in &self.engine.scene.draw {
-            if let rhfiles_ui_kit::Paint::Image(_, key, _) = item {
+            if let rhfiles_ui_kit::Paint::Image(_, key, _)
+            | rhfiles_ui_kit::Paint::Photo(_, key, ..) = item
+            {
                 if !self.received.contains(key) && !result.images.contains(key) {
                     result.images.push(key.clone());
                     if result.images.len() == 64 {

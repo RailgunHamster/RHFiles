@@ -24,7 +24,7 @@ test('macOS has a usable app image in a clean debug checkout',()=>{
 });
 
 test('desktop and Android ship the same workspace transport and update client',()=>{
-  for(const name of ['workspace-runtime.js','component-updates.js']){
+  for(const name of ['workspace-runtime.js','workspace-documents.js','component-updates.js']){
     const source=p=>read(p+'/js/'+name).toString().replaceAll('\r\n','\n');
     assert.equal(source('src'),source('android/web'),name);
   }

@@ -16,7 +16,7 @@ fn component(id: &str) -> Result<&'static Seed, String> {
         "desktop" => Ok(&DESKTOP),
         "mobile" => Ok(&MOBILE),
         "files" => Ok(&FILES),
-        "preview" | "overlay" | "drawer" | "home" | "tool" => Ok(&PANELS),
+        "presentation" | "preview" | "overlay" | "drawer" | "home" | "tool" => Ok(&PANELS),
         _ => Err(format!("Unknown workspace slot {id}")),
     }
 }
@@ -187,6 +187,14 @@ impl Engine {
             self.dirty = true;
         }
         if let Some(model) = frame.model {
+            if model.presentation.is_some() != self.model.presentation.is_some() {
+                self.captures.clear();
+                self.velocity.clear();
+                self.drawer = None;
+                self.drawer_target = None;
+                self.pointer = None;
+                self.last_click = None;
+            }
             for (i, p) in model.panes.iter().enumerate() {
                 let changed = self
                     .model
@@ -313,12 +321,25 @@ impl Engine {
             wants_tick: !self.velocity.is_empty()
                 || self.drawer_target.is_some()
                 || self.captures.values().any(|c| c.waiting()),
-            panels: self.scene.slots.iter().map(|s| s.kind.clone()).collect(),
+            panels: self
+                .model
+                .presentation
+                .as_ref()
+                .map(|p| {
+                    let mut result = vec![p.kind.clone()];
+                    if p.overlay {
+                        result.extend(self.scene.slots.iter().map(|s| s.kind.clone()));
+                    }
+                    result
+                })
+                .unwrap_or_else(|| self.scene.slots.iter().map(|s| s.kind.clone()).collect()),
             ..Default::default()
         })
     }
     fn compose(&mut self, layout: &dyn Layout) -> Result<(), String> {
-        let root = if self.model.phone {
+        let root = if self.model.presentation.as_ref().is_some_and(|p| !p.overlay) {
+            "presentation"
+        } else if self.model.phone {
             "mobile"
         } else {
             "desktop"
@@ -347,6 +368,9 @@ impl Engine {
                 next.slot("drawer", pane, p.viewport.unwrap_or(self.screen));
                 request.drawer = progress;
             }
+        }
+        if self.model.presentation.as_ref().is_some_and(|p| p.overlay) {
+            next.slot("presentation", self.model.active, self.screen);
         }
         if self.model.overlay.is_some() {
             if let Some(panel) = &mut request.model.overlay {

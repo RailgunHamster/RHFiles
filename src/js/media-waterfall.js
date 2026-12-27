@@ -881,6 +881,7 @@
       if (item.kind === 'image') {
         const directUrl = convertFileSrc(item.path);
         if (img.src !== directUrl) {
+          img.crossOrigin = 'anonymous';
           img.src = directUrl;
           return;
         }
@@ -889,6 +890,7 @@
       if (fallbackEl) fallbackEl.hidden = false;
     }, { once: true }, 'tileImageError');
 
+    img.crossOrigin = 'anonymous';
     img.src = url;
     if (img.complete && img.naturalWidth > 0) {
       img.classList.add('instant');
@@ -1296,6 +1298,7 @@
       img.className = 'mw-lb-image';
       img.alt = item.name;
       img.draggable = false;
+      img.crossOrigin = 'anonymous';
       img.src = convertFileSrc(item.path);
       host.replaceChildren(img);
       applyLightboxTransform();
