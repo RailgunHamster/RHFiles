@@ -7,7 +7,7 @@ const fixture=await browserFixture(root,(req,res)=>{
  const url=new URL(req.url,'http://localhost');
  if(legacy&&url.pathname==='/js/pdf-compat.mjs'){
    // Run before module initialization in both realms, including the real worker.
-   const reset='delete Promise.withResolvers;delete Promise.try;delete AbortSignal.any;\n';
+   const reset='delete Promise.withResolvers;delete Promise.try;delete AbortSignal.any;delete ArrayBuffer.prototype.transferToFixedLength;\n';
    res.writeHead(200,{'Content-Type':'text/javascript'}).end(reset+fs.readFileSync(path.join(root,'js/pdf-compat.mjs'),'utf8'));return true;
  }
  if(url.pathname==='/qa-pdf.html'){res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="stylesheet" href="css/pdf-reader.css"></head><body><div id="host"></div><script src="js/automation-core.js"></script><script src="js/workspace-runtime.js"></script><script src="js/workspace-documents.js"></script><script src="js/pdf-reader.js"></script><script>RHFilesPdfReader.register(RHFilesAPI);RHWorkspaceDocuments.mountWindow("pdf-reader")</script></body></html>');return true;}
@@ -66,6 +66,23 @@ async function open(name,{bridge=false,language='zh',mobile=false}={}){
 async function loaded(){await page.waitForFunction(()=>RHFilesPdfReader.state().pageCount>0&&!RHFilesPdfReader.state().loading&&document.querySelector('.pdfViewer canvas'));await page.waitForFunction(()=>document.querySelector('.textLayer')?.textContent.includes('needle'));}
 try{
  await page.goto(fixture.url+'/qa-pdf.html');await open('normal.pdf');await loaded();check((await action('state')).pageCount===3,'actual PDF worker renders all document metadata');
+ if(legacy)check(await page.evaluate(()=>{
+   for(const n of [0,2,4,8]){
+     const from=new Uint8Array([9,7,5,3]).buffer;
+     const copy=from.transferToFixedLength(n);
+     if(from.byteLength!==0||copy.byteLength!==n||copy.resizable||
+       new Uint8Array(copy).join()!==[9,7,5,3,0,0,0,0].slice(0,n).join())return false;
+   }
+   return true;
+ }),'legacy transfer detaches the old buffer and preserves data across shrink and grow');
+ await page.waitForSelector('.pdfViewer canvas[data-rh-page]');
+ check(await page.evaluate(()=>{
+   // The title band spans (36,40) to (559,136) in 595 x 842 page units.
+   // PDF.js can emit a completed white bitmap if it swallowed a worker exception.
+   const canvas=document.querySelector('.pdfViewer canvas[data-rh-page]');
+   const [r,g,b,a]=canvas.getContext('2d').getImageData(canvas.width*.7,canvas.height*.09,1,1).data;
+   return a>235&&r<60&&g>35&&g<105&&b>80&&b<148;
+ }),'page bitmap contains the synthetic blue title band');
  check(await page.locator('.textLayer').first().innerText().then(t=>t.includes('中文阅读测试')),'Chinese text is decoded and selectable with bundled CMaps');
  await capture('desktop');
  if(renderer){

@@ -9,6 +9,11 @@
   const cut=(a,b)=>box(Math.max(a.x,b.x),Math.max(a.y,b.y),Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x),Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
   const positive=b=>b.w>.01&&b.h>.01;
   const color=(value,opacity=1)=>{
+    const srgb=value?.match(/^color\(srgb\s+([^)]+)\)/);
+    if(srgb){
+      const [r,g,b,a=1]=srgb[1].split(/[\s,/]+/).map(Number);
+      if([r,g,b,a].every(Number.isFinite))value='rgba('+[r*255,g*255,b*255,a].join(',')+')';
+    }
     const match=value?.match(/^rgba?\(([^)]+)\)/);
     if(!match)return '';
     const [r,g,b,a=1]=match[1].split(/[\s,\/]+/).map(Number);
@@ -247,8 +252,23 @@
     const text=(b,label,size,ink,strong=false,align=0)=>{
       if(ink&&label&&positive(b))draw.push({Text:[b,Math.max(1,Math.min(256,size)),ink,String(label).slice(0,8192),align,strong]});
     };
-    const regions=view.layers?.map(l=>l.region);
-    if(!regions)fill(screen,0,view.background||'#090b0e');
+    // Even-odd clip paths would re-enable the native input surface in
+    // overlaps. Keep the hit-test holes disjoint while painting in z order.
+    const regions=[];
+    for(const {region:r} of view.layers||[]){
+      for(let i=regions.length-1;i>=0;i--){
+        const b=regions[i],o=cut(b,r);
+        if(!positive(o))continue;
+        regions.splice(i,1,...[
+          box(b.x,b.y,b.w,o.y-b.y),
+          box(b.x,o.y+o.h,b.w,b.y+b.h-o.y-o.h),
+          box(b.x,o.y,o.x-b.x,o.h),
+          box(o.x+o.w,o.y,b.x+b.w-o.x-o.w,o.h)
+        ].filter(positive));
+      }
+      regions.push(r);
+    }
+    if(!regions.length)fill(screen,0,view.background||'#090b0e');
     let animated=false,candidate=null;
     function rootLayer(node,offset,region,bg){
       const win=node.ownerDocument.defaultView;
@@ -319,6 +339,18 @@
           const r=parseFloat(style.borderTopLeftRadius)||0;
           const edge=parseFloat(style.borderTopWidth)>0?color(style.borderTopColor,opacity):'';
           let bg=color(style.backgroundColor,opacity);
+          if(el.classList.contains('operation-task-state')){
+            const state=el.parentElement.parentElement.classList;
+            if(state.contains('running'))fill(box(b.x+4,b.y+4,10,10),5,'',ink);
+            else text(b,state.contains('complete')?'✓':state.contains('cancelled')?'×':'!',15,ink,true);
+            return;
+          }
+          if(el.classList.contains('progress-bar')&&el.closest('.operation-task')){
+            const percent=el.classList.contains('indeterminate')?32:parseFloat(el.style.width);
+            const track=rect(el.parentElement);
+            fill({...b,w:track.w*Math.min(100,Math.max(0,percent||0))/100},r,'accent');
+            return;
+          }
           if(!bg&&style.backgroundImage.includes('gradient')&&el.childElementCount)bg=el.classList.contains('preview-image-stage')?'soft':'#111720de';
           if(!el.matches('input[type=range],progress'))fill(b,r,bg,edge);
         }
@@ -377,7 +409,9 @@
           return;
         }
         if(el.matches('select,input,textarea')){
-          const password=el.type==='password';
+          // QR join credentials remain in the editor for the copy command.
+          // Never place the corresponding raw URI in scene text.
+          const password=el.type==='password'||el.matches('.device-groups textarea');
           const selected=el.selectedOptions?.[0]?.textContent;
           const raw=password?'•'.repeat(Math.min(64,el.value.length)):el.value;
           const value=selected||raw||el.placeholder,focus=el===el.ownerDocument.activeElement;
@@ -428,7 +462,7 @@
         if(el.id==='image-selection'||el.matches(':focus-visible')&&el.matches('button,select,input')){
           fill(b,6,'','#7ab2ff');
         }
-        if(trim&&el.matches('.preview-content,.preview-text,.text-preview-content,.json-tree-view,.docx-preview')&&
+        if(trim&&el.matches('.preview-content,.preview-text,.text-preview-content,.json-tree-view,.docx-preview,#settings-content,.operation-task-list')&&
            el.clientHeight>24&&el.scrollHeight>el.clientHeight+1){
           const track=el.clientHeight-6,thumb=Math.max(18,track*el.clientHeight/el.scrollHeight);
           const fraction=Math.max(0,Math.min(1,el.scrollTop/(el.scrollHeight-el.clientHeight)));
@@ -437,7 +471,7 @@
         if(trim)draw.push('EndClip');
       }
       const clip=cut(screen,region||box(offset.x,offset.y,win.innerWidth,win.innerHeight));
-      if(region)fill(clip,0,bg||'#090b0e');
+      if(region&&node.id!=='operation-center'&&node.id!=='settings-dialog')fill(clip,0,bg||'#090b0e');
       if(!positive(clip))return;
       draw.push({Clip:clip});
       visit(node,clip,1,0);

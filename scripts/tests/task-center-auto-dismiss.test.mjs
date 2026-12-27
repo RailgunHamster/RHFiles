@@ -9,7 +9,11 @@ function makeHarness(initialNoticeMs = 15000) {
   let centerHidden = true;
   const listEl = {
     children: [],
-    replaceChildren(frag) { this.children = frag.children.slice(); },
+    insertBefore(node, before) {
+      node.remove();
+      node.parentNode = this;
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+    },
   };
   const centerEl = {
     get hidden() { return centerHidden; },
@@ -29,8 +33,14 @@ function makeHarness(initialNoticeMs = 15000) {
     style: {},
     children: [],
     setAttribute() {},
-    append(...nodes) { this.children.push(...nodes); },
-    appendChild(node) { this.children.push(node); return node; },
+    append(...nodes) { for (const node of nodes) this.appendChild(node); },
+    appendChild(node) { node.parentNode = this; this.children.push(node); return node; },
+    remove() {
+      if (!this.parentNode) return;
+      const siblings = this.parentNode.children;
+      siblings.splice(siblings.indexOf(this), 1);
+      this.parentNode = null;
+    },
   });
   const ctx = context({
     G: { settings: { noticeDurationMs: initialNoticeMs } },

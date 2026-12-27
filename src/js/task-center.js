@@ -96,46 +96,57 @@ function renderOperationCenter() {
   const clear = document.getElementById('operation-center-clear');
   if (clear) clear.hidden = finishedCount === 0;
 
-  const fragment = document.createDocumentFragment();
-  tasks.forEach(function(task) {
-    const card = document.createElement('article');
+  // A progress event may arrive between pointerdown and pointerup. Keep
+  // the original button mounted, including when a different task advances.
+  const previous = new Map(Array.from(list.children, card => [card.dataset.taskId, card]));
+  tasks.forEach(function(task, index) {
+    const old = previous.get(String(task.id));
+    previous.delete(String(task.id));
+    const card = old || document.createElement('article');
+    const refs = card.taskParts || (card.taskParts = {});
+    const part = (key, tag='div') => refs[key] || (refs[key] = document.createElement(tag));
     card.className = 'operation-task ' + task.status;
     card.dataset.taskId = task.id;
 
-    const heading = document.createElement('div');
+    const heading = part('heading', 'div');
     heading.className = 'operation-task-row';
-    const state = document.createElement('span');
+    const state = part('state', 'span');
     state.className = 'operation-task-state';
     state.setAttribute('aria-hidden', 'true');
-    const title = document.createElement('span');
+    const title = part('title', 'span');
     title.className = 'operation-task-title';
     title.textContent = task.title;
     title.title = task.title;
-    const percent = document.createElement('span');
+    const percent = part('percent', 'span');
     percent.className = 'operation-task-percent';
     const isIndeterminate = task.status === 'running' && task.indeterminate;
     percent.textContent = isIndeterminate
       ? '…'
       : Math.max(0, Math.min(100, Math.round(task.percentage || 0))) + '%';
-    heading.append(state, title, percent);
+    if (!old) heading.append(state, title, percent);
     if (task.status !== 'running') {
-      const dismiss = document.createElement('button');
+      const dismiss = part('dismiss', 'button');
       dismiss.className = 'operation-task-dismiss';
       dismiss.type = 'button';
       dismiss.title = t('tasks.dismiss');
       dismiss.setAttribute('aria-label', dismiss.title);
-      dismiss.innerHTML = '<svg viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8m0-8-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-      RHFilesUI.listen(dismiss,'click', function() { dismissOperationTask(task.id); },undefined,"src.js.task-center.renderOperationCenter.1d3a1c1ff565");
-      heading.appendChild(dismiss);
+      if (!dismiss.parentNode) {
+        dismiss.innerHTML = '<svg viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8m0-8-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+        RHFilesUI.listen(dismiss,'click', function() { dismissOperationTask(task.id); },undefined,"src.js.task-center.renderOperationCenter.1d3a1c1ff565");
+        heading.appendChild(dismiss);
+      }
+    } else if (refs.dismiss) {
+      refs.dismiss.remove();
+      delete refs.dismiss;
     }
-    card.appendChild(heading);
+    if (!old) card.appendChild(heading);
 
     const statusText = operationStatusText(task);
-    const current = document.createElement('div');
+    const current = part('current', 'div');
     current.className = 'operation-task-current';
     current.textContent = task.currentName || statusText || t('tasks.waiting');
     current.title = task.currentPath || current.textContent;
-    card.appendChild(current);
+    if (!old) card.appendChild(current);
 
     const countParts = [];
     if (task.totalItems > 1) {
@@ -153,59 +164,64 @@ function renderOperationCenter() {
       countParts.push(t('tasks.scannedCount', {count: task.entriesCompleted}));
     }
     if (statusText && task.currentName) countParts.push(statusText);
-    if (countParts.length) {
-      const counts = document.createElement('div');
-      counts.className = 'operation-task-counts';
-      counts.textContent = countParts.join(' · ');
-      card.appendChild(counts);
-    }
+    const counts = part('counts', 'div');
+    counts.className = 'operation-task-counts';
+    counts.hidden = !countParts.length;
+    counts.textContent = countParts.join(' · ');
+    if (!old) card.appendChild(counts);
 
-    const barContainer = document.createElement('div');
+    const barContainer = part('barContainer', 'div');
     barContainer.className = 'progress-bar-container';
-    const bar = document.createElement('div');
+    const bar = part('bar', 'div');
     bar.className = 'progress-bar' + (isIndeterminate ? ' indeterminate' : '');
     bar.style.width = Math.max(0, Math.min(100, task.percentage || 0)) + '%';
-    barContainer.appendChild(bar);
-    card.appendChild(barContainer);
+    if (!old) {
+      barContainer.appendChild(bar);
+      card.appendChild(barContainer);
+    }
 
-    const stats = document.createElement('div');
+    const stats = part('stats', 'div');
     stats.className = 'operation-task-stats';
-    const bytes = document.createElement('span');
+    const bytes = part('bytes', 'span');
     bytes.textContent = task.totalBytes > 0
       ? fmtSize(task.bytesTransferred || 0) + ' / ' + fmtSize(task.totalBytes)
       : task.backendStatus === 'calculating' && task.bytesTransferred > 0
         ? t('tasks.scannedSize', {size: fmtSize(task.bytesTransferred)})
         : '';
-    const speed = document.createElement('span');
+    const speed = part('speed', 'span');
     speed.textContent = task.speed > 0 ? fmtSize(task.speed) + '/s' : '';
-    const eta = document.createElement('span');
+    const eta = part('eta', 'span');
     eta.textContent = task.etaSeconds > 0 && task.status === 'running'
       ? t('tasks.remaining', {time: formatOperationDuration(task.etaSeconds)})
       : '';
-    stats.append(bytes, speed, eta);
-    card.appendChild(stats);
+    if (!old) {
+      stats.append(bytes, speed, eta);
+      card.appendChild(stats);
+    }
 
     if (task.error) {
-      const error = document.createElement('div');
+      const error = part('error', 'div');
       error.className = 'operation-task-error';
       error.textContent = task.error;
-      card.appendChild(error);
-    }
+      if (!error.parentNode) card.appendChild(error);
+    } else if (refs.error) refs.error.remove();
     if (task.status === 'running' && task.cancellable) {
-      const actions = document.createElement('div');
+      const actions = part('actions', 'div');
       actions.className = 'operation-task-actions';
-      const cancelButton = document.createElement('button');
+      const cancelButton = part('cancel', 'button');
       cancelButton.className = 'dialog-btn operation-task-cancel';
       cancelButton.type = 'button';
       cancelButton.textContent = task.cancelRequested ? t('tasks.cancelling') : t('btn.cancel');
       cancelButton.disabled = !!task.cancelRequested;
-      RHFilesUI.listen(cancelButton,'click', function() { cancelOperation(task.id); },undefined,"src.js.task-center.renderOperationCenter.1198d5138990");
-      actions.appendChild(cancelButton);
-      card.appendChild(actions);
-    }
-    fragment.appendChild(card);
+      if (!cancelButton.parentNode) {
+        RHFilesUI.listen(cancelButton,'click', function() { cancelOperation(task.id); },undefined,"src.js.task-center.renderOperationCenter.1198d5138990");
+        actions.appendChild(cancelButton);
+      }
+      if (!actions.parentNode) card.appendChild(actions);
+    } else if (refs.actions) refs.actions.remove();
+    if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
   });
-  list.replaceChildren(fragment);
+  for (const stale of previous.values()) stale.remove();
 }
 
 function toggleOperationCenter(forceExpanded) {

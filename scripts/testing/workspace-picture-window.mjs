@@ -39,7 +39,33 @@ try {
     assert.match(tree.backend,/wgpu/i);
     log.push({key:'json',...tree});
     console.log('PASS real native JSON tree',JSON.stringify(tree));
-    await app.evaluate('togglePreviewFullscreen(false);closeInspector();true');
+    await app.evaluate(`togglePreviewFullscreen(false);
+      showProgress('QA',{taskId:'fixture-operation',currentName:'file.png'});
+      updateProgress({percentage:46,totalBytes:200,bytesTransferred:92},'fixture-operation');true`);
+    const panel=key=>until(()=>app.evaluate(`(()=>{
+      const {backend,active,panels,frames}=RHWorkspace.state();
+      if(!active||!panels.includes(${JSON.stringify(key)})||!/wgpu/i.test(backend))return null;
+      return {backend,panels,frames}
+    })()`),key+' overlay in app',20000);
+    await panel('operation-center');
+    assert.ok(await app.evaluate(`(()=>{
+      const button=document.querySelector('.operation-task-cancel');
+      updateProgress({percentage:85,totalBytes:200,bytesTransferred:170},'fixture-operation');
+      return button?.isConnected&&document.querySelector('.operation-task-percent').textContent==='85%';
+    })()`));
+    await app.evaluate(`failOperationTask('fixture-operation','QA');dismissOperationTask('fixture-operation');true`);
+    await panel('text-preview');
+    await app.evaluate(`closeInspector();openSettings();switchSettingsSection('appearance',false);true`);
+    await panel('settings-appearance');
+    await app.evaluate(`switchSettingsSection('sync',false);true`);
+    await panel('settings-sync');
+    await app.evaluate(`document.getElementById('config-sync-password').focus();true`);
+    await app.evaluate('RHWorkspace.inspect().then(()=>true)');
+    console.log('PASS real native task and settings overlays',JSON.stringify(await panel('settings-sync')));
+    await app.evaluate('closeSettings();true');
+    await app.evaluate(`window.__qaDialog=showConfirmDialog({title:'QA',message:'Sample only'});true`);
+    console.log('PASS real file dialog',JSON.stringify(await panel('file-dialog')));
+    assert.equal(await app.evaluate(`document.querySelector('.app-confirm-overlay button').click();window.__qaDialog`),false);
   }
   const args={entries,index:0,mode:'paged',language:'zh-CN',videoDefaultVolume:25};
   await app.evaluate('call("file_viewer_request",{action:"open",args:'+JSON.stringify(args)+'})');
@@ -110,7 +136,8 @@ try {
     }finally{pdf.close();}
   }
 } catch(error){
-  console.error(page&&await page.evaluate('JSON.stringify({state:window.RHWorkspace?.state(),images:[...document.images].map(i=>[i.naturalWidth,i.crossOrigin,i.complete]),status:document.body.innerText.slice(0,160)})').catch(()=>null));
+  if(!page)console.error(await app.evaluate('JSON.stringify({workspace:RHWorkspace.state(),json:jsonPreviewState().open,preview:G.previewOn,tab:G.inspectorTab,selected:getTab()?.sel?.size,focus:document.activeElement?.id})').catch(()=>null));
+  else console.error(await page.evaluate('JSON.stringify({state:window.RHWorkspace?.state(),images:[...document.images].map(i=>[i.naturalWidth,i.crossOrigin,i.complete]),status:document.body.innerText.slice(0,160)})').catch(()=>null));
   throw error;
 } finally {
   writeFileSync(join(app.artifactDir,'picture-host.json'),JSON.stringify(log,null,2));

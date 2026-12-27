@@ -136,17 +136,22 @@ try{
     await settle(()=>RHWorkspace.active());
   }
   await page.keyboard.press('Delete');
-  await settle(()=>!RHWorkspace.active()&&document.activeElement?.closest('.app-confirm-overlay'));
+  await settle(()=>RHWorkspace.active()&&RHWorkspace.state().panels.includes('file-dialog')&&document.activeElement?.closest('.app-confirm-overlay'));
+  await renderer.capture('fixture-file-confirm');
   assert.match(await page.locator('.app-confirm-overlay').innerText(),/\b5\b/);
   await page.keyboard.press('Escape');
   await settle(()=>RHWorkspace.active());
   await click('file:0:4');
   await settle(()=>getTab().sel.size===1&&getTab().sel.has(4));
   await page.keyboard.press('F2');
-  await settle(()=>!RHWorkspace.active()&&(document.activeElement?.tagName==='INPUT'||document.activeElement?.isContentEditable));
+  await settle(()=>RHWorkspace.active()&&RHWorkspace.state().panels.includes('rename-editor')&&document.activeElement?.tagName==='INPUT');
+  await renderer.capture('fixture-rename');
   assert.equal(await page.evaluate(()=>document.activeElement.value),'Row 003.md');
+  await page.keyboard.insertText('临时重命名');
+  await settle(()=>fixtureImageLayer.draw.some(p=>p.Text?.[3]==='临时重命名.md'));
   await page.keyboard.press('Escape');
-  await settle(()=>RHWorkspace.active());
+  await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('rename-editor'));
+  assert.equal(await page.evaluate(()=>getTab().entries[4].name),'Row 003.md');
   await page.evaluate(()=>{G.clipboard=null;RHWorkspace.invalidate();});
   console.log('PASS multi-file clipboard, delete prompt and rename');
   await beginDrag(await coords(2,false),await coords(6,false));
@@ -183,6 +188,25 @@ try{
   await page.mouse.up();
   await settle(()=>getTab().sel.size===7);
   assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2,3,4,5,6,7,8]);
+  await page.evaluate(()=>RHWorkspace.scroll('files:0',4200));
+  await settle(async()=>(await RHWorkspace.inspect()).some(h=>h.id==='file:0:149'));
+  await click('file:0:149');
+  await settle(()=>getTab().sel.size===1&&getTab().sel.has(149));
+  const renameRow=await box('file:0:149');
+  await page.keyboard.press('F2');
+  await settle(()=>RHWorkspace.active()&&RHWorkspace.state().panels.includes('rename-editor'));
+  await renderer.capture('fixture-rename-scrolled');
+  const fieldRect=await page.locator('.file-row input.rename-input').boundingBox();
+  assert.ok(fieldRect&&Math.abs(fieldRect.y+fieldRect.height/2-renameRow.y-renameRow.h/2)<renameRow.h/2,
+    'scrolled rename field misses the highlighted file '+JSON.stringify({renameRow,fieldRect}));
+  assert.equal(await page.evaluate(()=>{
+    const input=document.activeElement,b=input.getBoundingClientRect();
+    return document.elementFromPoint(b.x+6,b.y+b.height/2)===input;
+  }),true,'rename input must receive native clicks after scrolling');
+  await page.keyboard.press('Escape');
+  await settle(()=>!RHWorkspace.state().panels.includes('rename-editor'));
+  assert.ok(await page.evaluate(()=>getTab().sel.has(149)));
+  console.log('PASS scrolled inline rename and escape');
   await page.evaluate(()=>RHWorkspace.scroll('files:0',0));
   await settle(()=>RHWorkspace.state().scrolls.find(s=>s.id==='files:0').offset===0);
   await page.evaluate(()=>toggleDualPane(true));
@@ -222,6 +246,21 @@ try{
   await renderer.capture('fixture-preferences');
   await click('settings-section:plugins');
   await settle(()=>document.querySelector('.settings-page.active')?.dataset.settingsPage==='plugins');
+  await click('settings-section:appearance');
+  for(const section of ['appearance','files','integration','updates','lan','shortcuts','sync']){
+    if(section!=='appearance')await page.locator('#settings-nav-'+section).click({timeout:4500});
+    await page.waitForFunction(k=>RHWorkspace.state().panels.includes('settings-'+k),section,{timeout:9000});
+    await renderer.capture('fixture-settings-'+section);
+  }
+  const field=page.locator('#config-sync-password');
+  await field.fill('qa-field-only');
+  await settle(()=>fixtureImageLayer.draw.some(d=>d.Text?.[3]==='•'.repeat(13)));
+  assert.ok(await page.evaluate(()=>!JSON.stringify(fixtureImageLayer).includes('qa-field-only')&&
+    document.activeElement?.id==='config-sync-password'));
+  await field.fill('');
+  await page.locator('#settings-nav-general').click({timeout:4500});
+  await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='settings-section:plugins'));
+  console.log('PASS settings editors and return to general');
   await page.keyboard.press('Escape');
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='file:0:2'));
   await click('layout:columns');
@@ -304,6 +343,34 @@ try{
   await settle(complete);
   assert.ok((await page.evaluate(()=>RHWorkspace.state())).panels.includes('image-preview'));
   await renderer.capture('fixture-docked');
+  await page.evaluate(()=>{
+    showProgress('Synthetic copy',{taskId:'qa-copy',currentName:'sample.png'});
+    updateProgress({percentage:46,totalBytes:200,bytesTransferred:92},'qa-copy');
+  });
+  await settle(()=>RHWorkspace.state().panels.includes('operation-center')&&
+    fixtureImageLayer.draw.some(d=>d.Text?.[3]==='46%')&&fixtureImageLayer.draw.some(d=>d.Photo));
+  await renderer.capture('fixture-desktop-tasks');
+  assert.ok(await page.evaluate(()=>{
+    const track=document.querySelector('.progress-bar-container').getBoundingClientRect();
+    return fixtureImageLayer.draw.some(p=>p.Box?.[2]==='accent'&&Math.abs(p.Box[0].w-track.width*.46)<1);
+  }),'native progress width must reflect 46% even mid-transition');
+  const cancel=await page.locator('.operation-task-cancel').elementHandle();
+  await page.evaluate(()=>updateProgress({percentage:74,totalBytes:200,bytesTransferred:148},'qa-copy'));
+  await settle(()=>fixtureImageLayer.draw.some(p=>p.Text?.[3]==='74%'));
+  assert.ok(await cancel.evaluate(el=>el.isConnected&&el===document.querySelector('.operation-task-cancel')));
+  await page.locator('#operation-center-toggle').click({timeout:4000});
+  await settle(()=>!document.querySelector('.operation-task')?.getClientRects().length);
+  await page.locator('#operation-center-toggle').click({timeout:4000});
+  await settle(()=>document.querySelector('.operation-task')?.getClientRects().length);
+  await page.evaluate(()=>failOperationTask('qa-copy','Simulated error'));
+  await settle(()=>fixtureImageLayer.draw.some(d=>d.Text?.[3].includes('Simulated error')));
+  const dismiss=page.locator('.operation-task-dismiss');
+  await dismiss.hover({timeout:4000});
+  await page.mouse.down();
+  await page.evaluate(()=>renderOperationCenter());
+  await page.mouse.up();
+  await settle(()=>!document.querySelector('.operation-task')&&RHWorkspace.state().panels.includes('image-preview'));
+  console.log('PASS task overlay expand/collapse, progress and dismiss over photo preview');
   for(const mode of ['cover','width','actual','contain']){
     await page.locator('[data-image-mode="'+mode+'"]').click({timeout:3000});
     await page.evaluate(()=>RHWorkspace.inspect());

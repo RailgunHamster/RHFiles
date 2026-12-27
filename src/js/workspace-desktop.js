@@ -23,6 +23,57 @@
     if(content.querySelector('.preview-code-shell,.docx-preview'))return 'text-preview';
     return shown('#preview-content .preview-image-stage img')?'image-preview':'';
   }
+  function settingsSheet(){
+    const node=$('settings-dialog');
+    if(!visible(node)||preferences.open())return null;
+    const page=node.querySelector('.settings-page.active');
+    if(!page||shown('#settings-dialog :is(video,iframe,canvas,object)'))return null;
+    return {kind:'settings-'+page.dataset.settingsPage,node,dark:document.documentElement.dataset.theme==='dark'};
+  }
+  function dialogStack(){
+    const nodes=Array.from(document.querySelectorAll('.overlay:not(#settings-dialog,#media-waterfall-overlay),.modal-overlay'))
+      .filter(node=>visible(node)&&!node.parentElement?.closest('.overlay,.modal-overlay'));
+    if(!nodes.length||nodes.some(node=>Array.from(node.querySelectorAll('video,iframe,object,canvas')).some(visible)))return [];
+    return nodes.sort((a,b)=>(parseInt(getComputedStyle(a).zIndex)||0)-(parseInt(getComputedStyle(b).zIndex)||0));
+  }
+  const nameEditor=()=>Array.from(document.querySelectorAll('.file-row .rename-input,.column-item .rename-input,.tab-rename-input')).find(visible);
+  // The DOM list and the GPU list can have different scroll offsets. Keep
+  // the live IME control on the native row, including virtualized directories.
+  const editPositions=new WeakMap();
+  function alignEditor(input,scrolls){
+    const row=input.closest('.file-row[data-index]');
+    if(!row)return true;
+    const i=input.closest('#right-file-list')?1:0,pane=currentPanes[i];
+    const view=scrolls.find(v=>v.id==='files:'+i);
+    if(!view||!pane)return true;
+    const target='file:'+i+':'+pane.viewIndex(Number(row.dataset.index));
+    const key=JSON.stringify([target,view.offset,view.rect,view.columns,view.stride,innerWidth,innerHeight]);
+    let data=editPositions.get(input);
+    if(!data){
+      const b=input.getBoundingClientRect(),r=row.getBoundingClientRect();
+      data={indent:Math.max(0,b.x-r.x),w:b.width,h:b.height,style:input.style.cssText};
+      editPositions.set(input,data);
+    }
+    if(data.key===key)return data.ready;
+    data.key=key;
+    data.ready=false;
+    RHWorkspace.inspect().then(hits=>{
+      if(!input.isConnected||editPositions.get(input)!==data||data.key!==key)return;
+      if(!pane.current()||!RHWorkspace.active()){data.key=null;return;}
+      const rect=hits.find(h=>h.id===target)?.rect;
+      if(rect){
+        const tiled=view.columns>1;
+        const indent=tiled?3:Math.min(data.indent,rect.w*.4);
+        const width=Math.max(1,Math.min(tiled?rect.w:data.w,rect.w-indent-3));
+        const top=rect.y+(tiled?rect.h-data.h-3:(rect.h-data.h)/2);
+        Object.assign(input.style,{position:'fixed',zIndex:'60',margin:'0',left:(rect.x+indent)+'px',
+          top:top+'px',width:width+'px',height:data.h+'px'});
+      }
+      data.ready=true;
+      RHWorkspace.invalidate();
+    }).catch(()=>{data.ready=true;RHWorkspace.invalidate();});
+    return false;
+  }
   function documentView(){
     if(!root.RHWorkspaceDocuments)return null;
     const waterfall=$('media-waterfall-overlay');
@@ -37,11 +88,13 @@
   function blocked() {
     if(documentView())return '';
     if (!G.startupReady || !getTab() || (G.dualOn && !getRightTab())) return 'startup';
-    if (editing(document.activeElement) && visible(document.activeElement)) return 'editor';
-    if (!document.activeElement?.closest('#preview-pane') && document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
+    if(dialogStack().length||nameEditor())return '';
+    const inSettings=!!document.activeElement?.closest('#settings-dialog')&&visible($('settings-dialog'));
+    if (!inSettings&&editing(document.activeElement) && visible(document.activeElement)) return 'editor';
+    if (!inSettings&&!document.activeElement?.closest('#preview-pane,#operation-center') && document.activeElement?.matches('button:focus-visible,a:focus-visible,input:focus-visible,[role=button]:focus-visible') && visible(document.activeElement)) return 'keyboard-focus';
     if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#bc-dropdown,#right-bc-dropdown,#address-suggest,#right-address-suggest,#search-help-popover')) return 'dialog';
-    if (visible($('settings-dialog'))) return preferences.open()?'':'settings-editor';
-    if (shown('#operation-center,.file-transfer-panel')) return 'transfers';
+    if (visible($('settings-dialog'))) return preferences.open()||settingsSheet()?'':'settings-editor';
+    if (shown('.file-transfer-panel')) return 'transfers';
     if (G.previewOn && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
       shown('#preview-content :is(iframe,video,audio,canvas,object,.json-preview,.html-preview,.pdf-preview)'))) return 'document';
     if (shown('.recycle-report:not([hidden]),.recycle-banner'))return 'recycle-report';
@@ -192,7 +245,7 @@
     }
     return {model,activate,selections:panes.map(p=>p.chosen),rows:(i,from,to)=>panes[i].rows(from,to),
       current(a){
-        if(blocked()||settings!==preferences.open())return false;
+        if(blocked()||settings!==preferences.open()||dialogStack().length||settingsSheet())return false;
         if(settings)return true;
         if(/^(toolbar|quick|preview|menu|trash):/.test(a.id) || a.kind==='drop'){
           if(browser.active()!==active||!panes[active]?.sameSelection())return false;
@@ -210,6 +263,11 @@
     for(const view of scrolls)if(view.id.startsWith('files:'))currentPanes[Number(view.id.split(':')[1])]?.save(view);
   }
   function suspend(scrolls){
+    const input=nameEditor(),position=editPositions.get(input);
+    if(position){
+      editPositions.delete(input);
+      input.style.cssText=position.style;
+    }
     mousePointer=null;
     for(const view of scrolls){
       const node=$(({'files:0':'file-list','files:1':'right-file-list','sidebar':'sidebar','home:0':'home-page'})[view.id]);
@@ -223,6 +281,7 @@
     return false;
   }
   function key(e,send){
+    if(settingsSheet()||dialogStack().length||nameEditor())return false;
     if(e.key==='Escape'&&mousePointer!==null){
       send({kind:'cancel',pointer:mousePointer,time:e.timeStamp});
       mousePointer=null;
@@ -245,16 +304,31 @@
     if(root.RHWorkspace||!root.__TAURI_INTERNALS__?.invoke)return;
     const adapter={blocked,snapshot(scrolls){
       const doc=documentView();
-      if(doc)return root.RHWorkspaceDocuments.snapshot(doc);
+      const modals=dialogStack();
+      const editor=nameEditor();
+      if(doc&&!modals.length)return root.RHWorkspaceDocuments.snapshot(doc);
+      const sheet=settingsSheet();
       const base=snapshot(scrolls);
-      const kind=base.model.preview&&!base.model.overlay&&previewLayer();
-      if(kind){
-        const node=$('preview-pane'),{x,y,width:w,height:h}=node.getBoundingClientRect();
-        if(w&&h)return root.RHWorkspaceDocuments.overlay(base,{kind,layers:[{node,region:{x,y,w,h},background:'card'}]});
-      }
+      if(base.model.overlay&&!modals.length&&!editor)return base;
+      if(modals.length||editor)base.model.overlay=null;
+      const layers=[];
+      const add=(node,background)=>{
+        const {x,y,width:w,height:h}=node.getBoundingClientRect();
+        if(w&&h)layers.push({node,region:{x,y,w,h},background});
+      };
+      const kind=base.model.preview&&previewLayer();
+      if(kind)add($('preview-pane'),'card');
+      const tasks=$('operation-center');
+      if(visible(tasks))add(tasks);
+      if(doc)add(doc.node,doc.background);
+      if(sheet||modals.length&&visible($('settings-dialog')))add($('settings-dialog'));
+      if(editor&&alignEditor(editor,scrolls))add(editor,'card');
+      for(const modal of modals)add(modal,'#00000000');
+      const panel=modals.length?'file-dialog':editor?'rename-editor':sheet?.kind||(visible(tasks)?'operation-center':kind);
+      if(layers.length)return root.RHWorkspaceDocuments.overlay(base,{kind:panel,layers});
       return base;
     },present,suspend,pointer,key,install(api){
-      root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>documentView()||G.previewOn);
+      root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>documentView()||G.previewOn||visible($('settings-dialog'))||visible($('operation-center'))||nameEditor()||dialogStack().length);
       api.observe(document.body);
       for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);
       RHWorkspaceRuntime.register(api);

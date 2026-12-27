@@ -32,12 +32,13 @@
 | 安卓设置、应用管理 | mobile-settings、mobile-apps | 检查 8 组设置的字体和横向滑动、应用图标和搜索结果 |
 | 桌面文本侧栏和全屏、安卓文本预览 | text-preview、text-preview-fullscreen | 覆盖 JSON 树、源码、切换到第二段、滚到末行、退出全屏和返回目录。HTML 的隔离框架继续沿用安全沙箱 |
 | 安卓工具 | mobile-trash、mobile-remote、mobile-providers、mobile-usage、mobile-server、mobile-nearby | 验证回收站选中与返回、网络位置菜单、缺少凭据、外置存储入口、分析进度、文件服务密码遮罩和附近互传入口。测试使用模拟数据，无对外监听 |
+| 桌面任务和设置 | operation-center、settings-* | workspace-browser-check.mjs 验证预览上方的任务、刷新期间点击、进度条、设置分类切换和密码遮罩 |
 | 安卓文件任务 | mobile-tasks | 检查排队、复制和删除进度、刷新时按钮的连续性和取消确认 |
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
 
-PDF 加载时页面和模块工作线程分别运行 pdf-compat.mjs，为缺少 Promise.withResolvers、Promise.try 或 AbortSignal.any 的旧内核添加兼容实现。用 node scripts/testing/pdf-reader-browser-check.mjs --legacy 检查这些接口不可用时的行为。
+PDF 加载时页面和模块工作线程分别运行 pdf-compat.mjs，为缺少 Promise.withResolvers、Promise.try、AbortSignal.any 或 ArrayBuffer.transferToFixedLength 的旧内核添加兼容实现。用 `node scripts/testing/pdf-reader-browser-check.mjs --legacy --native` 在两个环境中移除这些接口。除了检查页数、中文和搜索，还会读取测试 PDF 标题色块的像素。工作线程可能忽略字体错误并交出空白图像，单凭渲染完成事件不能判定成功。
 
 PDF.js 继续解析文件、栅格化页面并提供可选择的文本层。页面绘制完成后用新的代次更新 wgpu 纹理。动图只尝试从应用可读的本地来源解码。每个窗口播放可见面积最大的一张动图，源文件上限 16 MiB、像素上限 4194304，播放长边最多 720 像素、每秒最多 20 帧。超限或不支持解码时保留静态画面。
 
