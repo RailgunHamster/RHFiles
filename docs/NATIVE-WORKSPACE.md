@@ -33,6 +33,7 @@
 | 独立窗口、连续浏览、双击看图 | image-viewer | file-viewer-browser-check.mjs --native 检查图片像素、描边图标、缩放、平移与右键操作 |
 | 安卓画廊、连续模式、分屏和删除确认 | image-gallery | native-workspace-check.mjs 检查纹理上传、旋转、弹窗与另一窗格的操作目标 |
 | 桌面和安卓瀑布流 | image-waterfall | 两端原生工作区测试检查合成目录、查看和退出 |
+| 桌面 RHFiles 设备瀑布流 | image-waterfall、video-waterfall | workspace-waterfall-preview.mjs --device 通过延时响应验证竞态，加 --real --device 验证两个隔离进程之间的缩略图和原始媒体 |
 | 桌面瀑布流悬停和视频播放 | video-waterfall | workspace-waterfall-preview.mjs 以合成素材检查静音悬停、切换照片和媒体释放。加 --real 在隔离的 Windows 窗口操作，检查系统全屏和还原 |
 | 桌面 PDF 侧栏和放大预览 | pdf-preview、pdf-preview-fullscreen | workspace-pdf-preview.mjs 验证页面色块、目录、搜索、焦点、密码、缩放和切换。加 --real --device 使用两份隔离配置，通过回环设备组读取生成的文档 |
 | 安卓设置、应用管理 | mobile-settings、mobile-apps | 检查 8 组设置的字体和横向滑动、应用图标和搜索结果 |
@@ -43,6 +44,8 @@
 | 桌面保存和选择窗口 | save-dialog、integration-picker | save-dialog-browser-check.mjs --native 和 workspace-integration-picker.mjs 覆盖明暗主题、重名提示、异步选择和退出 |
 | 桌面和安卓 PDF 阅读器 | pdf-reader | 用 pdf-reader-fixtures.py 生成样本后运行 pdf-reader-browser-check.mjs --native。安卓工作区另测从文件列表进入到关闭并释放读取句柄 |
 | 支持 ImageDecoder 的看图窗口 | image-viewer、image-gallery | file-viewer-browser-check.mjs --native 检查动图连续换帧、移除后停止上传和静态缩略图的请求次数 |
+
+桌面瀑布流可从 RHFiles 设备的共享目录开始浏览。设备根不会自动扫描全部共享。只接受符合当前目录的直接子路径，跳过回收站和目录链接。并发上限为 3 个目录，最多 256 个目录和 20000 个媒体条目。20 秒后停止发起下一批目录请求，已发出的请求仍受传输超时约束。退出后忽略迟到结果。可见缩略图使用单独的内存缓存，最多保留 128 条和 8 MiB 的 Base64 字符。只在悬停播放或打开原图、视频时申请对应的媒体地址。
 
 桌面 PDF 侧栏使用 `preview.pdf.*` 操作，独立窗口继续使用 `pdf.reader.*`。侧栏的工具栏可以打开独立阅读窗口。瀑布流支持 `media.waterfall.viewer`、`media.waterfall.video.state` 和 `media.waterfall.video.control`。只绘制已展开的查看器，关闭后恢复缩略图。视频仍由系统媒体组件解码，不支持的编码可选独立播放器或系统应用。
 

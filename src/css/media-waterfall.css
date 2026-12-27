@@ -553,6 +553,8 @@ body.media-waterfall-open .tab-bar {
 }
 
 .mw-lb-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
@@ -698,6 +700,7 @@ body.media-waterfall-open .tab-bar {
 }
 
 .mw-lb-path {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -705,6 +708,7 @@ body.media-waterfall-open .tab-bar {
 }
 
 .mw-lb-meta {
+  padding-inline-end: 1.5em;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }

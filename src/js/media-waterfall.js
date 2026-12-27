@@ -111,9 +111,14 @@
     } catch {}
   }
 
-  function isLocalFolderPath(path) {
+  const devicePath=path=>window.RHFilesDevicePaths?.is(path)===true;
+  const prettyPath=path=>devicePath(path)?deviceBrowser.display(path):path;
+  function canScanFolder(path) {
     const raw = String(path || '').trim();
     if (!raw) return false;
+    if(devicePath(raw)){
+      try{return RHFilesDevicePaths.parse(raw).parts.length>0;}catch{return false;}
+    }
     const lower = raw.toLowerCase();
     return !['home://', 'recycle://', 'ftp://', 'remote://', 'rhfiles-device://'].some(p => lower.startsWith(p));
   }
@@ -659,7 +664,7 @@
   function syncControlsUI() {
     if (!overlayEl) return;
     getOverlayEl('mw-title').textContent = folderDisplayName(state.rootPath);
-    getOverlayEl('mw-title').title = state.rootPath;
+    getOverlayEl('mw-title').title = prettyPath(state.rootPath);
 
     for (const btn of overlayEl.querySelectorAll('[data-mw-type]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.mwType === state.mediaType));
@@ -700,7 +705,7 @@
       const base = shown === total
         ? t('waterfall.statsTotal', { count: total, folders: folderSet.size })
         : t('waterfall.statsFiltered', { shown, total });
-      statsEl.textContent = state.truncated ? base + ' · ' + t('waterfall.truncatedShort') : base;
+      statsEl.textContent = state.truncated ? base + ' · ' + t(devicePath(state.rootPath)?'waterfall.partial':'waterfall.truncatedShort') : base;
     }
   }
 
@@ -828,7 +833,23 @@
     rebuildLayout(!resetScroll);
   }
 
+  // Device thumbnails carry bytes rather than file URLs. Keep their cache
+  // per scan and bounded independently of the local thumbnail path cache.
+  const remoteThumbs=new Map();
+  let remoteChars=0;
+  function clearDeviceCache(){remoteThumbs.clear();remoteChars=0;}
+  function rememberDeviceThumb(key,url){
+    remoteChars+=url.length-(remoteThumbs.get(key)?.length||0);
+    remoteThumbs.set(key,url);
+    while(remoteChars>8*1024*1024||remoteThumbs.size>128){
+      const first=remoteThumbs.keys().next().value;
+      remoteChars-=remoteThumbs.get(first).length;
+      remoteThumbs.delete(first);
+    }
+  }
+
   function thumbCacheKey(item) {
+    if(devicePath(item.path))return 'device:'+state.scanToken+':'+item.path;
     return `${item.path}|${item.size}|${item.modifiedTs}`;
   }
 
@@ -841,6 +862,7 @@
   }
 
   function canLoadImageDirectly(item) {
+    if(devicePath(item.path))return false;
     if (item.kind !== 'image') return false;
     if (DIRECT_IMAGE_EXTS.has(item.extension)) return true;
     return item.size < SMALL_IMAGE_THRESHOLD
@@ -852,8 +874,9 @@
 
   function requestTileThumbnail(item, img, fallbackEl) {
     const key = thumbCacheKey(item);
-    if (thumbUrlCache.has(key)) {
-      applyTileImageSrc(img, thumbUrlCache.get(key), fallbackEl, item);
+    const cached=(devicePath(item.path)?remoteThumbs:thumbUrlCache).get(key);
+    if (cached) {
+      applyTileImageSrc(img,cached,fallbackEl,item);
       return;
     }
 
@@ -888,7 +911,7 @@
     RHFilesUI.listen(img, 'load', onLoaded, { once: true }, 'tileImageLoad');
 
     RHFilesUI.listen(img, 'error', () => {
-      if (item.kind === 'image') {
+      if (item.kind === 'image'&&!devicePath(item.path)) {
         const directUrl = convertFileSrc(item.path);
         if (img.src !== directUrl) {
           img.crossOrigin = 'anonymous';
@@ -925,7 +948,7 @@
 
   function pumpThumbQueue() {
     if (isScrollingFast) return;
-    while (activeThumbJobs < MAX_CONCURRENT_THUMBS && thumbQueue.length > 0) {
+    while (activeThumbJobs < (devicePath(state.rootPath)?3:MAX_CONCURRENT_THUMBS) && thumbQueue.length > 0) {
       // LIFO: prioritize the most recently mounted (currently visible) tiles.
       const job = thumbQueue.pop();
       job.targets = job.targets.filter(t => t.img.isConnected);
@@ -935,7 +958,11 @@
       }
       activeThumbJobs++;
       const item = job.item;
-      call('get_media_waterfall_thumb', {
+      const remote=devicePath(item.path),generation=state.scanToken;
+      const request=remote?deviceBrowser.fs('thumbnail',item.path).then(bytes=>{
+        if(typeof bytes!=='string'||!bytes)throw Error('Missing thumbnail');
+        return {url:'data:image/png;base64,'+bytes};
+      }):call('get_media_waterfall_thumb', {
         path: item.path,
         kind: item.kind,
         size: item.size,
@@ -943,10 +970,13 @@
         maxSize: 360,
         configuredFfmpegPath: String(G.settings?.ffmpegPath || '').trim() || null,
         needDimensions: item.width === 0,
-      }).then(res => {
-        if (!res?.thumbPath) throw Error('Empty thumbnail path');
-        const url = convertFileSrc(res.thumbPath);
-        rememberThumbUrl(job.key, url);
+      });
+      request.then(res => {
+        if(remote&&(!state.open||generation!==state.scanToken))return;
+        const url=remote?res.url:res?.thumbPath&&convertFileSrc(res.thumbPath);
+        if (!url) throw Error('Empty thumbnail path');
+        if(remote)rememberDeviceThumb(job.key,url);
+        else rememberThumbUrl(job.key,url);
         if (item.width === 0 && res.width > 0 && res.height > 0) {
           item.width = res.width;
           item.height = res.height;
@@ -957,7 +987,7 @@
           }
         }
       }).catch(() => {
-        if (item.kind === 'image') {
+        if (item.kind === 'image'&&!remote) {
           const directUrl = convertFileSrc(item.path);
           rememberThumbUrl(job.key, directUrl);
           for (const target of job.targets) {
@@ -1202,7 +1232,8 @@
     });
     return transition;
   }
-  function showFloatingVideoPreview(item, point) {
+  let hoverRequest=0,viewerRequest=0;
+  async function showFloatingVideoPreview(item, point) {
     if (!item || item.kind !== 'video') return;
     const panel = getOverlayEl('mw-floating-player');
     const host = getOverlayEl('mw-floating-media');
@@ -1211,7 +1242,12 @@
 
     releaseFloatingVideo();
     title.textContent = (item.relDir ? `[${item.relDir}] ` : '') + item.name;
-    const video=window.RHPreviewMedia.waterfall.mount(item,true,convertFileSrc(item.path),{host,hover:true});
+    const request=++hoverRequest;
+    let src;
+    try{src=devicePath(item.path)?await deviceBrowser.source(item.path):convertFileSrc(item.path);}
+    catch{return;}
+    if(request!==hoverRequest||!state.open||state.lightboxIndex>=0||!state.hoverTile?.isConnected)return;
+    const video=window.RHPreviewMedia.waterfall.mount(item,true,src,{host,hover:true});
     state.floatingVideo = video;
     panel.hidden = false;
     positionFloatingPlayer(point);
@@ -1239,6 +1275,7 @@
   }
 
   function cancelHoverPreview() {
+    hoverRequest++;
     if (!state.hoverTimer && !state.hoverTile && !state.floatingVideo) return;
     clearTimeout(state.hoverTimer);
     state.hoverTimer = 0;
@@ -1249,6 +1286,7 @@
   }
 
   function releaseLightboxVideo() {
+    viewerRequest++;
     if(videoFull||restoreWindow)void fullscreenVideo(false).catch(err=>showNotice(String(err)));
     const host=getOverlayEl('mw-lb-media-host');
     if(host?.querySelector('video')){
@@ -1282,7 +1320,7 @@
     applyLightboxTransform();
   }
 
-  function openLightbox(index) {
+  async function openLightbox(index) {
     const item = state.filteredItems[index];
     if (!item) return;
     cancelHoverPreview();
@@ -1310,25 +1348,44 @@
     folderEl.hidden = !item.relDir;
     folderEl.textContent = item.relDir;
     getOverlayEl('mw-lb-counter').textContent = `${index + 1} / ${state.filteredItems.length}`;
-    getOverlayEl('mw-lb-path').textContent = item.path;
-    getOverlayEl('mw-lb-path').title = item.path;
+    const pretty=prettyPath(item.path);
+    getOverlayEl('mw-lb-path').textContent = pretty;
+    getOverlayEl('mw-lb-path').title = pretty;
 
     const dims = item.width > 0 && item.height > 0 ? `${item.width}×${item.height} · ` : '';
     const sizeText = typeof fmtSize === 'function' ? fmtSize(item.size || 0) : `${item.size || 0} B`;
     const dateText = item.modifiedTs ? new Date(item.modifiedTs).toLocaleString() : '';
     getOverlayEl('mw-lb-meta').textContent = `${dims}${sizeText}${dateText ? ' · ' + dateText : ''}`;
 
+    const request=viewerRequest;
+    const live=()=>request===viewerRequest&&state.open&&!lb.hidden;
+    host.replaceChildren();
+    const message=getOverlayEl('mw-lb-video-error-text');
+    message.textContent=t('waterfall.videoCodecUnsupported');
+    let src;
+    try{src=devicePath(item.path)?await deviceBrowser.source(item.path):convertFileSrc(item.path);}
+    catch(error){
+      if(live()){message.textContent=String(error?.message||error);errBox.hidden=false;}
+      return;
+    }
+    if(!live())return;
     if (isImage) {
       const img = document.createElement('img');
       img.className = 'mw-lb-image';
       img.alt = item.name;
       img.draggable = false;
       img.crossOrigin = 'anonymous';
-      img.src = convertFileSrc(item.path);
+      RHFilesUI.listen(img,'error',()=>{
+        if(live()){
+          message.textContent=t('waterfall.imageUnavailable');
+          errBox.hidden=false;
+        }
+      },{once:true},'waterfall.displayImageError');
+      img.src=src;
       host.replaceChildren(img);
       applyLightboxTransform();
     } else {
-      const video=window.RHPreviewMedia.waterfall.mount(item,true,convertFileSrc(item.path),{
+      const video=window.RHPreviewMedia.waterfall.mount(item,true,src,{
         host,fullscreen:fullscreenVideo,isFullscreen:()=>videoFull,
         onError(){if(state.lightboxIndex===index&&!lb.hidden)errBox.hidden=false;}
       });
@@ -1360,7 +1417,9 @@
 
   async function openItemInBuiltInViewer(item) {
     if (!item || typeof desktopMediaViewer === 'undefined') return;
-    const sameKind = state.filteredItems.filter(e => e.kind === item.kind).slice(0, 5000);
+    const matching = state.filteredItems.filter(e => e.kind === item.kind);
+    const start = Math.max(0, matching.indexOf(item)-2500);
+    const sameKind = matching.slice(start,start+5000);
     const entries = sameKind.length ? sameKind : [item];
     let idx = entries.findIndex(e => e.path === item.path);
     if (idx < 0) idx = 0;
@@ -1379,7 +1438,7 @@
 
   async function locateMediaWaterfallItem(item, openNewTab = false) {
     if (!item) return;
-    const parent = typeof parentFolderPath === 'function'
+    const parent = devicePath(item.path)?RHFilesDevicePaths.parent(item.path):typeof parentFolderPath === 'function'
       ? parentFolderPath(item.path)
       : item.path.replace(/[\\/][^\\/]+$/, '');
     closeMediaWaterfall();
@@ -1412,7 +1471,7 @@
     const unique = [...new Set(paths.filter(Boolean))];
     if (!unique.length) return;
     if (unique.length > 1 || G.settings.confirmDelete !== false) {
-      const name = unique[0].split(/[\\/]/).pop() || unique[0];
+      const name = prettyPath(unique[0]).split(/[\\/]/).pop() || unique[0];
       const confirmed = await showConfirmDialog({
         title: t('confirm.deleteTitle'),
         message: unique.length === 1
@@ -1425,7 +1484,7 @@
 
     try {
       const outcome = await call('delete_files', { paths: unique });
-      const deletedSet = new Set(Array.isArray(outcome?.deleted) ? outcome.deleted : unique);
+      const deletedSet = new Set(Array.isArray(outcome?.deleted) ? outcome.deleted : unique.filter(path=>!devicePath(path)));
       if (deletedSet.size > 0) {
         if (typeof trackDelete === 'function') {
           trackDelete([...deletedSet], outcome?.historyId, deletedSet.size);
@@ -1566,6 +1625,7 @@
 
   async function scanFolder(targetPath) {
     const token = ++state.scanToken;
+    clearDeviceCache();
     state.scanning = true;
     state.error = '';
     state.truncated = false;
@@ -1576,13 +1636,16 @@
     setStatus('loading', t('waterfall.scanningTitle'), t('waterfall.scanningDetail'));
 
     try {
-      const result = await call('scan_media_tree', {
+      const options={
         rootPath: targetPath,
         showDotfiles: G.showDotfiles !== false,
         showHiddenAttr: !!G.showHiddenAttr,
         showSystem: !!G.showSystem,
         maxItems: 20000,
-      });
+      };
+      const result=devicePath(targetPath)?await RHFilesDeviceWaterfall.scan(targetPath,{
+        ...options,list:path=>deviceBrowser.fs('list',path),active:()=>state.open&&state.scanToken===token
+      }):await call('scan_media_tree',options);
       if (!state.open || token !== state.scanToken) return;
       state.scanning = false;
       state.truncated = !!result?.truncated;
@@ -1603,7 +1666,7 @@
   async function openMediaWaterfall(folderPath, options = {}) {
     const activePane = G.dualOn && G.lastActivePane === 'right' ? G.rp : getTab();
     const targetPath = folderPath || activePane?.path || '';
-    if (!isLocalFolderPath(targetPath)) {
+    if (!canScanFolder(targetPath)) {
       showNotice(t('waterfall.localOnly'));
       return { opened: false, reason: 'non-local' };
     }
@@ -1648,7 +1711,8 @@
     state.open = false;
     state.scanToken++;
     state.scanning = false;
-    void call('cancel_media_tree_scan', {}).catch(() => {});
+    clearDeviceCache();
+    if(!devicePath(state.rootPath))void call('cancel_media_tree_scan', {}).catch(() => {});
     toggleAutoScroll(false);
     cancelHoverPreview();
     closeLightbox();
