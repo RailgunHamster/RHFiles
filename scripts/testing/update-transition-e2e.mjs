@@ -13,23 +13,26 @@ import {listenBrowserLoopback} from './browser-loopback.mjs';
 if(process.platform!=='win32'||process.argv.length!==4)throw Error('Usage: node scripts/testing/update-transition-e2e.mjs OLDER-PORTABLE.zip NEW-RELEASE-DIRECTORY');
 const previous=path.resolve(process.argv[2]),release=path.resolve(process.argv[3]);
 const automatic=process.env.RHFILES_QA_AUTO_UPDATE==='1';
+const stock=process.env.RHFILES_QA_STOCK_UPDATE==='1';
 const directory=fs.mkdtempSync(path.join(root,'test-artifacts','update transition [验证] 测试-'));
 const installation=path.join(directory,'installation'),exe=path.join(installation,'current','RHFiles.exe');
 const hash=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const receipt={scope:'New helper code in an isolated older manifest; real Velopack apply of the final package, not the live installation',directory,previousSHA256:hash(previous)};
+const receipt={scope:stock?'Unmodified previous portable build in an isolated installation':'New helper code in an isolated older manifest; real Velopack apply of the final package, not the live installation',automatic,directory,previousSHA256:hash(previous)};
 const extraction=spawnSync(path.join(root,'src-tauri/thirdparty/7z.exe'),['x','-y','-o'+installation,previous],{windowsHide:true,encoding:'utf8'});
 if(extraction.status!==0)throw Error('Could not extract owned fixture');
-fs.copyFileSync(path.join(root,'target/release/rhfiles.exe'),exe);
+const releaseExe=path.join(root,'target/release/rhfiles.exe');
+if(!stock)fs.copyFileSync(releaseExe,exe);
 // The Cordis host contains no updater logic. Exercise the new embedded
 // helper from the tested core while keeping the fixture's older manifest.
 const core=path.join(installation,'current','cordis','rhfiles_tauri_lib.dll');
-const useCordis=fs.existsSync(path.join(root,'target/release/rhfiles_tauri_lib.dll'));
-if(useCordis){
+const releaseCore=path.join(root,'target/release/rhfiles_tauri_lib.dll');
+const useCordis=fs.existsSync(releaseCore);
+if(useCordis&&!stock){
   fs.mkdirSync(path.dirname(core),{recursive:true});
-  fs.copyFileSync(path.join(root,'target/release/rhfiles_tauri_lib.dll'),core);
+  fs.copyFileSync(releaseCore,core);
 }
-const expectedCore=useCordis?hash(core):null;
-const expectedHash=hash(exe),feed=JSON.parse(fs.readFileSync(path.join(release,'releases.win.json')));
+const expectedCore=useCordis?hash(releaseCore):null;
+const expectedHash=hash(releaseExe),feed=JSON.parse(fs.readFileSync(path.join(release,'releases.win.json')));
 const version=feed.Assets.find(a=>a.Type==='Full').Version;
 receipt.targetVersion=version;receipt.expectedMainSHA256=expectedHash;
 process.env.RHFILES_TEST_EXECUTABLE=exe;

@@ -45,6 +45,7 @@ internal sealed class SplashConfig
     public string RootDir = "";
     public string MainExe = "RHFiles.exe";
     public string ReadyFile = "";
+    public string RestartKey = "";
     public string Language = "zh";
     public string Mode = "installed";
     public string Phase = "applying";
@@ -77,6 +78,7 @@ internal sealed class SplashConfig
                 case "--root-dir": c.RootDir = v; i++; break;
                 case "--main-exe": c.MainExe = v; i++; break;
                 case "--ready-file": c.ReadyFile = v; i++; break;
+                case "--restart-key": c.RestartKey = v; i++; break;
                 case "--language": c.Language = v; i++; break;
                 case "--mode": c.Mode = v; i++; break;
                 case "--phase": c.Phase = v; i++; break;
@@ -127,7 +129,9 @@ internal sealed class RHFilesSplashForm : Form
     private readonly DateTime launchedAt = DateTime.UtcNow;
     private Process previousProcess;
     private Process updater;
-    private string failure;
+    private volatile string failure;
+    private volatile bool applying;
+    private volatile bool closed;
     private long failureDeadline;
     private bool mainReady;
     private readonly int sessionId = Process.GetCurrentProcess().SessionId;
@@ -155,6 +159,7 @@ internal sealed class RHFilesSplashForm : Form
     {
         this.config = config;
         transferPhase = config.Phase;
+        applying = transferPhase == "applying";
         if (transferPhase == "downloading") { displayProgress = 0; targetProgress = 0; }
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -211,6 +216,7 @@ internal sealed class RHFilesSplashForm : Form
         animTimer.Start();
         probeTimer.Start();
         Refresh();
+        WatchRestart();
         if (config.Controlled)
         {
             var reader = new System.Threading.Thread(ReadProgress) { IsBackground = true };
@@ -222,6 +228,40 @@ internal sealed class RHFilesSplashForm : Form
             try { File.WriteAllText(config.ReadyFile, "ready"); }
             catch { Close(); }
         }
+    }
+
+    // The new main UI signals its own installation and version directly. This
+    // helper is a separate process. An unresponsive WinForms message pump
+    // must not keep its taskbar entry alive after a confirmed restart.
+    private void WatchRestart()
+    {
+        if (config.DemoMs > 0 || !string.IsNullOrEmpty(config.ScreenshotPath)
+            || config.FromVersion == config.ToVersion || config.WaitPid <= 0
+            || config.RestartKey.Length != 64 || !Array.TrueForAll(config.RestartKey.ToCharArray(), Uri.IsHexDigit)) return;
+        try
+        {
+            bool created;
+            var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset,
+                @"Local\RHFiles.RestartReady." + config.RestartKey, out created);
+            if (!created) { signal.Dispose(); return; }
+            var watcher = new System.Threading.Thread(() =>
+            {
+                using (signal)
+                {
+                    while (!closed)
+                    {
+                        if (!signal.WaitOne(1000) || !applying || failure != null) continue;
+                        try { BeginInvoke(new Action(() => { if (failure == null) Close(); })); }
+                        catch (InvalidOperationException) { }
+                        for (int i = 0; i < 30 && !closed; ++i) System.Threading.Thread.Sleep(100);
+                        if (!closed && failure == null) Environment.Exit(0);
+                        return;
+                    }
+                }
+            }) { IsBackground = true };
+            try { watcher.Start(); } catch { signal.Dispose(); throw; }
+        }
+        catch { /* PID readiness, visible windows and bounded timeout remain available. */ }
     }
 
     private void ReadProgress()
@@ -236,6 +276,8 @@ internal sealed class RHFilesSplashForm : Form
                 var json = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 4 };
                 var value = json.Deserialize<Dictionary<string,object>>(line);
                 if (IsDisposed) return;
+                object phase;
+                if (value.TryGetValue("phase", out phase)) applying = Convert.ToString(phase) == "applying";
                 BeginInvoke(new Action(() => ApplyProgress(value)));
             }
             if (!IsDisposed) BeginInvoke(new Action(() => {
@@ -932,6 +974,7 @@ internal sealed class RHFilesSplashForm : Form
     {
         if (disposing)
         {
+            closed = true;
             animTimer.Dispose(); probeTimer.Dispose();
             if (logoImage != null) logoImage.Dispose();
             if (previousProcess != null) previousProcess.Dispose();

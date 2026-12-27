@@ -24,6 +24,37 @@ fn root(exe: &Path) -> Option<&Path> {
     parent.file_name()?.eq_ignore_ascii_case("current").then(|| parent.parent()).flatten()
 }
 
+// Identify the destination, not the process launched by Velopack. The PID
+// changes across the restart and enumerating processes can miss a tray app.
+fn ready_key(exe: &Path, version: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let path = exe.as_os_str().to_string_lossy();
+    // GetModuleFileNameW preserves the spelling the launcher used.
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path).replace('/', "\\").to_lowercase();
+    let mut hash = Sha256::new();
+    for unit in path.encode_utf16() {
+        hash.update(unit.to_le_bytes());
+    }
+    hash.update([0, 0]);
+    hash.update(version.as_bytes());
+    format!("{:x}", hash.finalize())
+}
+
+pub fn notify_ready() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::{core::HSTRING, Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent}};
+    let Ok(exe) = std::env::current_exe() else { return };
+    if root(&exe).is_none() { return; }
+    let key = ready_key(&exe, env!("CARGO_PKG_VERSION"));
+    let name = HSTRING::from(format!(r"Local\RHFiles.RestartReady.{key}"));
+    // SAFETY: Only open an existing, session-local notification. Do not
+    // create state when starting normally. OwnedHandle closes it after SetEvent.
+    if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) } {
+        let _owned = unsafe { OwnedHandle::from_raw_handle(event.0) };
+        let _ = unsafe { SetEvent(event) };
+    }
+}
+
 /// An unsuccessful launch/apply drops this guard: terminate the helper and clean
 /// only our randomly-created directory. No orphaned 'updating' window on errors.
 type Frame = (Vec<u8>, Option<mpsc::Sender<()>>);
@@ -98,6 +129,7 @@ pub fn launch_phase(from: &str, to: &str, appearance: Appearance, portable: bool
             "--mode", if portable {"portable"} else {"installed"},
             "--wait-pid", &std::process::id().to_string()])
         .arg("--root-dir").arg(installation).arg("--logo").arg(dir.path().join("logo.png"))
+        .arg("--restart-key").arg(ready_key(&exe, to))
         .arg("--ready-file").arg(&ready);
     for (flag, value) in [("--bg", &appearance.bg), ("--card", &appearance.card),
         ("--text", &appearance.text), ("--accent", &appearance.accent), ("--border", &appearance.border)] {
@@ -124,6 +156,15 @@ pub fn launch_phase(from: &str, to: &str, appearance: Appearance, portable: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_notification_distinguishes_installations_and_versions() {
+        let exe = Path::new(r"C:\文件 1\current\RHFiles.exe");
+        let key = ready_key(exe, "0.1.169");
+        assert_eq!(key.len(), 64);
+        assert_eq!(key, ready_key(Path::new(r"\\?\C:\文件 1\Current\rhfiles.exe"), "0.1.169"));
+        assert_ne!(key, ready_key(exe, "0.1.168"));
+        assert_ne!(key, ready_key(Path::new(r"D:\文件 1\current\RHFiles.exe"), "0.1.169"));
+    }
     #[test] fn theme_arguments_are_colors_not_commands() {
         for v in ["#abcdef", "#012ABC"] { assert_eq!(color(v), Some(v)); }
         for v in ["red", "#fff", "#gggggg", "#123456 --demo-ms 1", "#123456\0"] { assert!(color(v).is_none()); }

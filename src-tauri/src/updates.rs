@@ -28,6 +28,7 @@ pub fn update_main_window_ready(window: tauri::WebviewWindow) -> Result<(), Stri
     if window.label() != "main" || READY.get().is_some() {
         return Ok(());
     }
+    crate::update_splash::notify_ready();
     let name = HSTRING::from(format!("Local\\RHFiles.MainReady.{}", std::process::id()));
     // SAFETY: CreateEventW returns an owned, non-null kernel handle on success.
     let event = unsafe { CreateEventW(None, true, true, &name) }.map_err(|e| e.to_string())?;

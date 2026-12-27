@@ -27,6 +27,19 @@ internal static class SplashTests
             return 0;
         }
         if(args.Length>0 && args[0]=="--exit") {Thread.Sleep(1500);return 7;}
+        if(args.Length>0 && args[0]=="--stalled")
+        {
+            using(var form=new RHFilesSplashForm(new SplashConfig {
+                FromVersion="1",ToVersion="2",WaitPid=int.Parse(args[1]),RestartKey=args[2]
+            }))
+            {
+                form.Show();Application.DoEvents();
+                // This process never pumps a close message or a probe timer.
+                File.WriteAllText(args[3],"stalled");
+                Thread.Sleep(15000);
+            }
+            return 9;
+        }
         if(args.Length>0 && args[0]=="--pipe-test")
         {
             bool passed=false;var timer=new System.Windows.Forms.Timer{Interval=100};var watch=Stopwatch.StartNew();
@@ -51,6 +64,31 @@ internal static class SplashTests
             Process wrongProcess=null,rightProcess=null,updateProcess=null;
             try
             {
+                string directKey=Guid.NewGuid().ToString("N")+Guid.NewGuid().ToString("N");
+                string pipeName=@"Local\RHFiles.RestartReady."+directKey;
+                int pid=Process.GetCurrentProcess().Id;
+                using(var form=new RHFilesSplashForm(new SplashConfig {FromVersion="1",ToVersion="2",WaitPid=pid,Phase="downloading",RestartKey=directKey}))
+                {
+                    form.Show();Application.DoEvents();
+                    using(var signal=EventWaitHandle.OpenExisting(pipeName))
+                    {
+                        signal.Set();Thread.Sleep(200);Application.DoEvents();
+                        Check(form.Visible,"Never interrupt a download on a readiness event");
+                        Invoke(form,"Fail","Installer error");
+                        form.GetType().GetField("applying",Private).SetValue(form,true);
+                        signal.Set();Thread.Sleep(200);Application.DoEvents();
+                        Check(form.Visible,"A readiness event cannot erase the installer error");
+                    }
+                    form.Close();
+                }
+                string key=Guid.NewGuid().ToString("N")+Guid.NewGuid().ToString("N");
+                string marker=Path.Combine(root,"blocked-ready");
+                rightProcess=Spawn(me,"--stalled "+pid+" "+key+" \""+marker+"\"");
+                Wait(()=>File.Exists(marker),"Blocked message loop fixture failed to start");
+                using(var signal=EventWaitHandle.OpenExisting(@"Local\RHFiles.RestartReady."+key))signal.Set();
+                Check(rightProcess.WaitForExit(8000)&&rightProcess.ExitCode==0,"Confirmed restart must retire a blocked helper");
+                rightProcess.Dispose();rightProcess=null;
+                Console.WriteLine("PASS: direct restart signal, download and failure isolation, blocked window shutdown");
                 wrongProcess=Spawn(wrong,"--window");
                 Wait(()=>{wrongProcess.Refresh();return wrongProcess.MainWindowHandle!=IntPtr.Zero;},"Wrong fixture window missing");
                 using(var form=new RHFilesSplashForm(new SplashConfig {RootDir=root,MainExe=Path.GetFileName(me),Language="en",ReadyFile=Path.Combine(root,"ready")}))
