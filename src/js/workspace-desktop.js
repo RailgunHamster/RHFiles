@@ -175,6 +175,7 @@
         if(settings)return true;
         if(/^(toolbar|quick|preview|menu|trash):/.test(a.id) || a.kind==='drop'){
           if(browser.active()!==active||!panes[active]?.sameSelection())return false;
+          if(a.kind==='drop'&&a.id.startsWith('file:')&&!panes[a.pane]?.sameSelection())return false;
         }
         if(a.kind==='drop'&&a.target?.startsWith('file:')&&!panes[Number(a.target.split(':')[1])]?.current())return false;
         if(/^(?:tab|tabclose|tablist|newtab):/.test(a.id))return !!panes[paneFor(a)]&&!nativeMenu();
@@ -188,12 +189,24 @@
     for(const view of scrolls)if(view.id.startsWith('files:'))currentPanes[Number(view.id.split(':')[1])]?.save(view);
   }
   function suspend(scrolls){
+    mousePointer=null;
     for(const view of scrolls){
       const node=$(({'files:0':'file-list','files:1':'right-file-list','sidebar':'sidebar','home:0':'home-page'})[view.id]);
       if(node)node.scrollTop=view.offset;
     }
   }
+  let mousePointer=null;
+  function pointer(e){
+    if(e.pointerType==='mouse'&&e.type==='pointerdown'&&e.button===0)mousePointer=e.pointerId;
+    if((e.type==='pointerup'||e.type==='pointercancel')&&mousePointer===e.pointerId)mousePointer=null;
+    return false;
+  }
   function key(e,send){
+    if(e.key==='Escape'&&mousePointer!==null){
+      send({kind:'cancel',pointer:mousePointer,time:e.timeStamp});
+      mousePointer=null;
+      return true;
+    }
     // Let keyboard navigation reach the visible HTML controls. While a control
     // owns keyboard focus the native layer remains suspended.
     if(e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){void RHWorkspace.suspend();return false;}
@@ -209,7 +222,7 @@
   }
   root.mountDesktopWorkspace=()=>{
     if(root.RHWorkspace||!root.__TAURI_INTERNALS__?.invoke)return;
-    const adapter={blocked,snapshot,present,suspend,key,install(api){
+    const adapter={blocked,snapshot,present,suspend,pointer,key,install(api){
       api.observe(document.body);
       for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);
       RHWorkspaceRuntime.register(api);

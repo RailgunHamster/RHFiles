@@ -22,6 +22,8 @@ try{
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,p);
       switch(cmd){
       case 'get_known_folders':return {home,desktop:home,downloads:home,documents:home,pictures:home};
+      case 'copy_with_progress':case 'move_with_progress':
+        (window.fixtureDrops??=[]).push({cmd,src:p.src,dest:p.dest});return null;
       case 'get_env':return home;
       case 'get_window_label':return 'main';
       case 'recycle_bin_list':return {total:321,items:Array.from({length:321},(_,n)=>({
@@ -30,7 +32,7 @@ try{
       }))};
       case 'get_instance_profile':return {desktopIdentified:true};
       case 'list_dir_batch':return window.__TAURI_INTERNALS__.invoke(cmd,p);
-      case 'list_dir':return {entries:p.path.replaceAll('/','\\')===home?entries:p.path.endsWith('示例目录')?entries.slice(1,310).map(f=>({...f,path:p.path+'\\'+f.name})):[],path:p.path,parent:'C:\\'};
+      case 'list_dir':return {entries:p.path.replaceAll('/','\\')===home?entries:p.path.endsWith('示例目录')?entries.slice(1,311).filter(f=>f.name!=='Row 009.md').map(f=>({...f,path:p.path+'\\'+f.name})):[],path:p.path,parent:'C:\\'};
       case 'list_user_themes':return {directory:'',themes:[],errors:[]};
       case 'recover_interrupted_operations':return [];
       case 'get_file_info':return {name:'Workspace',is_dir:true,path:p.path};
@@ -74,7 +76,7 @@ try{
     try{return shot.sameSelection();}finally{tab.sel=before;}
   });
   assert.equal(stale,false,'a stale toolbar cannot act on a changed selection');
-  const settle=async flag=>page.waitForFunction(flag,null,{timeout:14000});
+  const settle=async flag=>page.waitForFunction(flag,null,{timeout:14000}).catch(e=>{throw Error(String(flag)+' · '+e.message)});
   async function click(id,mod={}){
     const b=await page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
     assert.ok(b,'missing control '+id);
@@ -82,6 +84,34 @@ try{
     await page.mouse.click(b.x+b.w*.35,b.y+b.h*.5);
     if(mod.shift)await page.keyboard.up('Shift');
   }
+  const box=async id=>page.evaluate(async id=>(await RHWorkspace.inspect()).find(h=>h.id===id)?.rect,id);
+  const coords=async (row,name)=>{
+    const r=await box('file:0:'+row),header=await box('sort:0:name');
+    assert.ok(r&&header,'details row '+row+' and header visible');
+    return {x:name?header.x+45:header.x+header.w+30,y:r.y+r.h/2};
+  };
+  const beginDrag=async(a,b)=>{
+    await page.mouse.move(a.x,a.y);await page.mouse.down();
+    await page.mouse.move(b.x,b.y,{steps:5});
+    await page.evaluate(()=>RHWorkspace.inspect());
+  };
+  const bandEnd=await coords(6,false);
+  await beginDrag(await coords(2,false),{x:bandEnd.x+154,y:bandEnd.y});
+  await renderer.capture('fixture-desktop-band');
+  await page.mouse.up();
+  await settle(()=>getTab().sel.size===5);
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2,3,4,5,6]);
+  await renderer.capture('fixture-desktop-selected');
+  await beginDrag(await coords(3,true),await coords(0,true));
+  await renderer.capture('fixture-desktop-drag');
+  await page.keyboard.press('Escape');await page.mouse.up();
+  await page.evaluate(()=>RHWorkspace.inspect());
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2,3,4,5,6]);
+  await beginDrag(await coords(4,false),await coords(8,false));
+  await page.keyboard.press('Escape');await page.mouse.up();
+  await page.evaluate(()=>RHWorkspace.inspect());
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2,3,4,5,6]);
+  console.log('PASS desktop details marquee, drag preview and cancellation');
   await click('file:0:2');
   await settle(()=>getTab().sel.size===1&&getTab().sel.has(2));
   if(process.env.RHFILES_WORKSPACE_COMPARE==='1'){
@@ -112,6 +142,67 @@ try{
   await settle(()=>RHWorkspace.active());
   await page.evaluate(()=>{G.clipboard=null;RHWorkspace.invalidate();});
   console.log('PASS multi-file clipboard, delete prompt and rename');
+  await beginDrag(await coords(2,false),await coords(6,false));
+  await settle(()=>RHWorkspace.active());
+  await page.mouse.up();
+  await settle(()=>getTab().sel.size===5);
+  const transfers=()=>page.evaluate(()=>window.fixtureDrops||[]);
+  assert.equal((await transfers()).length,0,'Escape must not issue file operations');
+  await beginDrag(await coords(4,true),await coords(0,true));
+  await page.mouse.up();
+  await settle(()=>window.fixtureDrops?.length===5);
+  await page.locator('#operation-center-clear').click({timeout:5000});
+  const moves=await transfers();
+  assert.deepEqual(moves.map(item=>item.src),expected);
+  assert.ok(moves.every(item=>item.cmd==='move_with_progress'&&item.dest.endsWith('示例目录')));
+  await settle(async()=>RHWorkspace.active()&&(await RHWorkspace.inspect()).some(h=>h.id==='file:0:1'));
+  await page.keyboard.down('Control');
+  await beginDrag(await coords(7,true),await coords(0,true));
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+  await settle(()=>window.fixtureDrops?.length===6);
+  await page.locator('#operation-center-clear').click({timeout:5000});
+  const copy=(await transfers())[5];
+  assert.equal(copy.cmd,'copy_with_progress');
+  assert.match(copy.src,/Row 006\.md$/);
+  await settle(async()=>RHWorkspace.active()&&(await RHWorkspace.inspect()).some(h=>h.id==='file:0:1'));
+  console.log('PASS drag moves selected files together and Ctrl copies just the unselected source');
+  await beginDrag(await coords(2,false),await coords(6,false));
+  await page.evaluate(()=>{
+    const view=RHWorkspace.state().scrolls.find(s=>s.id==='files:0');
+    RHWorkspace.scroll(view.id,view.stride*2);
+  });
+  await settle(()=>RHWorkspace.state().scrolls.find(s=>s.id==='files:0').offset>30);
+  await page.mouse.up();
+  await settle(()=>getTab().sel.size===7);
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),[2,3,4,5,6,7,8]);
+  await page.evaluate(()=>RHWorkspace.scroll('files:0',0));
+  await settle(()=>RHWorkspace.state().scrolls.find(s=>s.id==='files:0').offset===0);
+  await page.evaluate(()=>toggleDualPane(true));
+  await settle(async()=>RHWorkspace.active()&&(await RHWorkspace.inspect()).some(h=>h.id==='file:1:1'));
+  await page.evaluate(()=>rpNavigateTo(getTab().entries[0].path));
+  await settle(async()=>RHWorkspace.active()&&G.rp.path.endsWith('示例目录')&&(await RHWorkspace.inspect()).some(h=>h.id==='file:1:1'));
+  const dest=await box('file:1:1');
+  await beginDrag(await coords(9,true),{x:dest.x+40,y:dest.y+dest.h/2});
+  await renderer.capture('fixture-desktop-cross');
+  await page.mouse.up();
+  await page.locator('#conflict-dialog [data-action=cancel]').click({timeout:5000});
+  await settle(()=>RHWorkspace.active()||document.getElementById('operation-center-clear')?.getClientRects().length>0);
+  if(await page.locator('#operation-center-clear').isVisible())await page.locator('#operation-center-clear').click({timeout:5000});
+  await settle(()=>RHWorkspace.active());
+  assert.equal((await transfers()).length,6,'cancelled drop must not reach the file engine');
+  await beginDrag(await coords(10,true),{x:dest.x+40,y:dest.y+dest.h/2});
+  await page.mouse.up();
+  await settle(()=>window.fixtureDrops?.length===7);
+  await page.locator('#operation-center-clear').click({timeout:5000});
+  const cross=(await transfers())[6];
+  assert.equal(cross.cmd,'move_with_progress');
+  assert.ok(cross.dest.endsWith('示例目录'));
+  assert.match(cross.src,/Row 009\.md$/);
+  await settle(()=>RHWorkspace.active()&&G.rp.entries.length>10);
+  await page.evaluate(()=>toggleDualPane(false));
+  await settle(()=>RHWorkspace.active()&&RHWorkspace.state().layout.length===1);
+  console.log('PASS scrolled marquee and move from left to right');
   // Press while moving, releasing on the same button after a 10 px move.
   const gear=await page.evaluate(async()=>(await RHWorkspace.inspect()).find(h=>h.id==='toolbar:settings').rect);
   await page.mouse.move(gear.x+5,gear.y+gear.h/2);
@@ -168,6 +259,10 @@ try{
   await click('file:0:1');await click('file:0:3',{shift:true});
   await settle(()=>getTab().sel.size===3);
   assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),grouped.slice(1,4));
+  await beginDrag(await coords(0,false),await coords(4,false));
+  await page.mouse.up();
+  await settle(()=>getTab().sel.size===5);
+  assert.deepEqual(await page.evaluate(()=>[...getTab().sel]),grouped.slice(0,5));
   await renderer.capture('fixture-grouped');
   await page.evaluate(async()=>{toggleGrouping('extension');await openRecycleBin(false,false);});
   await settle(async()=>RHWorkspace.active()&&RHWorkspace.state().layout[0].layout==='recycle'&&(await RHWorkspace.inspect()).some(h=>h.id==='trash:0:empty'));
@@ -189,7 +284,7 @@ try{
 }catch(e){
   console.error(e.message,JSON.stringify(errors.slice(0,6)));
   if(page){
-    console.error(await page.evaluate(()=>({tab:typeof getTab==='function'?getTab()?.entries?.length:null,ready:typeof G!=='undefined'&&G.startupReady,mode:window.RHWorkspace?.state(),text:document.querySelector('#file-list')?.innerText?.slice(0,75)})));
+    console.error(await page.evaluate(()=>({drops:window.fixtureDrops?.length,tab:typeof getTab==='function'?getTab()?.entries?.length:null,ready:typeof G!=='undefined'&&G.startupReady,mode:window.RHWorkspace?.state(),text:document.querySelector('#file-list')?.innerText?.slice(0,75)})));
   }
   process.exitCode=1;
 }finally{

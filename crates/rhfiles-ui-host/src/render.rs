@@ -188,6 +188,8 @@ pub(crate) fn color(m: &Model, key: &str) -> Color {
     }
     let (light, dark) = match key {
         "" => return Color::TRANSPARENT,
+        "marqueeFill" => return color(m, "accent").gamma_multiply(0.16),
+        "dragShadow" => return Color::from_black_alpha(28),
         "veil" => return Color::from_black_alpha(82),
         "background" => (if m.phone { 0xf4f7fc } else { 0xf6f7f9 }, 0x17191d),
         "card" | "input" => (0xffffff, 0x1f2228),
@@ -307,7 +309,8 @@ impl Painter {
             panel.show(ctx, |ui| {
                 let mut clips = vec![screen];
                 let mut painter = ui.painter().clone();
-                for op in &engine.scene.draw {
+                let feedback = engine.desktop_feedback();
+                for op in engine.scene.draw.iter().chain(&feedback.draw) {
                     match op {
                         Paint::Clip(b) => {
                             let clip = clips.last().unwrap().intersect(bounds(*b));

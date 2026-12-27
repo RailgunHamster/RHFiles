@@ -355,10 +355,17 @@ const desktopWorkspaceBrowser = (() => {
           const dest=paneAt(Number(side));
           if(!dest||!['file','blank','tab'].includes(kind))return;
           const dir=kind==='file'?entryAt(Number(side),Number(to)):null;
+          if(kind==='file'&&!dir)return;
           const destPath=kind==='tab'?(Number(side)?getRightTab(Number(to)):getTab(Number(to)))?.path:dir?.is_dir?dir.path:dest.path;
-          if(!destPath||(!dir&&destPath===state.path))return;
-          const sources=state.sel.has(index)?getSelectedPaths(right).map(f=>f.path):[entries[index].path];
-          return performDroppedFileOperation(sources,destPath,dir?[]:dest.entries,a.shift?'move':'copy');
+          if(!destPath||destPath==='home://'||isRecyclePath(destPath)||windowsPathKey(destPath)===windowsPathKey(state.path))return;
+          const sources=state.sel.has(index)?[...state.sel].map(j=>entries[j]?.path):[entries[index].path];
+          const destKey=windowsPathKey(destPath);
+          if(!sources.length||sources.some(path=>{
+            if(!path)return true;
+            const source=windowsPathKey(path);
+            return source===destKey||destKey.startsWith(source+'/')||destKey.startsWith(source+'\\');
+          }))return;
+          return handleRhfilesFileDrop({paths:sources},destPath,destPath===dest.path?dest.entries:[],!!Number(side),a.ctrl?'copy':'move');
         }
       }
     }

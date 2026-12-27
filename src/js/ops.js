@@ -2536,14 +2536,15 @@ async function performDroppedFileOperation(paths, destination, destinationEntrie
   return changed ? changedFolders : [];
 }
 
-async function handleRhfilesFileDrop(payload, destination, destinationEntries, isRightDrop) {
+async function handleRhfilesFileDrop(payload, destination, destinationEntries, isRightDrop, requestedOperation) {
   const paths = Array.isArray(payload?.paths)
     ? payload.paths.filter(path => typeof path === 'string' && path)
     : [];
   if (!paths.length || !destination || destination === 'home://') return false;
 
   activatePane(isRightDrop ? 'right' : 'left');
-  const operation = await showFileDropOperationDialog(paths, destination);
+  const operation = requestedOperation === 'move' || requestedOperation === 'copy'
+    ? requestedOperation : await showFileDropOperationDialog(paths, destination);
   if (operation === 'cancel') return false;
 
   try {

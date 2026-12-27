@@ -1,7 +1,8 @@
 //! Pointer capture is per finger, never global. A view revision can invalidate a
 //! capture but can never retarget the pointer-up to a new filename.
+mod desktop;
 use crate::engine::{Engine, Hit};
-use rhfiles_ui_kit::{Bounds, Scroll};
+use rhfiles_ui_kit::Scroll;
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Clone, Deserialize, Debug)]
@@ -50,6 +51,7 @@ enum Mode {
     Thumb,
     Drawer,
     Drag,
+    Marquee,
     Done,
 }
 #[derive(Clone, Debug)]
@@ -62,6 +64,7 @@ pub(crate) struct Capture {
     region: Option<Scroll>,
     speed: f32,
     drawer_start: f32,
+    drag_label: Option<(String, String)>,
 }
 impl Capture {
     fn toolbar_press(&self) -> bool {
@@ -157,6 +160,9 @@ impl Engine {
                     sel.click(index, p.count, e.ctrl || self.model.phone, e.shift);
                 }
                 if a.kind != "open" {
+                    if !self.model.phone {
+                        self.dirty = true;
+                    }
                     a.indices = Some(sel.indices.iter().copied().collect());
                     a.focus = sel.focus;
                     a.anchor = sel.anchor;
@@ -210,6 +216,18 @@ impl Engine {
     }
     fn navigate(&mut self, e: &Input) {
         let i = self.model.active;
+        if e.key == "Escape"
+            && !self.model.phone
+            && self
+                .captures
+                .values()
+                .any(|c| matches!(c.mode, Mode::Drag | Mode::Marquee))
+        {
+            self.captures.clear();
+            self.last_click = None;
+            self.dirty = true;
+            return;
+        }
         if e.key == "Escape" && self.drawer.is_some() {
             self.drawer_target = Some(0.);
             return;
@@ -327,6 +345,7 @@ impl Engine {
                 start: e.clone(),
                 last: e.clone(),
                 speed: 0.,
+                drag_label: None,
                 drawer_start: self
                     .drawer
                     .filter(|(i, _)| *i == pane)
@@ -357,6 +376,10 @@ impl Engine {
                 Mode::Drawer
             } else if e.touch && c.region.is_some() && dy.abs() > dx.abs() {
                 Mode::Scroll
+            } else if self.is_marquee_start(c) {
+                Mode::Marquee
+            } else if !e.touch && c.start.button != 0 {
+                Mode::Done
             } else if c.hit.starts_with("resize:")
                 || c.hit.starts_with("tab:")
                 || c.hit.starts_with("file:")
@@ -403,6 +426,27 @@ impl Engine {
                 ));
                 self.dirty = true;
             }
+            Mode::Marquee => {
+                self.last_click = None;
+                self.dirty = true;
+            }
+            Mode::Drag if c.dragging_files() && was_pending => {
+                self.last_click = None;
+                self.dirty = true;
+                c.drag_label = self.pages[c.pane]
+                    .as_ref()
+                    .and_then(|p| p.items.iter().find(|r| Some(r.index) == c.row()))
+                    .map(|r| {
+                        (
+                            r.name.clone(),
+                            if r.folder {
+                                "folder".into()
+                            } else {
+                                r.icon.clone()
+                            },
+                        )
+                    });
+            }
             Mode::Drag if c.hit.starts_with("resize:") => {
                 self.action(&c.hit, "drag", e, c.pane, String::new())
             }
@@ -442,38 +486,7 @@ impl Engine {
                     }
                 }
             }
-            Mode::Drag if c.hit.starts_with("blank:") && !e.touch => {
-                let area = Bounds {
-                    x: c.start.x.min(e.x),
-                    y: c.start.y.min(e.y),
-                    w: (c.start.x - e.x).abs(),
-                    h: (c.start.y - e.y).abs(),
-                };
-                let set = &mut self.selection[c.pane];
-                if !e.ctrl && !e.shift {
-                    set.clear();
-                }
-                let prefix = format!("file:{}:", c.pane);
-                for h in &self.hits {
-                    if let Some(i) =
-                        h.id.strip_prefix(&prefix)
-                            .and_then(|s| s.parse::<usize>().ok())
-                    {
-                        let b = area.intersect(h.rect);
-                        if b.w > 0. && b.h > 0. {
-                            set.indices.insert(i);
-                        }
-                    }
-                }
-                self.actions.push(Action {
-                    kind: "marquee".into(),
-                    id: format!("selection:{}", c.pane),
-                    pane: c.pane,
-                    epoch: self.model.panes[c.pane].epoch.clone(),
-                    indices: Some(set.indices.iter().copied().collect()),
-                    ..Default::default()
-                })
-            }
+            Mode::Marquee => self.commit_band(&c, e),
             Mode::Drag
                 if c.hit.starts_with("file:")
                     && e.touch
@@ -514,6 +527,16 @@ impl Engine {
                     {
                         self.moved(&mut c, &e);
                     }
+                    if !self.model.phone
+                        && !e.touch
+                        && c.mode == Mode::Pending
+                        && (c.hit.starts_with("file:") || c.hit.starts_with("blank:"))
+                    {
+                        self.moved(&mut c, &e);
+                    }
+                    if c.dragging_files() {
+                        self.dirty = true;
+                    }
                     self.finish(c, &e, over.as_ref().map_or("", |v| v.id.as_str()));
                 }
             }
@@ -536,7 +559,9 @@ impl Engine {
             "tick" => self.tick(&e),
             "key" => self.navigate(&e),
             "cancel" => {
-                self.captures.remove(&e.pointer);
+                if self.captures.remove(&e.pointer).is_some() {
+                    self.dirty = true;
+                }
                 self.pointer = None;
                 if let Some((_, v)) = self.drawer {
                     self.drawer_target = Some(v.round())

@@ -202,6 +202,7 @@ impl Engine {
                 };
                 if changed {
                     self.pages[i] = None;
+                    self.selection[i].clear();
                     self.captures.retain(|_, c| c.pane != i);
                     self.last_click = None;
                     self.velocity.remove(&id);
@@ -389,6 +390,13 @@ impl Engine {
             if request.slot.kind == "files" {
                 if let Some(page) = &self.pages[i] {
                     request.items = page.items.clone();
+                    if !self.model.phone {
+                        let preview = self.live_selection(i);
+                        let selected = preview.as_ref().unwrap_or(&self.selection[i]);
+                        for row in &mut request.items {
+                            row.selected = selected.indices.contains(&row.index);
+                        }
+                    }
                 }
             }
             let layer = layout.compose(&request)?;
