@@ -2,7 +2,7 @@
 const androidGallery=(()=>{
   let active=null;
   function mode(){return localStorage.getItem('rhfiles.imageBrowseMode')==='continuous'?'continuous':'paged';}
-  function state(){return active?{open:true,mode:active.mode,...active.state()}:{open:false,mode:mode()};}
+  function state(){return active?{open:true,mode:active.mode,external:!!active.entry().external,name:active.entry().name,...active.state()}:{open:false,mode:mode()};}
   function control(command){if(!active)throw Error('图片浏览器未打开');if(active.deleting)throw Error('正在删除当前图片');const action=active.controls[command];if(!action)throw Error('未知图片操作');action();return state();}
   function auto(command,value){if(!active?.auto)throw Error('请先打开连续图片浏览');if(command==='start'||command==='toggle'&&!active.auto.state().running)active.controls.fit();return command==='speed'?active.auto.setSpeed(value):active.auto[command]();}
   function modeSwitch(app,value){const group=ui.el('div','gallery-mode-switch');group.setAttribute('role','group');group.setAttribute('aria-label','图片浏览模式');for(const [mode,label,icon]of [['paged','逐张翻页','paged'],['continuous','连续浏览','continuous']]){const button=app.button('',icon,()=>RHFilesAPI.invoke('gallery.mode.set',{mode}),'media-icon-btn');button.querySelector('span')?.remove();button.title=label;button.setAttribute('aria-label',label);button.setAttribute('aria-pressed',String(mode===value));group.append(button);}return group;}
@@ -26,7 +26,31 @@ const androidGallery=(()=>{
     if(active&&active.mode!==value){const view=active,entry=view.entry();ui.closeSheet();open(entry,view.entries,view.app);}
     return state();
   }
-  function register(view){active=view;return ()=>{if(active===view)active=null;};}
+  function register(view){
+    active=view;
+    return ()=>{
+      if(active===view)active=null;
+      const entry=view.entry();
+      // A mode change reopens the same image synchronously.
+      if(entry.external)queueMicrotask(()=>{if(active?.entry()!==entry)entry.release();});
+    };
+  }
+  function openReceived(id,app,release){
+    let pending;
+    const entry={kind:'image',name:'外部图片',path:'received:'+id,external:true,release,
+      read(){
+        // Adjacent tiles and mode changes share this one grant, even for
+        // providers that can supply a temporary stream only once.
+        return pending??=api.native('view.image',{id}).then(({name,dataUrl})=>{
+          if(active?.entry()!==entry)return null;
+          entry.name=name||entry.name;
+          active.refreshLabel();
+          return dataUrl;
+        });
+      }};
+    open(entry,[entry],app);
+    return active?.entry()===entry;
+  }
   function dialog(title,items,view){
     return new Promise(resolve=>{
       const popup=ui.el('dialog','media-dialog');let settled=false;
@@ -44,7 +68,7 @@ const androidGallery=(()=>{
   }
   async function remove(expectedPath){
     const view=active;if(!view||view.deleting)throw Error('图片浏览器未就绪');
-    const entry=view.entry();if(expectedPath&&entry.path!==expectedPath)throw Error('图片已改变，请重新读取状态');
+    const entry=view.entry();if(entry.external)throw Error('外部图片仅供查看');if(expectedPath&&entry.path!==expectedPath)throw Error('图片已改变，请重新读取状态');
     view.auto?.pause();view.deleting=true;
     try{
       const policy=await api.deletePolicy([entry.path]);if(active!==view||view.entry().path!==entry.path)return {cancelled:true};
@@ -65,6 +89,7 @@ const androidGallery=(()=>{
   }
   async function more(){
     const view=active;if(!view||view.deleting)return;view.auto?.pause();const entry=view.entry();
+    if(entry.external)throw Error('外部图片仅供查看');
     const items=[];
     if(typeof androidFeatures!=='undefined'&&androidFeatures.isDownloadableRemote?.(entry.path)){
       const dir=view.app.defaultDownloadDir?.();
@@ -153,6 +178,7 @@ const androidGallery=(()=>{
         probe.onerror=()=>{done();if(alive()){forget(key);fail();}};
         probe.src=url;
       };
+      if(item.external){item.read().then(show,fail);return;}
       if(!item.path.startsWith('remote://')){api.imageUrl(item).then(show,fail);return;}
       image.dataset.remoteRaster='1';
       const url=cache.get(key);
@@ -182,14 +208,15 @@ const androidGallery=(()=>{
     const fullscreenButton=icon('全屏','fullscreen',()=>controls.fullscreen());
     function paintFullscreen(on){fullscreenButton.innerHTML=ui.icon(on?'exitFullscreen':'fullscreen');fullscreenButton.setAttribute('aria-label',on?'退出全屏':'全屏');fullscreenButton.title=on?'退出全屏':'全屏';fullscreenButton.setAttribute('aria-pressed',String(!!on));panel.classList.toggle('chrome-hidden',!!on);}
     ui.onPreviewFullscreen(paintFullscreen);
-    header.append(icon('返回文件列表','back',()=>ui.closeSheet()),title,modeSwitch(app,'paged'),fullscreenButton,icon('分享图片','share',()=>images[index].path.startsWith('remote://')?ui.toast('网络图片可先保存到本机，再使用系统分享'):api.shareFile(images[index].path)));
+    header.append(icon('返回文件列表','back',()=>ui.closeSheet()),title,modeSwitch(app,'paged'),fullscreenButton);
+    if(!entry.external)header.append(icon('分享图片','share',()=>images[index].path.startsWith('remote://')?ui.toast('网络图片可先保存到本机，再使用系统分享'):api.shareFile(images[index].path)));
     const previous=icon('上一张','previous',()=>animate(-1)),next=icon('下一张','next',()=>animate(1));
     const transform=()=>{if(currentImage)currentImage.style.transform=`translate(${x}px,${y}px) scale(${zoom}) rotate(${rotation}deg)`;};
     const controls={previous:()=>animate(-1),next:()=>animate(1),zoomOut:()=>{zoom=Math.max(.25,zoom/1.4);transform();},fit:()=>{zoom=1;x=y=0;transform();},rotate:()=>{rotation=(rotation+90)%360;transform();},zoomIn:()=>{zoom=Math.min(8,zoom*1.4);transform();},fullscreen:()=>{ui.setPreviewFullscreen(!ui.isPreviewFullscreen());}};
     toolbar.append(previous,icon('缩小','zoomOut',controls.zoomOut),icon('适应','fit',controls.fit),icon('旋转','rotate',controls.rotate),icon('放大','zoomIn',controls.zoomIn),next);
     info.hidden=true;const progressBar=progress(panel,images,()=>index,at=>seekAt(at),()=>{},signal);
-    header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
-    const clearView=register({mode:'paged',signal,entry:()=>images[index],entries:images,app,controls,seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:index,zoom,rotation,fullscreen:ui.isPreviewFullscreen(),previewIndex:progressBar.preview(),loopBoundary:boundary.state()})});
+    if(!entry.external)header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
+    const clearView=register({mode:'paged',signal,entry:()=>images[index],entries:images,app,controls,refreshLabel:()=>{title.textContent=images[index].name;progressBar.update(index);},seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:index,zoom,rotation,fullscreen:ui.isPreviewFullscreen(),previewIndex:progressBar.preview(),loopBoundary:boundary.state()})});
     function seekAt(at){clearTimeout(settleTimer);settling=sliding=false;points.clear();origin=null;index=at;render();}
     function render(){
       const token=++epoch;currentImage=null;
@@ -242,5 +269,5 @@ const androidGallery=(()=>{
     ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();clearTimeout(tapTimer);clearTimeout(settleTimer);epoch++;for(const image of track.querySelectorAll('img'))image.removeAttribute('src');});
     render();
   }
-  return {open,imageLoader,mode,setMode,state,control,auto,seek,progress,modeSwitch,more,remove};
+  return {open,openReceived,imageLoader,mode,setMode,state,control,auto,seek,progress,modeSwitch,more,remove};
 })();

@@ -133,7 +133,7 @@
     // WebView may deliver an IPC reply in the next display callback. Waiting
     // for a further RAF after every reply halves scroll throughput. Let input
     // and inertia reuse that callback, keeping only one frame in flight.
-    let lastMotion=0,videoDirty=false;
+    let lastMotion=0,videoDirty=false,frameTimeout=0;
     // A fresh video frame only updates a texture. Rebuilding the presentation,
     // file rows and document layout for every decoded frame causes input lag.
     function videoFrame(key){
@@ -149,7 +149,17 @@
         if(requested)cancelAnimationFrame(requested);
         requested=-1;
         queueMicrotask(()=>flush(performance.now()));
-      }else if(!requested)requested=requestAnimationFrame(flush);
+      }else if(!requested){
+        const frame=requested=requestAnimationFrame(flush);
+        // After an Android intent, the WebView underneath the native texture
+        // can miss a vsync until the next touch. Rescue only this pending
+        // frame. Input, a normal rAF or a stopped view always wins the race.
+        if(adapter.frameTimeoutMs)frameTimeout=setTimeout(()=>{
+          if(requested!==frame)return;
+          cancelAnimationFrame(frame);
+          void flush(performance.now());
+        },adapter.frameTimeoutMs);
+      }
     }
     function invalidate(){dirty=true;if(enabled||shown)schedule();}
     function send(event){
@@ -213,6 +223,7 @@
       }
     }
     async function flush(now) {
+      if(frameTimeout){clearTimeout(frameTimeout);frameTimeout=0;}
       requested=0;if(running||stopped)return;running=true;lastMotion=performance.now();
       let snapshot,inspectRequest;
       try {

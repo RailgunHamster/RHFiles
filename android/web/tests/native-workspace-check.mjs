@@ -73,6 +73,21 @@ try{
     }};
     window.RHFilesNative={postMessage(value){
       const {command,id,args}=JSON.parse(value);
+      if(command==='shares'&&window.incoming){
+        const result=window.incoming;
+        queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
+        return;
+      }
+      if(command==='view.image'){
+        (window.imageReads??=[]).push(args.id);
+        const send=()=>this.onmessage({data:JSON.stringify({id,result:{dataUrl:png,name:'收到的照片-'+args.id+'.png'}})});
+        if(args.id===101)window.resolveSlowImage=send;else queueMicrotask(send);
+        return;
+      }
+      if(command==='shares.clear'&&args.id!=null){
+        (window.cleared??=[]).push(args.id);
+        if(window.incoming?.id===args.id)window.incoming=null;
+      }
       if(command.startsWith('pdf.')){
         const result=command==='pdf.open'?{length:pdf.length,id:'fixture'}:command==='pdf.read'?
           {offset:args.offset,data:btoa(pdf.slice(args.offset,args.offset+args.length))}:null;
@@ -378,6 +393,57 @@ try{
   checks.push('small remote bitmap accompanies its first native draw');
   await child.locator('body').evaluate(()=>ui.closeSheet());
   await until(async()=>!(await state()).panels.includes('image-gallery'),'remote photo restores folder');
+  // External read-only grants use the same production native gallery as
+  // ordinary and remote entries. Delay the first provider across a new intent.
+  const deliver=(id,view=true)=>page.evaluate(({id,view})=>{
+    window.incoming={id,view,paths:view?[]:['content://fixture/ordinary-share']};
+    window.dispatchEvent(new Event('rhfiles-incoming'));
+  },{id,view});
+  const galleryState=()=>child.locator('body').evaluate(()=>RHFilesAPI.invoke('gallery.state'));
+  await deliver(101);
+  await until(()=>page.evaluate(()=>typeof window.resolveSlowImage==='function'),'temporary preview starts reading');
+  // On resume a WebView can keep the native texture visible yet stop
+  // delivering the next rAF until the user touches it. No input or inspect()
+  // should be necessary to replace the loading screen.
+  await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('image-gallery')&&fixtureGallery.some(d=>d.Text?.[3]==='正在读取图片…')),'initial external loading frame');
+  await page.evaluate(()=>{
+    const original=window.requestAnimationFrame;
+    window.missedFrames=0;
+    window.requestAnimationFrame=function(callback){
+      if(callback.name!=='flush')return original.call(window,callback);
+      window.missedFrames++;
+      const id=original.call(window,callback);
+      cancelAnimationFrame(id);
+      return id;
+    };
+    window.restoreFrames=()=>{window.requestAnimationFrame=original;};
+  });
+  try{
+    await deliver(102);
+    await until(async()=>(await galleryState()).name==='收到的照片-102.png'&&await galleryLoaded(),'incoming image is uploaded to native gallery');
+    assert.ok(await page.evaluate(()=>window.missedFrames>0),'missing animation frame exercised');
+  }finally{
+    // The failure reporter itself inspects a native frame.
+    await page.evaluate(()=>{window.restoreFrames();window.RHWorkspace.invalidate();});
+  }
+  await page.evaluate(()=>window.resolveSlowImage());
+  await until(()=>page.evaluate(()=>window.cleared?.includes(101)&&window.incoming?.id===102),'old image release cannot erase new intent');
+  assert.equal((await galleryState()).path,'received:102');
+  assert.equal(await child.locator('#sheet-panel [aria-label="分享图片"],#sheet-panel [aria-label="图片更多选项"]').count(),0);
+  assert.equal(await child.locator('body').evaluate(async()=>{
+    try{await RHFilesAPI.invoke('gallery.delete');return false;}catch(e){return String(e.message||e).includes('仅供查看');}
+  }),true,'read-only grant cannot delete through automation');
+  await child.locator('body').evaluate(()=>RHFilesAPI.invoke('gallery.mode.set',{mode:'continuous'}));
+  await until(async()=>(await galleryState()).mode==='continuous'&&await galleryLoaded(),'continuous view keeps the temporary picture');
+  await child.locator('body').evaluate(()=>RHFilesAPI.invoke('gallery.mode.set',{mode:'paged'}));
+  await until(async()=>(await galleryState()).mode==='paged'&&await galleryLoaded(),'return to paged view preserves the image');
+  assert.deepEqual(await page.evaluate(()=>window.imageReads),[101,102]);
+  await capture('android-incoming-image');
+  await deliver(103,false);
+  await until(async()=>await child.locator('#sheet-panel .sheet-title').textContent({timeout:1500}).then(x=>x?.includes('分享文件')).catch(()=>false),'ACTION_SEND restores the copy prompt');
+  await until(()=>page.evaluate(()=>window.cleared?.includes(102)&&window.incoming?.id===103),'viewer dismissal releases only its own image');
+  await child.locator('body').evaluate(()=>ui.closeSheet());
+  await until(()=>page.evaluate(()=>window.cleared?.includes(103)&&!window.incoming),'share cancellation clears the pending delivery');
   const pictureId=await page.evaluate(()=> 'file:0:'+window.fixtureIcons['测试-1-good.png'].index);
   await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.androidTextPreview.open({name:'fixture.json',path:'rhfiles-device://fixture/docs/fixture.json'},{
     readTextPreview:async()=>({encoding:'UTF-8',text:JSON.stringify({probe:'VisibleHead',items:Array.from({length:625},(_,i)=>'Sample-'+i)},null,2)}),

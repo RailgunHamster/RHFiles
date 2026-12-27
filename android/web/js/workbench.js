@@ -146,6 +146,7 @@ const workbench=(()=>{
     window.rhfilesHandleBack=()=>{if(ui.isSheetOpen()){ui.closeSheet();return true;}if(window.RHMobileWorkspace?.back())return true;return frames[active]?.contentWindow?.rhfilesHandleBack?.()??true;};
     window.RHMobileWorkspace?.host({frames:()=>frames,screenKey:()=>screen,active:()=>active,mode:()=>mode,setActive,openLayout});
     window.addEventListener('resize',layout);
+    window.addEventListener('rhfiles-incoming',()=>broadcast('rhfiles-incoming'));
     window.addEventListener('rhfiles-storage-changed',()=>broadcast('rhfiles-storage-changed'));
       window.addEventListener('rhfiles-locations-changed',()=>broadcast('rhfiles-locations-changed'));
     window.addEventListener('rhfiles-sync-changed',()=>broadcast('rhfiles-sync-changed'));

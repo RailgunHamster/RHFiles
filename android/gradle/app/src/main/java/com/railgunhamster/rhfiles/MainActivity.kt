@@ -51,6 +51,16 @@ class MainActivity : TauriActivity() {
   internal var picker:((Any?,String?)->Unit)?=null
   internal var scanResult:((Any?,String?)->Unit)?=null
   internal var shared=JSONArray()
+  internal var deliveryId=0L
+  @Volatile internal var incomingImage:IncomingImage?=null
+  internal fun clearDelivery(id:Long):Boolean {
+    if(id!=deliveryId)return false
+    val old=incomingImage
+    incomingImage=null
+    shared=JSONArray()
+    if(old!=null)io.execute{old.cancel()}
+    return true
+  }
   internal var appWebView:WebView?=null
   internal var restoreNavigation=false
   internal val fileServerLaunchLock=Any()
@@ -97,7 +107,7 @@ class MainActivity : TauriActivity() {
     watching=true
     try{contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"),true,mediaObserver)}catch(_:Exception){}
   }
-  override fun onDestroy(){workspaceTexture.close();pdfReads.close();connectionControl.shutdown();if(watching)unregisterReceiver(storageReceiver);contentResolver.unregisterContentObserver(mediaObserver);mainHandler.removeCallbacks(changed);if(thumbnailDelegate.isInitialized())thumbnails.close();RemoteStorage.discardReadSessions();sharedConfig.close();lanDiscovery.close();io.shutdown();mediaIo.shutdown();appWebView=null;super.onDestroy()}
+  override fun onDestroy(){clearDelivery(deliveryId);workspaceTexture.close();pdfReads.close();connectionControl.shutdown();if(watching)unregisterReceiver(storageReceiver);contentResolver.unregisterContentObserver(mediaObserver);mainHandler.removeCallbacks(changed);if(thumbnailDelegate.isInitialized())thumbnails.close();RemoteStorage.discardReadSessions();sharedConfig.close();lanDiscovery.close();io.shutdown();mediaIo.shutdown();appWebView=null;super.onDestroy()}
   override fun onSaveInstanceState(outState:Bundle){outState.putBoolean("rhfilesRestoreNavigation",true);super.onSaveInstanceState(outState)}
   override fun onStart(){super.onStart();adaptiveWindow.start()}
   override fun onStop(){adaptiveWindow.stop();super.onStop()}
@@ -105,7 +115,7 @@ class MainActivity : TauriActivity() {
     super.onConfigurationChanged(newConfig)
     appWebView?.post{adaptiveWindow.publish()}
   }
-  override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);receive(intent);mainHandler.post(changed);if(intent.action=="com.railgunhamster.rhfiles.FILE_SERVER")appWebView?.post{appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-file-server-open'))",null)}}
+  override fun onNewIntent(intent:Intent) {super.onNewIntent(intent);setIntent(intent);receive(intent);if(intent.action==Intent.ACTION_VIEW||intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE)appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-incoming'))",null) else mainHandler.post(changed);if(intent.action=="com.railgunhamster.rhfiles.FILE_SERVER")appWebView?.post{appWebView?.evaluateJavascript("window.dispatchEvent(new Event('rhfiles-file-server-open'))",null)}}
   override fun onResume() {
     super.onResume()
     if(systemFullscreen) setSystemFullscreen(true)
@@ -136,11 +146,16 @@ class MainActivity : TauriActivity() {
   }
   @Suppress("DEPRECATION") private fun receive(intent:Intent?) {
     if(intent?.action !in listOf(Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE,Intent.ACTION_VIEW)) return
+    clearDelivery(deliveryId)
+    deliveryId++
+    if(intent?.action==Intent.ACTION_VIEW){
+      incomingImage=IncomingImage(deliveryId,intent)
+      return
+    }
     val uris=mutableListOf<Uri>()
     intent?.clipData?.let {c->for(i in 0 until c.itemCount.coerceAtMost(1000)) c.getItemAt(i).uri?.let{uris.add(it)}}
     intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let{uris.add(it)}
     intent?.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let{uris.addAll(it)}
-    if(intent?.action==Intent.ACTION_VIEW) intent.data?.let{uris.add(it)}
     shared=JSONArray(uris.distinct().filter{it.scheme=="content"}.take(1000).map{it.toString()})
   }
   private var systemFullscreen=false
@@ -181,7 +196,7 @@ class MainActivity : TauriActivity() {
           }}
           val uiCommands=setOf("theme","window.fullscreen","settings","tree.pick","document.pick","usage.settings","shares","shares.clear","panes.touch","config.export.pick","config.import.pick","groups.scan","qr.scan","rhvideo.open","automation.status","automation.enable","automation.ui.list","automation.ui.invoke","automation.ui.set","automation.ui.scroll","automation.back","automation.media.state","automation.media.control","automation.grid.state","automation.grid.control")
           val work={try { nativeModules.invoke(command,args,respond) } catch(e:Exception) { respond(null,e.message ?: "系统操作失败") }}
-          if(command in uiCommands||BuildConfig.RHVIDEO_QA_LOCAL_CLOCK&&command=="automation.qa.localClock") work() else if(command in setOf("groups.cancel","groups.diagnostics","text.preview.cancel","pdf.close"))connectionControl.execute(work) else if(command in setOf("media.thumbnail","media.image","app.icon"))mediaIo.execute(work) else io.execute(work)
+          if(command in uiCommands||BuildConfig.RHVIDEO_QA_LOCAL_CLOCK&&command=="automation.qa.localClock") work() else if(command in setOf("groups.cancel","groups.diagnostics","text.preview.cancel","pdf.close"))connectionControl.execute(work) else if(command in setOf("media.thumbnail","media.image","view.image","app.icon"))mediaIo.execute(work) else io.execute(work)
         }
       }
     }

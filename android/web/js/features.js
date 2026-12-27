@@ -597,12 +597,37 @@ const androidFeatures = (() => {
     app.state.selected.clear();
     app.paintSelection?.();
   }
+  let incomingRequest=0;
   async function receiveShares() {
-    if(!workbench.primary())return;
-    if(!api.featuresAvailable())return;
-    const paths=await api.native('shares');const key=JSON.stringify(paths);if(!paths.length||key===lastShare)return;lastShare=key;
-    if(await ui.confirm('接收 '+paths.length+' 个分享文件？','选择目标文件夹后点击粘贴；不会删除来源。','选择目标')){app.setClipboard('copy',paths);await app.go({screen:'folder',path:app.internalRoot?app.internalRoot():app.state.root,label:'内部存储'});}
-    await api.native('shares.clear');lastShare='';
+    if(!workbench.primary()||!api.featuresAvailable())return;
+    const request=++incomingRequest;
+    const delivery=await api.native('shares',{includeView:true});
+    if(request!==incomingRequest||!delivery)return;
+    // Older installed intent modules return the original array.
+    const paths=Array.isArray(delivery)?delivery:delivery.paths;
+    const id=delivery.id;
+    if(!delivery.view&&!paths?.length)return;
+    const key=id!=null?'delivery:'+id:JSON.stringify(paths);
+    if(key===lastShare)return;
+    lastShare=key;
+    const release=async()=>{
+      try{await api.native('shares.clear',id==null?{}:{id});}
+      finally{if(lastShare===key)lastShare='';}
+    };
+    if(delivery.view){
+      if(!androidGallery.openReceived(id,app,()=>release().catch(app.error))){
+        lastShare='';
+        ui.toast('请先完成当前操作，再打开图片');
+      }
+      return;
+    }
+    try{
+      const accepted=await ui.confirm('接收 '+paths.length+' 个分享文件？','选择目标文件夹后点击粘贴；不会删除来源。','选择目标',{danger:false,icon:'folder'});
+      if(accepted&&lastShare===key){
+        app.setClipboard('copy',paths);
+        await app.go({screen:'folder',path:app.internalRoot?app.internalRoot():app.state.root,label:'内部存储'});
+      }
+    }finally{await release();}
   }
   async function onResume({checkPermissions=true} = {}) {
     if (resumePromise) return resumePromise;
@@ -657,6 +682,7 @@ const androidFeatures = (() => {
     if(api.featuresAvailable()){pollJobs().catch(app.error);}
     window.addEventListener('rhfiles-jobs-changed',()=>{if(!document.hidden&&api.featuresAvailable())pollJobs().catch(()=>{});});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(jobTimer);else if(api.featuresAvailable())pollJobs().catch(()=>{});});
+    window.addEventListener('rhfiles-incoming',()=>receiveShares().catch(app.error));
     window.addEventListener('rhfiles-storage-changed',()=>{if(!document.hidden&&api.featuresAvailable())onResume({checkPermissions:false}).catch(app.error);});
     RHFilesUI.listen($('btn-ftp-toggle'),'click',()=>toggleFtp().catch(app.error),undefined,"android.web.js.features.init.56ed6d2140c2");
   }

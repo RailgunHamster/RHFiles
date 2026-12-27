@@ -14,7 +14,7 @@ await context.addInitScript(()=>{
   window.RHFilesNative={postMessage(message){const {id,command,args}=JSON.parse(message);model.calls.push({cmd:command,args});Promise.resolve().then(async()=>{switch(command){
     case 'capabilities':return {version:3,nativeBack:true,dualPane:true,adaptiveLayout:true,restoreNavigation:localStorage.getItem('qa-restore')==='1'};case 'theme':return true;case 'permission':return true;
     case 'window.layout':return {hinge:null};case 'roots':return [{path:root,label:'内部存储'}];case 'shares':case 'jobs':return [];case 'shares.clear':return true;
-    case 'job.start':{model.job={id:'job',state:'completed',outputs:[],completed:[],failures:[]};for(const source of args.args.sources){const parent=source.slice(0,source.lastIndexOf('/')),e=model.fs[parent].find(e=>e.path===source);assertEntry:if(e){const target=args.args.destination+'/'+e.name;model.fs[args.args.destination].push({...e,path:target});model.job.outputs.push(target);model.job.completed.push(source);if(args.op==='move')model.fs[parent]=model.fs[parent].filter(e=>e.path!==source);}}return 'job';}
+    case 'job.start':{model.job={id:'job-'+model.calls.length,op:args.op,args:args.args,state:'completed',outputs:[],completed:[],failures:[]};for(const source of args.args.sources){const parent=source.slice(0,source.lastIndexOf('/')),e=model.fs[parent].find(e=>e.path===source);assertEntry:if(e){const target=args.args.destination+'/'+e.name;model.fs[args.args.destination].push({...e,path:target});model.job.outputs.push(target);model.job.completed.push(source);if(args.op==='move')model.fs[parent]=model.fs[parent].filter(e=>e.path!==source);}}return model.job.id;}
     case 'job.status':if(model.hold)await new Promise(resolve=>model.release=resolve);return model.job;
     default:throw Error('Unmocked Native '+command);
   }}).then(result=>window.RHFilesNative.onmessage({data:JSON.stringify({id,result})}),error=>window.RHFilesNative.onmessage({data:JSON.stringify({id,error:error.message})}));}};
@@ -38,8 +38,9 @@ try{
   check(await second.locator('#home').isVisible(),'first navigation does not change second');
   await second.locator('[data-tile="downloads"]').click();
   await select(first,'notes.txt');await first.locator('#copy-to-pane').click();
-  await first.locator('#sheet .sheet-note').waitFor();check((await first.locator('#sheet').innerText()).includes('/storage/emulated/0/Download'),'copy confirmation identifies exact peer destination');
+  await first.locator('#sheet .sheet-note').waitFor();check((await first.locator('#sheet').innerText()).split('\n').includes('1 项 → 内部存储/Download'),'copy confirmation identifies exact peer destination by storage label');
   await first.locator('#sheet').getByRole('button',{name:'复制',exact:true}).click();await second.locator('[data-path$="notes.txt"]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__model.calls.filter(c=>c.cmd==='job.start').map(c=>[c.args.op,c.args.args.destination])),[['copy','/storage/emulated/0/Download']]);
   check(await first.locator('[data-path$="notes.txt"]').isVisible(),'copy preserves source, refreshes destination');
   await select(first,'other.txt');await first.locator('#move-to-pane').click();await first.locator('#sheet').getByRole('button',{name:'移动',exact:true}).click();await second.locator('[data-path$="other.txt"]').waitFor();
   check(await first.locator('[data-path$="other.txt"]').count()===0,'move removes only successful source and refreshes both panes');

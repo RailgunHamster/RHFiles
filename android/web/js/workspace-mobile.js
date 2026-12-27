@@ -543,7 +543,7 @@
       }
       return false;
     }
-    RHWorkspaceRuntime.create({pointer,motion,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot(){
+    RHWorkspaceRuntime.create({pointer,motion,frameTimeoutMs:120,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot(){
       const view=documentView(),base=snapshot();
       return view?.layers?root.RHWorkspaceDocuments.overlay(base,view):base;
     },present,suspend(){

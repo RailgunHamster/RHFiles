@@ -18,8 +18,19 @@ internal class RemoteImages(private val remote:RemoteStorage) {
       val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
       while(true){check(System.nanoTime()<deadline){"网络图片读取超时"};val n=media.stream.read(buffer);if(n<0)break;check(n>0){"网络图片读取没有进展"};count+=n;require(count<=limit){"网络图片超过 24 MB"};output.write(buffer,0,n)};output.toByteArray()
     }
+    return decode(bytes,edge)
+  }
+
+  internal fun decode(bytes:ByteArray,edge:Int,keepOriginal:Boolean=false):JSONObject {
     val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
     require(bounds.outWidth>0&&bounds.outHeight>0&&bounds.outWidth.toLong()*bounds.outHeight<=200_000_000){"设备无法解码此图片"}
+    // Keep original detail and animation for small pictures from a content provider.
+    val mime=bounds.outMimeType
+    if(keepOriginal && bytes.size<=4*1024*1024 && bounds.outWidth.toLong()*bounds.outHeight<=12_000_000 &&
+      mime in setOf("image/jpeg","image/png","image/gif","image/webp")){
+      return JSONObject().put("dataUrl","data:"+mime+";base64,"+Base64.encodeToString(bytes,Base64.NO_WRAP))
+        .put("width",bounds.outWidth).put("height",bounds.outHeight)
+    }
     val options=BitmapFactory.Options().apply{inSampleSize=1}
     while(bounds.outWidth/options.inSampleSize>edge*2||bounds.outHeight/options.inSampleSize>edge*2)options.inSampleSize*=2
     val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)?:error("设备无法解码此图片")
