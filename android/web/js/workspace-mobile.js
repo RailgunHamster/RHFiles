@@ -75,6 +75,16 @@
       const epoch='m-'+instance+'-'+i+'-'+stamp+'-'+activeRoute.screen+'-'+key+'-'+state.view;
       const current=()=>scene===stamp&&state.route===activeRoute&&key===toolKey();
       const attach=(label,el)=>bind('phone:'+i+':'+label,el);
+      // The native surface covers the DOM task button. Forward its display
+      // fields and click target, never the backend job or its source paths.
+      const chip=$('native-task-chip');
+      let task=null;
+      if(visible(chip)){
+        const bar=chip.querySelector('progress');
+        task={id:attach('native-task-chip',chip),title:text(chip.querySelector('.native-task-title')),
+          sub:text(chip.querySelector('.native-task-meta')),aux:text(chip.querySelector('.native-task-queue')),
+          progress:bar?.hasAttribute('value')?bar.position:null};
+      }
       for(const key of ['sel-close','sel-all','btn-search','btn-up','btn-overflow','btn-home','drawer-more'])attach(key,$(key));
       attach('paste',$('btn-paste'));attach('cancel-paste',$('btn-cancel-paste'));
       attach('path',()=>app.promptDeviceWindowsPath());
@@ -212,7 +222,7 @@
       }
       const targets=[...state.selected];
       const sameSelection=()=>targets.length===state.selected.size&&targets.every(path=>state.selected.has(path));
-      return {model,rail,selected,action,image,ownsImage:id=>thumbTargets.has(id),current,sameSelection,rows:(start,end)=>listing.slice(start,end).map((v,n)=>row(v,start+n)),save(offset){if(current())saved=offset;}};
+      return {model,rail,selected,task,action,image,ownsImage:id=>thumbTargets.has(id),current,sameSelection,rows:(start,end)=>listing.slice(start,end).map((v,n)=>row(v,start+n)),save(offset){if(current())saved=offset;}};
     }
     function ready(){
       app.renderDrawer();
@@ -232,7 +242,7 @@
       if(root!==parent())api()?.observe(document.body);
       invalidate();
     }
-    root.rhfilesWorkspacePane={snapshot,blocked,list,ready,offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
+    root.rhfilesWorkspacePane={snapshot,blocked,list,ready,nativeActive:()=>!!api()?.active(),offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
     if(!workbench.child())host({frames:()=>[],mode:()=> 'single',active:()=>0,setActive:()=>{}});
   }
   // Estimate velocity from the last part of the actual gesture, before the
@@ -443,7 +453,8 @@
       const sheet=modal(document)||modal(doc)||modal(frames[1-active]?.win.document||doc);
       const model={phone:true,labels,sidebarWidth:Math.max(...batch.map(p=>p.rail||0)),language:'zh-CN',active,rows:controller.mode()==='rows',
         dark:doc.documentElement.dataset.theme==='dark',palette:palette(doc.body,true),
-        panes:panes.map(p=>p.model),overlay:menu(sheet,bind),notice:text(doc.querySelector('#toast:not([hidden])'))};
+        panes:panes.map(p=>p.model),tools:panes.map(p=>p.task).filter(Boolean),
+        overlay:menu(sheet,bind),notice:text(doc.querySelector('#toast:not([hidden])'))};
       return {model,selections:batch.map(p=>p.selected),rows:(i,from,to)=>batch[i].rows(from,to),
         image(key){
           if(key.startsWith('glyph:')){

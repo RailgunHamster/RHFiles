@@ -7,6 +7,77 @@ fn icon_button(s: &mut Scene, b: Bounds, i: usize, id: &str, icon: &str) {
     s.hit(b, format!("phone:{i}:{id}"), 10.);
     s.icon(b.square(24.), icon, "muted")
 }
+// A live job uses the existing command schema, so an installed host can
+// receive the mobile layout and its matching bridge as a Cordis update.
+fn task_card(s: &mut Scene, area: Bounds, task: &Command) -> f32 {
+    let compact = area.h < 165. || area.w < 255.;
+    let height = (if compact { 50_f32 } else { 72. }).min(area.h);
+    let top = area.bottom() - height;
+    let card = rect(area.x + 8., top + 3., area.w - 16., height - 6.);
+    s.hit(card, &task.id, 10.);
+    s.round(card, 12., "card", "border");
+    let end = card.w - 28.;
+    let line = if compact { card.h - 9. } else { 25. };
+    let title_y = if compact { 2. } else { 5. };
+    let compact_label = if compact && task.aux.is_empty() {
+        task.progress
+            .map(|n| format!("{}%", (n.clamp(0., 1.) * 100.).floor() as u32))
+    } else {
+        None
+    };
+    let label = compact_label.as_deref().unwrap_or(&task.aux);
+    let badge = if label.is_empty() { 0. } else { 62. };
+    let start = if compact { 10. } else { 37. };
+    if !compact {
+        s.icon(
+            card.inner(10., title_y, 20., line).square(19.),
+            "tasks",
+            "accent",
+        );
+    }
+    s.text(
+        card.inner(start, title_y, end - start - badge, line),
+        &task.title,
+        13.,
+        "text",
+        -1,
+        true,
+    );
+    if badge > 0. {
+        let b = card.inner(
+            end - badge + 2.,
+            title_y + (line - 20.) / 2.,
+            badge - 4.,
+            20.,
+        );
+        s.round(b, 10., "selected", "");
+        s.center(b, label, 11., "accent");
+    }
+    s.icon(
+        card.inner(end, title_y, 22., line).square(14.),
+        "forward",
+        "muted",
+    );
+    if !compact {
+        s.left(
+            card.inner(12., 30., card.w - 24., 20.),
+            &task.sub,
+            12.,
+            "muted",
+        );
+    }
+    if let Some(value) = task.progress {
+        let track = card.inner(12., card.h - 10., card.w - 24., 4.);
+        s.round(track, 2., "border", "");
+        s.round(
+            track.inner(0., 0., track.w * value.clamp(0., 1.), track.h),
+            2.,
+            "accent",
+            "",
+        );
+    }
+    top
+}
 fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model) {
     let rail = m.labels.contains_key(&format!("rail-{i}"));
     let button_icon = |s: &mut Scene, b: Bounds, i: usize, id: &str, icon: &str| {
@@ -88,8 +159,13 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model) {
             "kebab",
         );
     }
+    let task_id = format!("phone:{i}:native-task-chip");
+    let task = m.tools.iter().find(|cmd| cmd.id == task_id);
     if p.tool.is_some() {
-        s.slot("tool", i, rect(b.x, y, b.w, b.bottom() - y));
+        let bottom = task.map_or(b.bottom(), |cmd| {
+            task_card(s, rect(b.x, y, b.w, b.bottom() - y), cmd)
+        });
+        s.slot("tool", i, rect(b.x, y, b.w, bottom - y));
         return;
     }
     if !p.home {
@@ -252,7 +328,9 @@ fn body(s: &mut Scene, b: Bounds, p: &Pane, i: usize, m: &Model) {
             "close",
         );
     }
-    if !p.status.is_empty() && !p.home {
+    if let Some(cmd) = task {
+        bottom = task_card(s, rect(b.x, y, b.w, bottom - y), cmd);
+    } else if !p.status.is_empty() && !p.home {
         bottom -= 26.;
         let status = rect(b.x, bottom, b.w, 26.);
         s.fill(status, "card");
@@ -318,6 +396,59 @@ pub fn layout(req: &Request) -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn task_chip_uses_only_the_space_between_content_and_actions() {
+        let id = "phone:0:native-task-chip";
+        for (w, h) in [(390., 844.), (320., 380.), (211., 560.)] {
+            for home in [true, false] {
+                let mut r = Request::default();
+                r.slot.rect = rect(0., 0., w, h);
+                r.model.phone = true;
+                r.model.panes = vec![Pane {
+                    home,
+                    paste: "已复制".into(),
+                    commands: vec![Command::new("delete", "删除", "trash")],
+                    ..Default::default()
+                }];
+                let slot = |s: &Scene| {
+                    s.slots
+                        .iter()
+                        .find(|x| x.kind == if home { "home" } else { "files" })
+                        .unwrap()
+                        .rect
+                };
+                let before = layout(&r);
+                r.model.tools.push(Command {
+                    id: id.into(),
+                    title: "正在复制".into(),
+                    sub: "2/5 项".into(),
+                    aux: "排队 +1".into(),
+                    progress: Some(0.4),
+                    ..Default::default()
+                });
+                let s = layout(&r);
+                let hit = |name: &str| {
+                    s.draw
+                        .iter()
+                        .find_map(|op| match op {
+                            Paint::Hit(b, n, _) if n == name => Some(*b),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let task = hit(id);
+                assert!(task.h >= 44. && task.x >= 0. && task.right() <= w);
+                assert!(slot(&s).h > 0. && slot(&s).bottom() <= task.y);
+                assert!(task.bottom() <= hit("phone:0:cancel-paste").y);
+                assert!(task.bottom() <= hit("delete").y);
+                assert!(slot(&before).h > slot(&s).h);
+                assert!(!before
+                    .draw
+                    .iter()
+                    .any(|op| matches!(op, Paint::Hit(_,n,_) if n==id)));
+            }
+        }
+    }
     #[test]
     fn short_breadcrumb_keeps_root_and_leaf_tappable() {
         for w in [320., 360., 411.43, 560.] {

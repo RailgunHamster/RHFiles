@@ -23,6 +23,7 @@ try{
     const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+XfJytAAAAABJRU5ErkJggg==';
     window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
       if(cmd==='workspace_frame'){
+        if(args.frame.model)window.fixtureTasks=args.frame.model.tools||[];
         if(args.frame.model?.notice)(window.fixtureNotices??=[]).push(args.frame.model.notice);
         const text=args.frame.pages.flatMap(p=>p.items).find(row=>row.name==='测试-0.txt');
         if(text)window.fixtureTextIcon=[text.icon,text.thumb];
@@ -51,7 +52,8 @@ try{
     }};
     window.RHFilesNative={postMessage(value){
       const {command,id}=JSON.parse(value);
-      const result=({capabilities:{dualPane:true,version:1,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false})[command]??null;
+      const result=({capabilities:{dualPane:true,version:2,nativeBack:true,configBackup:true,configSync:true},'sync.status':{state:'idle',config:{}},permission:true,'groups.state':{groups:[],defaultDeviceName:'Test'},'window.layout':{},'fileServer.requested':false,
+        shares:[],'connection.retired':[],roots:[{label:'内部存储',path:root,totalBytes:128*2**30,freeBytes:64*2**30}],jobs:window.fixtureJobs||[]})[command]??null;
       queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,result})}));
     }};
   });
@@ -249,6 +251,43 @@ try{
   checks.push('stable native icons, successful thumbnails only');
   await capture('folder');
   await checkNavigation('path navigation');
+  const jobs=async list=>page.evaluate(entries=>{
+    window.fixtureJobs=entries;
+    for(const frame of document.querySelectorAll('#workbench iframe'))
+      frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('rhfiles-jobs-changed'));
+  },list);
+  const taskId='phone:0:native-task-chip';
+  const copy={id:'q1',op:'copy',state:'running',args:{destination:'/storage/emulated/0/Download'},done:2,files:5,bytes:400,total:1000,current:'示例.txt',started:1};
+  const trash={id:'q2',op:'trash',state:'queued',args:{},done:0,files:12,total:0,bytes:0,current:'',started:2};
+  const runningTasks=async()=>page.evaluate(()=>window.fixtureTasks||[]);
+  await jobs([trash,copy]);
+  await until(async()=>!!await hit(taskId),'native queue card while browsing files');
+  const [task]=await runningTasks();
+  assert.match(task.title,/复制.*Download/);
+  assert.equal(task.aux,'排队 +1');
+  assert.match(task.sub,/40%/);
+  assert.equal(task.progress,.4);
+  assert.ok((await state()).active);
+  await capture('queue-copy');
+  await tap(taskId);
+  await until(async()=>await child.locator('#tool-extra .task-card').count()===2,'open tasks by tapping the native card');
+  const details=child.locator('#tool-extra .task-card');
+  assert.match(await details.first().innerText(),/复制.*进行中[\s\S]*40%/);
+  assert.match(await details.last().innerText(),/移入回收站.*排队/);
+  await page.evaluate(()=>window.rhfilesHandleBack());
+  await until(async()=>!!await hit(taskId),'return to folder while copying');
+  await jobs([{...trash,state:'paused',done:3},{...copy,state:'completed',done:5,bytes:1000}]);
+  await until(async()=> (await runningTasks())[0]?.progress===.25,'queue advances to item-based delete progress');
+  assert.match((await runningTasks())[0].title,/暂停.*回收站/);
+  await tap('phone:0:btn-home');
+  await until(async()=>!!await hit('phone:0:tile-storage-0')&&!!await hit(taskId),'task card follows navigation home');
+  await jobs([{...trash,state:'running',done:6}]);
+  await until(async()=> (await runningTasks())[0]?.progress===.5,'deletion progress on home');
+  await capture('queue-trash');
+  await jobs([{...trash,state:'completed',done:12}]);
+  await until(async()=>!(await hit(taskId)),'no task card after completion');
+  await tap('phone:0:tile-storage-0');
+  await until(async()=>!!await hit('file:0:2'),'return to file list after tasks');
   await tap('rowmenu:0:2');
   await until(async()=>!!(await hit('choice:0')),'item menu');
   await capture('choices');

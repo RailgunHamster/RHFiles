@@ -258,6 +258,9 @@ object FileTasks {
       val temporary=copyTree(source,parent,".rhfiles-part-${j.id}-${UUID.randomUUID()}",depth)
       return try{storage.rename(temporary,name)}catch(error:Exception){cleanup(temporary);throw error}
     }
+    // Local trash renames each selected entry on its own volume. Count roots,
+    // not their descendants, and only advance once the trash record is safe.
+    if(j.op=="trash")j.files=sources.size.toLong()
     if(j.op in listOf("copy","move","delete","zip")) {
       for(p in sources) try {measure(p)} catch(e:Exception) {j.failures.add(p to (e.message ?: "扫描失败"))}
       require(j.files>0 || sources.isNotEmpty()) { "未选择文件" }
@@ -279,7 +282,7 @@ object FileTasks {
       j.current=source
       try {
         when(j.op) {
-          "trash" -> Trash.put(context,storage.local(source))
+          "trash" -> {Trash.put(context,storage.local(source));j.done++}
           "delete" -> erase(source)
           else -> {
             val e=storage.stat(source)

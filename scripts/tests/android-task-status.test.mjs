@@ -18,7 +18,7 @@ function fixture(jobs){
   const calls=[],ctx=vm.createContext({
     api:{tasksAvailable:()=>false,featuresAvailable:()=>true,native:async command=>{calls.push(command);return structuredClone(jobs);},indexStatus:async()=>({indexing:true})},
     app:{state:{route:{screen:'home'}}},lastJobs:[],active:j=>['queued','scanning','running','paused'].includes(j.state),
-    names:{copy:'复制',move:'移动'},states:{running:'进行中',queued:'排队',scanning:'计算大小',paused:'已暂停'},
+    names:{copy:'复制',move:'移动',trash:'移入回收站',delete:'永久删除'},states:{running:'进行中',queued:'排队',scanning:'计算大小',paused:'已暂停'},
     fmt:{size:()=>'',displayPath:p=>p,displayPathText:p=>p},ui:{el:makeNode,toast:()=>{}},
     document:{createElement:tag=>makeNode(tag)},
     $:()=>chip,refreshedJobs:new Set(),trackedJobs:new Map(),jobsSeeded:false,pollPromise:null,pollAgain:false,
@@ -27,6 +27,19 @@ function fixture(jobs){
   vm.runInContext(source.slice(paintChipFn.start,paintChipFn.end)+'\n'+source.slice(fn.start,fn.end),ctx);
   return {chip,calls,poll:()=>vm.runInContext('pollJobs()',ctx)};
 }
+test('the live card follows the worker before the newest queued item, including zero progress deletes',async()=>{
+  const jobs=[{id:'later',state:'queued',op:'copy',started:3},
+    {id:'now',state:'running',op:'trash',started:2,files:5,done:0,total:0}];
+  const f=fixture(jobs);await f.poll();
+  assert.match(f.chip.attributes['aria-label'],/移入回收站.*0\/5 项 \(0%\).*共 2 个/);
+  assert.equal(f.chip.children.at(-1).value,0);
+  jobs[1].done=3;await f.poll();
+  assert.match(f.chip.attributes['aria-label'],/60%/);
+  jobs[1].state='completed';await f.poll();
+  assert.match(f.chip.attributes['aria-label'],/排队中.*复制/);
+  assert.equal(f.chip.children.at(-1).value,undefined);
+  jobs[0].state='completed';await f.poll();assert.equal(f.chip.hidden,true);
+});
 test('completed file tasks never leave a needs-attention banner',async()=>{
   const f=fixture([{id:'done',state:'completed',failures:[],files:0,done:0}]);
   await f.poll();await f.poll();assert.equal(f.chip.hidden,true);

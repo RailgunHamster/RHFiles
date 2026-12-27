@@ -11,7 +11,7 @@ const androidFeatures = (() => {
   const states = {queued:'排队',scanning:'计算大小',running:'进行中',paused:'已暂停',completed:'完成',failed:'失败',canceled:'已取消',interrupted:'上次运行中断'};
   const destinations = [
     ['remote','网络位置','network','SMB / FTP / WebDAV'], ['providers','外置存储与网盘','external','系统授权与文件提供者'],
-    ['apps','应用管理','apps','启动、卸载与备份'], ['tasks','文件任务','tasks','进度、失败与重试'], ['trash','回收站','trash','恢复本机文件'],
+    ['apps','应用管理','apps','启动、卸载与备份'], ['tasks','文件任务','tasks','队列、进度与记录'], ['trash','回收站','trash','恢复本机文件'],
   ];
   const button = (label, fn, cls = '') => {
     const symbol=({'添加网络位置':'network','授权文件夹 / 外置存储':'external','从系统网盘导入文件':'download','重新发现':'refresh','停止发现':'close','授权应用占用统计':'chart'})[label];
@@ -49,9 +49,16 @@ const androidFeatures = (() => {
   function paintTaskChip(running) {
     const chip = $('native-task-chip');
     if (!chip) return;
-    chip.hidden = !running.length;
-    if (!running.length) { chip.replaceChildren(); return; }
-    const activeJob = running.find(j => ['running', 'scanning', 'paused'].includes(j.state))
+    if (!running.length) {
+      if (!chip.hidden) {
+        chip.hidden = true;
+        chip.replaceChildren();
+        chip.removeAttribute?.('aria-label');
+      }
+      return;
+    }
+    if (chip.hidden) chip.hidden = false;
+    const activeJob = running.find(j => ['running', 'scanning'].includes(j.state))
       || running.slice().sort((a, b) => (a.started || 0) - (b.started || 0))[0];
     const opName = (activeJob.op === 'delete' && activeJob.args?.permanent === false)
       ? '移入回收站'
@@ -68,9 +75,12 @@ const androidFeatures = (() => {
     head.append(ui.el('span', 'native-task-title', titleText));
     if (running.length > 1) head.append(ui.el('span', 'native-task-queue', '排队 +' + (running.length - 1)));
     let metaText = states[activeJob.state] || '';
-    if (activeJob.op === 'batch-rename' || (activeJob.total <= 0 && activeJob.files > 0)) {
-      metaText = `${activeJob.done || 0}/${activeJob.files} 项`;
-    } else if (activeJob.total > 0) {
+    const measured = activeJob.state === 'running' || activeJob.state === 'paused';
+    const byItem = activeJob.op === 'batch-rename' || !activeJob.total;
+    if (measured && byItem && activeJob.files > 0) {
+      const pct = Math.min(100, Math.floor((activeJob.done || 0) * 100 / activeJob.files));
+      metaText = `${activeJob.done || 0}/${activeJob.files} 项 (${pct}%)`;
+    } else if (measured && activeJob.total > 0) {
       const pct = Math.min(100, Math.floor((activeJob.bytes || 0) * 100 / activeJob.total));
       metaText = `${fmt.size(activeJob.bytes || 0)} / ${fmt.size(activeJob.total)} (${pct}%)` + (activeJob.files > 0 ? ` · ${activeJob.done || 0}/${activeJob.files} 项` : '');
     } else if ((activeJob.bytes || 0) > 0) {
@@ -78,15 +88,12 @@ const androidFeatures = (() => {
     }
     const progress = document.createElement('progress');
     progress.className = 'native-task-progress';
-    if (activeJob.op === 'batch-rename') {
-      progress.max = Math.max(1, activeJob.files || 1);
+    if (measured && byItem && activeJob.files > 0) {
+      progress.max = activeJob.files;
       progress.value = activeJob.done || 0;
-    } else if (activeJob.total > 0) {
+    } else if (measured && activeJob.total > 0) {
       progress.max = Math.max(activeJob.total, activeJob.bytes || 0, 1);
       progress.value = activeJob.bytes || 0;
-    } else if ((activeJob.files || 0) > 0 && (activeJob.done || 0) > 0) {
-      progress.max = Math.max(1, activeJob.files);
-      progress.value = activeJob.done;
     }
     chip.replaceChildren(head, ui.el('span', 'native-task-meta', metaText), progress);
     chip.setAttribute('aria-label', titleText + '，' + metaText + (running.length > 1 ? '，共 ' + running.length + ' 个任务' : ''));
@@ -95,12 +102,15 @@ const androidFeatures = (() => {
     const id = await api.native('job.start', { op, args });
     const count = Array.isArray(args?.sources) ? args.sources.length : Array.isArray(args?.changes) ? args.changes.length : Array.isArray(args?.ids) ? args.ids.length : 1;
     trackedJobs.set(id, { op, label: options.label || names[op] || op, count });
-    trackTransfer({ id, op, args, state: 'queued', bytes: 0, total: 0, done: 0, files: count, current: '', started: Date.now(), completed: [], outputs: [], failures: [] });
+    if(!lastJobs.some(job=>job.id===id))lastJobs.push({id,op,args,state:'queued',files:count,started:Date.now()});
+    paintTaskChip(lastJobs.filter(active));
     const queuedAhead = lastJobs.filter(j => active(j) && j.id !== id).length;
     const defaultToast = queuedAhead > 0
       ? `已加入文件任务队列（前方 ${queuedAhead} 个任务）`
       : '已加入文件任务' + (options.label ? '：' + options.label : '');
-    ui.toast(options.toast || defaultToast);
+    // The native progress card already acknowledges the enqueue. A second
+    // toast at the same screen position would cover the card and its controls.
+    if(options.toast || !window.rhfilesWorkspacePane?.nativeActive?.())ui.toast(options.toast || defaultToast);
     app.paneHost?.()?.notifyJobs?.(window);
     await pollJobs();
     return id;
@@ -147,7 +157,7 @@ const androidFeatures = (() => {
           if (mutated) changedFiles.push(j);
           if (tracked && j.op !== 'cache-open') {
             const opName = (j.op === 'delete' && j.args?.permanent === false) ? '移入回收站' : (names[j.op] || j.op);
-            if (j.state === 'completed') {
+            if (j.state === 'completed' && !running.length) {
               const doneCount = j.outputs?.length || j.completed?.length || j.done || 0;
               ui.toast('已完成' + opName + (doneCount ? ' ' + doneCount + ' 项' : ''));
             } else if (j.state === 'failed') {
@@ -204,14 +214,27 @@ const androidFeatures = (() => {
     const scroll=node.parentElement.scrollTop;node.replaceChildren(ui.el('h2','','文件任务'));
     notice(node,'关闭页面不会中断正在运行的任务。失败和中断只保留结果与原因，不重试旧请求；再次操作请重新选择当前文件。');
     if(!lastJobs.length)notice(node,'暂无任务');
-    for(const j of lastJobs.slice(0,100)) {
+    // The native history is newest first, but the worker runs oldest first.
+    // Never let the history limit push a pending job off the page.
+    const pending=lastJobs.filter(active).sort((a,b)=>a.started-b.started);
+    for(const j of [...pending,...lastJobs.filter(j=>!active(j)).slice(0,Math.max(0,100-pending.length))]) {
       const card=ui.el('article','task-card');card.append(ui.el('strong','',(j.op==='delete'&&j.args?.permanent===false?'移入目标电脑回收站':names[j.op]||j.op)+' · '+states[j.state]));
       const seconds=Math.max(1,((j.finished || Date.now())-j.started)/1000);
-      const progressLabel=j.op==='batch-rename' ? j.done+'/'+j.files+' 项' : fmt.size(j.bytes)+(j.total?' / '+fmt.size(j.total):'')+' · '+(j.state==='paused'?'已暂停':fmt.size(j.bytes/seconds)+'/s（平均）')+' · '+j.done+'/'+j.files+' 项';
+      const progress=document.createElement('progress');
+      const measured=!['queued','scanning'].includes(j.state);
+      const byItem=j.op==='batch-rename'||!j.total;
+      const amount=(byItem?j.done:j.bytes)||0, total=(byItem?j.files:j.total)||0;
+      const items=(j.done||0)+'/'+(j.files||0)+' 项';
+      let progressLabel=states[j.state];
+      if(measured && total>0) {
+        progress.max=Math.max(total,amount);
+        progress.value=amount;
+        const pct=' ('+Math.floor(amount*100/progress.max)+'%)';
+        progressLabel=byItem?items+pct:fmt.size(amount)+' / '+fmt.size(total)+pct+(j.files?' · '+items:'');
+      } else if(measured && j.bytes)progressLabel=fmt.size(j.bytes);
+      if(j.state==='running' && j.bytes>0)progressLabel+=' · '+fmt.size(Math.round(j.bytes/seconds))+'/s（平均）';
+      if(!active(j) && !total){progress.max=1;progress.value=j.state==='completed'?1:0;}
       card.append(ui.el('p','muted',fmt.displayPathText(j.current)),ui.el('p','',progressLabel));
-      const progress=document.createElement('progress');progress.max=Math.max(j.total,j.bytes,1);
-      if(j.op==='batch-rename'){progress.max=Math.max(1,j.files);progress.value=j.done;}
-      else if(j.total>0)progress.value=j.bytes;else if(!active(j))progress.value=j.state==='completed'?1:0;
       card.append(progress);
       if(j.message)notice(card,fmt.displayPathText(j.message));
       for(const failure of j.failures || [])notice(card,fmt.displayPath(failure.path)+'\n'+fmt.displayPathText(failure.message));
