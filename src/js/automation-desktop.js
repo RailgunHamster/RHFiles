@@ -10,7 +10,7 @@
   const register=(name,params,handler,risk='ui',description=name)=>api.register(name,handler,{params,risk,description});
   register('modules.list',object(),async()=>({abi:1,native:await call('module_catalog',{}),ui:api.moduleCatalog()}),'read');
   if(typeof componentUpdates!=='undefined')componentUpdates.register(api,call,()=>({source:getUpdateSource(),proxy:getUpdateProxy()}),()=>_lang,
-    async()=>(await updateReadiness(false)).ready,()=>saveTabState());
+    async()=>(await updateReadiness(false)).ready,()=>desktopWorkspaceNavigation.saveForUpdate());
   register('plugins.list',object(),async()=>[...await call('plugin_catalog',{}),...(await call('component_status',{})).plugins,...api.windowPlugins()],'read','List runtime plugin states in this application and window');
   register('plugins.setEnabled',object({id:string,enabled:boolean},['id','enabled']),async p=>{
     const info=await call('set_plugin_enabled',{id:p.id,enabled:p.enabled});

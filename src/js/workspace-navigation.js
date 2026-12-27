@@ -87,10 +87,38 @@ const desktopWorkspaceNavigation=(()=>{
     }
     return '';
   }
+  // Carry the split through this window's Cordis reload only. Do not infer
+  // visibility from saved right tabs: a closed pane retains its tabs too.
+  const splitKey='rhfiles.cordis.split';
+  function saveForUpdate(){
+    saveTabState();
+    try{
+      sessionStorage.removeItem(splitKey);
+      if(G.dualOn)sessionStorage.setItem(splitKey,JSON.stringify({
+        window:G.windowLabel,left:G.activeTab,right:G.activeRpTab,focus:G.lastActivePane
+      }));
+    }catch{ /* Disabled session storage must not block the update. */ }
+  }
+  function restoreSplit(){
+    let saved;
+    try{
+      const data=sessionStorage.getItem(splitKey);
+      if(!data)return;
+      sessionStorage.removeItem(splitKey);
+      if(!new URL(location.href).searchParams.has('rhfiles-revision'))return;
+      saved=JSON.parse(data);
+    }catch{return;}
+    if(!G.rpInitialized||!saved||saved.window!==G.windowLabel||
+       saved.left!==G.activeTab||saved.right!==G.activeRpTab)return;
+    G.lastActivePane=saved.focus==='right'?'right':'left';
+    if(!G.dualOn)toggleDualPane(true);
+    else updatePaneFocusUI();
+  }
   function install(){
+    restoreSplit();
     for(const event of ['blur','resize'])RHFilesUI.listen(window,event,reset,undefined,'workspace.navigation.'+event);
     for(const event of ['wheel','keydown','pointerdown','dragstart'])RHFilesUI.listen(document,event,clear,{capture:true},'workspace.navigation.'+event);
   }
-  return {pointer,layout,layer,clear,reset,preview,menu,install,
+  return {pointer,layout,layer,clear,reset,preview,menu,install,saveForUpdate,
     active:()=>!!(_bcMenu||hover)};
 })();
