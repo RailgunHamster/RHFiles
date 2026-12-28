@@ -135,6 +135,12 @@ pub(crate) fn load_faces() -> TextShapingEngine {
         let data = &embedded.font_data[name];
         let _ = engine.add_font_bytes_styled(name, data.font.to_vec(), data.index, UI, 400, true);
     }
+    // Shared platform fallback discovery runs after the preset faces and
+    // de-duplicates anything already installed above.
+    engine.install_platform_fallbacks();
+    if let Err(err) = engine.install_configured_fonts() {
+        eprintln!("RHFiles font pack: {err}");
+    }
     engine
 }
 
@@ -152,6 +158,7 @@ struct Slot {
     uv: Rect,
     origin: egui::Vec2,
     size: egui::Vec2,
+    color: bool,
 }
 
 struct Page {
@@ -161,13 +168,26 @@ struct Page {
     y: usize,
     row: usize,
     dirty: std::ops::Range<usize>,
+    color: bool,
+    options: TextureOptions,
 }
 impl Page {
-    fn new(p: &Painter) -> Self {
+    fn new(p: &Painter, color: bool) -> Self {
         let image = ColorImage::new([SIDE, SIDE], Color32::TRANSPARENT);
-        let tex = p
-            .ctx()
-            .load_texture("rh_text coverage", image.clone(), TextureOptions::NEAREST);
+        let options = if color {
+            TextureOptions::LINEAR
+        } else {
+            TextureOptions::NEAREST
+        };
+        let tex = p.ctx().load_texture(
+            if color {
+                "rh_text color"
+            } else {
+                "rh_text coverage"
+            },
+            image.clone(),
+            options,
+        );
         Self {
             tex,
             image,
@@ -175,6 +195,8 @@ impl Page {
             y: 1,
             row: 0,
             dirty: SIDE..SIDE,
+            color,
+            options,
         }
     }
     fn reserve(&mut self, w: usize, h: usize) -> Option<[usize; 2]> {
@@ -205,8 +227,7 @@ impl Page {
             size: [SIDE, rows.len()],
             pixels: self.image.pixels[rows.start * SIDE..rows.end * SIDE].to_vec(),
         };
-        self.tex
-            .set_partial([0, rows.start], image, TextureOptions::NEAREST);
+        self.tex.set_partial([0, rows.start], image, self.options);
     }
 }
 
@@ -285,10 +306,65 @@ impl Text {
         self.slots.insert(key, slot);
         slot
     }
+    fn place(&mut self, p: &Painter, w: usize, h: usize, color: bool) -> Option<[usize; 3]> {
+        if let Some(index) = self.pages.iter().rposition(|page| page.color == color) {
+            if let Some([x, y]) = self.pages[index].reserve(w, h) {
+                return Some([index, x, y]);
+            }
+        }
+        let mut page = Page::new(p, color);
+        let [x, y] = page.reserve(w, h)?;
+        self.pages.push(page);
+        Some([self.pages.len() - 1, x, y])
+    }
     fn allocate(&mut self, p: &Painter, key: Key) -> Option<Slot> {
+        let px = key.ppem64 as f32 / 64.;
+        if let Some(glyph) = self
+            .fonts
+            .rasterize_color_rgba(key.face, key.glyph, px, key.weight)
+        {
+            let (w, h) = (glyph.width as usize, glyph.height as usize);
+            if w + 2 <= SIDE
+                && h + 2 <= SIDE
+                && glyph.rgba.len() == w * h * 4
+                && glyph.rgba.chunks_exact(4).any(|p| p[3] > 0)
+            {
+                if let Some([index, x, y]) = self.place(p, w, h, true) {
+                    let page = &mut self.pages[index];
+                    for (j, line) in glyph.rgba.chunks_exact(w * 4).enumerate() {
+                        let start = (y + j) * SIDE + x;
+                        for (out, src) in page.image.pixels[start..start + w]
+                            .iter_mut()
+                            .zip(line.chunks_exact(4))
+                        {
+                            // egui-wgpu multiplies the gamma-encoded texture RGB by the
+                            // vertex color, so premultiply the straight sRGB color by
+                            // alpha in that same gamma space.
+                            let a = src[3] as u32;
+                            let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+                            *out = Color32::from_rgba_premultiplied(
+                                pm(src[0]),
+                                pm(src[1]),
+                                pm(src[2]),
+                                src[3],
+                            );
+                        }
+                    }
+                    let uv =
+                        |x: usize, y: usize| pos2(x as f32 / SIDE as f32, y as f32 / SIDE as f32);
+                    return Some(Slot {
+                        page: index,
+                        uv: Rect::from_min_max(uv(x, y), uv(x + w, y + h)),
+                        origin: vec2(glyph.left_px as f32, -(glyph.top_px as f32)),
+                        size: vec2(w as f32, h as f32),
+                        color: true,
+                    });
+                }
+            }
+        }
         let bitmap = self
             .fonts
-            .rasterize_hinted_coverage_r8(key.face, key.glyph, key.ppem64 as f32 / 64., key.weight)
+            .rasterize_hinted_coverage_r8(key.face, key.glyph, px, key.weight)
             .ok()?;
         let (w, h) = (bitmap.width as usize, bitmap.height as usize);
         if w + 2 > SIDE
@@ -298,16 +374,7 @@ impl Text {
         {
             return None;
         }
-        let at = self.pages.last_mut().and_then(|page| page.reserve(w, h));
-        let [x, y] = if let Some(at) = at {
-            at
-        } else {
-            let mut page = Page::new(p);
-            let at = page.reserve(w, h)?;
-            self.pages.push(page);
-            at
-        };
-        let index = self.pages.len() - 1;
+        let [index, x, y] = self.place(p, w, h, false)?;
         let page = &mut self.pages[index];
         for (j, line) in bitmap.alpha_r8.chunks_exact(w).enumerate() {
             let start = (y + j) * SIDE + x;
@@ -324,6 +391,7 @@ impl Text {
             uv: Rect::from_min_max(uv(x, y), uv(x + w, y + h)),
             origin: vec2(bitmap.left_px as f32, -(bitmap.top_px as f32)),
             size: vec2(w as f32, h as f32),
+            color: false,
         })
     }
 
@@ -391,6 +459,17 @@ impl Text {
                 mesh.texture_id = id;
             }
             let target = Rect::from_min_size((origin + slot.origin) / scale, slot.size / scale);
+            if slot.color {
+                // Color glyphs are already premultiplied in gamma space: only
+                // scale them by the text alpha, never tint or synthesize bold.
+                let a = color.a();
+                mesh.add_rect_with_uv(
+                    target,
+                    slot.uv,
+                    Color32::from_rgba_premultiplied(a, a, a, a),
+                );
+                continue;
+            }
             if bold && !g.has_native_weight {
                 mesh.add_rect_with_uv(
                     target.translate(vec2(1. / scale, 0.)),
@@ -513,6 +592,66 @@ mod tests {
                 assert_eq!(painted, 1, "{s}");
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires installed Windows color emoji font (Segoe UI Emoji)"]
+    fn windows_system_color_emoji_rasterizes_straight_rgba() {
+        let fonts = load_faces();
+        for sample in ["😀", "👩🏽‍💻", "🇨🇳"] {
+            let run = fonts.shape_text_styled(sample, 32., UI, 400);
+            assert_eq!(run.missing_glyph_count, 0, "{sample}");
+            let mut colored = 0;
+            for g in &run.glyphs {
+                if g.x_advance == 0. {
+                    continue;
+                }
+                let glyph = fonts
+                    .rasterize_color_rgba(g.font_index, g.glyph_id, 32., 400)
+                    .unwrap_or_else(|| panic!("no color glyph for {sample}"));
+                assert!(glyph.width > 0 && glyph.height > 0, "{sample}");
+                assert_eq!(
+                    glyph.rgba.len(),
+                    glyph.width as usize * glyph.height as usize * 4,
+                    "{sample}"
+                );
+                assert!(glyph.rgba.chunks_exact(4).any(|p| p[3] > 0), "{sample}");
+                if glyph
+                    .rgba
+                    .chunks_exact(4)
+                    .any(|p| p[3] > 0 && (p[0] != p[1] || p[1] != p[2]))
+                {
+                    colored += 1;
+                }
+            }
+            assert!(colored > 0, "{sample} has no colored pixels");
+        }
+        // The renderer path must premultiply in gamma space and mark the slot
+        // as color so it is neither tinted nor synthetically emboldened.
+        let mut t = Text::default();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            let p = ctx.debug_painter();
+            let run = t.layout("😀", 32., 400, 100., false);
+            let g = &run.glyphs[0];
+            let key = Key {
+                face: g.font_index,
+                glyph: g.glyph_id,
+                ppem64: 32 * 64,
+                weight: 400,
+            };
+            let slot = t.lookup(&p, key).expect("color emoji slot");
+            assert!(slot.color);
+            let page = &t.pages[slot.page];
+            assert!(page.color);
+            let painted: Vec<_> = page.image.pixels.iter().filter(|p| p.a() > 0).collect();
+            assert!(!painted.is_empty());
+            assert!(painted
+                .iter()
+                .all(|p| p.r() <= p.a() && p.g() <= p.a() && p.b() <= p.a()));
+            assert!(painted.iter().any(|p| p.r() != p.g() || p.g() != p.b()));
+        });
     }
 
     #[test]

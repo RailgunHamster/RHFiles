@@ -55,6 +55,11 @@ wry 0.55.1 — Copyright 2020-2023 Tauri Programme within The Commons Conservanc
 MIT OR Apache-2.0; see vendor/wry-0.55.1/LICENSE-* and RHFILES-PATCH.md.
 https://github.com/tauri-apps/wry
 
+Noto Color Emoji Flags (unmodified, included by rh_text)
+Copyright 2022 Google Inc.
+https://github.com/googlefonts/noto-emoji/blob/3f09871afd5de7289104b2feb6192f5c196af32a/2D/fonts/NotoColorEmoji-flagsonly.ttf
+SIL Open Font License, Version 1.1 (below)
+
 Noto Sans SC Regular subset (native text fallback), from RHTrade 85e3219 assets/ui-fonts/NotoSansSC-400.ttf.z, uncompressed.
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
 

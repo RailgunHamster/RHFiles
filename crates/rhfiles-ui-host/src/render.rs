@@ -572,3 +572,51 @@ fn physical_coverage_matches_gpu_pixels_across_dpi() {
         gpu.backend
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Windows color emoji and an exclusive GPU"]
+fn native_color_and_mask_survive_dpi_changes() {
+    use rhfiles_ui_kit::rect;
+    let mut gpu = crate::Gpu::offscreen().expect("offscreen GPU");
+    let mut painter = Painter::default();
+    let mut engine = Engine::default();
+    engine.screen = rect(0., 0., 192., 64.);
+    engine.scene = rhfiles_ui_kit::Scene::new();
+    engine.scene.fill(engine.screen, "#ffffff");
+    engine
+        .scene
+        .text(rect(8., 0., 64., 64.), "😀", 30., "#000000", -1, false);
+    engine
+        .scene
+        .text(rect(80., 0., 96., 64.), "文件", 24., "#000000", -1, false);
+    engine
+        .scene
+        .text(rect(140., 0., 52., 64.), "🇨🇳", 30., "#000000", -1, false);
+    for scale in [1., 1.25, 1.5, 1.75, 2., 1.] {
+        let submitted = painter.paint(&engine, scale, gpu.limit, &mut Vec::new());
+        let image = gpu.capture(submitted).unwrap();
+        let split = (72. * scale) as u32;
+        let yellow = image
+            .enumerate_pixels()
+            .filter(|(x, _, p)| *x < split && p[0] > 180 && p[1] > 120 && p[2] < 100)
+            .count();
+        let flag_red = image
+            .enumerate_pixels()
+            .filter(|(x, _, p)| *x > (140. * scale) as u32 && p[0] > 165 && p[1] < 95 && p[2] < 90)
+            .count();
+        let ink = image
+            .enumerate_pixels()
+            .filter(|(x, _, p)| *x > split && p[0].max(p[1]).max(p[2]) < 60)
+            .count();
+        assert!(
+            yellow > 60 && ink > 30 && flag_red > 80,
+            "scale {scale} missing color or text: {yellow} / {ink} / {flag_red}"
+        );
+        if let Some(dir) = std::env::var_os("RH_UI_SCREENSHOTS") {
+            image
+                .save(std::path::PathBuf::from(dir).join(format!("emoji-{scale}.png")))
+                .unwrap();
+        }
+    }
+}
