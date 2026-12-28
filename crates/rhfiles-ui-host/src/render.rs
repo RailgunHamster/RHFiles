@@ -220,6 +220,47 @@ pub(crate) fn color(m: &Model, key: &str) -> Color {
     let c = if m.dark { dark } else { light };
     Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
+// egui measures actual atlas glyphs, but a glyph cutoff can split a user-perceived
+// character. Only repair such cutoffs. Path tabs intentionally scroll to the end.
+fn label_layout(
+    painter: &e::Painter,
+    text: &str,
+    font: FontId,
+    color: Color,
+    width: f32,
+    tab_path: bool,
+) -> Arc<e::Galley> {
+    let mut job = e::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+    if !tab_path {
+        job.wrap = e::text::TextWrapping {
+            max_width: width,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+    }
+    let galley = painter.layout_job(job);
+    if !galley.elided || text.is_ascii() {
+        return galley;
+    }
+    let Some(row) = galley.rows.first() else {
+        return galley;
+    };
+    // One glyph per Unicode scalar, including the inserted ellipsis.
+    let shown = row.glyphs.len().saturating_sub(1);
+    let Some((cut, _)) = text.char_indices().nth(shown) else {
+        return galley;
+    };
+    if cut == 0 {
+        return galley;
+    }
+    let start = rh_ui::prev_grapheme_boundary(text, cut);
+    if rh_ui::next_grapheme_boundary(text, start) == cut {
+        return galley;
+    }
+    painter.layout_no_wrap(format!("{}…", &text[..start]), font, color)
+}
+
 fn decode_image(data: &str, photo: bool) -> Option<e::ColorImage> {
     // Limit the pixel buffer *before* decoding. Uncompressed tiles have
     // already been decoded by the platform codec, including EXIF orientation.
@@ -413,21 +454,15 @@ impl Painter {
                                 FontFamily::Proportional
                             };
                             let c = color(m, key);
-                            let mut job = e::text::LayoutJob::simple_singleline(
-                                text.clone(),
+                            let tab_path = *align == rhfiles_ui_kit::TAB_PATH;
+                            let galley = label_layout(
+                                &painter,
+                                text,
                                 FontId::new(*sz, family),
                                 c,
+                                b.w,
+                                tab_path,
                             );
-                            let tab_path = *align == rhfiles_ui_kit::TAB_PATH;
-                            if !tab_path {
-                                job.wrap = e::text::TextWrapping {
-                                    max_width: b.w,
-                                    max_rows: 1,
-                                    break_anywhere: true,
-                                    overflow_character: Some('…'),
-                                };
-                            }
-                            let galley = painter.layout_job(job);
                             // The old label scrolled to scrollWidth and masked its
                             // first 12 pixels. Keep the original glyph order and shape.
                             let clipped_tab = tab_path && galley.size().x > r.width();
@@ -455,8 +490,14 @@ impl Painter {
                                 let dx = (r.width() * 0.12).min(12.);
                                 fade.colored_vertex(r.left_top(), bg);
                                 fade.colored_vertex(r.left_bottom(), bg);
-                                fade.colored_vertex(r.left_top() + vec2(dx, 0.), Color::TRANSPARENT);
-                                fade.colored_vertex(r.left_bottom() + vec2(dx, 0.), Color::TRANSPARENT);
+                                fade.colored_vertex(
+                                    r.left_top() + vec2(dx, 0.),
+                                    Color::TRANSPARENT,
+                                );
+                                fade.colored_vertex(
+                                    r.left_bottom() + vec2(dx, 0.),
+                                    Color::TRANSPARENT,
+                                );
                                 fade.indices.extend([0, 1, 2, 2, 1, 3]);
                                 clipped.add(e::Shape::mesh(fade));
                             }
@@ -569,6 +610,59 @@ impl Painter {
             textures: output.textures_delta,
         }
     }
+}
+
+#[test]
+fn file_label_elision_preserves_complete_graphemes_and_path_tabs() {
+    let ctx = e::Context::default();
+    let mut broken_before = 0;
+    for scale in [1.0, 1.5, 2.0] {
+        ctx.set_pixels_per_point(scale);
+        let _ = ctx.run(Default::default(), |ctx| {
+            let p = ctx.debug_painter();
+            let font = FontId::proportional(16.);
+            for cluster in ["e\u{301}", "👩🏽‍💻", "🇨🇳", "✈️", "中文"] {
+                let name = format!("a{cluster}123.txt");
+                let full = label_layout(&p, &name, font.clone(), Color::WHITE, 500., false);
+                assert!(!full.elided);
+                assert_eq!(full.rows[0].text(), name);
+                let tab = label_layout(&p, &name, font.clone(), Color::WHITE, 12., true);
+                assert_eq!(tab.rows[0].text(), name);
+                for width in 16..120 {
+                    let mut raw = e::text::LayoutJob::simple_singleline(
+                        name.clone(),
+                        font.clone(),
+                        Color::WHITE,
+                    );
+                    raw.wrap = e::text::TextWrapping {
+                        max_width: width as f32,
+                        max_rows: 1,
+                        break_anywhere: true,
+                        overflow_character: Some('…'),
+                    };
+                    let reference = p.layout_job(raw);
+                    let old = reference.rows[0].text();
+                    let result =
+                        label_layout(&p, &name, font.clone(), Color::WHITE, width as f32, false);
+                    let displayed = result.rows[0].text();
+                    // Independent oracle: every scalar offset strictly within the
+                    // fixture cluster is forbidden. Chinese ideographs are separate.
+                    let split = cluster != "中文"
+                        && old
+                            .strip_suffix('…')
+                            .is_some_and(|s| s.len() > 1 && s.len() < 1 + cluster.len());
+                    if split {
+                        broken_before += 1;
+                        assert_eq!(displayed, "a…", "{name} at {width} / {scale}");
+                    } else {
+                        assert_eq!(displayed, old, "{name} at {width} / {scale}");
+                    }
+                }
+            }
+        });
+    }
+    assert!(broken_before > 0, "fixture never exercised a split cluster");
+    println!("fixed {broken_before} clipped graphemes across 1560 width/scale/name cases");
 }
 
 #[test]
