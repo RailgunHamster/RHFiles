@@ -1,5 +1,5 @@
 {
-  "version": "0.1.147",
+  "version": "0.1.148",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE0RjlGRTJBRjU4QzQwRTcKUldUblFJejFLdjc1RkpvYk01YTBnZVluZnJ6Qk1NaG5sSmV6RHJYQkMrcFRIV2QyVTQ3TzdEaGMK",
@@ -8,7 +8,7 @@
   },
   "app": {
     "windows": [{
-      "title": "RHFiles", "width": 1200, "height": 800,
+      "title": "RHFiles", "titleBarStyle": "Transparent", "width": 1200, "height": 800,
       "minWidth": 700, "minHeight": 450,
       "dragDropEnabled": true, "resizable": true
     }]

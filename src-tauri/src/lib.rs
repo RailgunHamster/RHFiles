@@ -262,7 +262,7 @@ pub fn run() {
                             std::thread::sleep(std::time::Duration::from_millis(500));
                             for (window_id, pos_x, pos_y, width, height, maximized, _sort_order) in rows {
                                 use tauri::WebviewWindowBuilder;
-                                let builder = window::with_browser_args(WebviewWindowBuilder::new(
+                                let builder = window::workspace_builder(WebviewWindowBuilder::new(
                                     &app_handle,
                                     &window_id,
                                     tauri::WebviewUrl::App("index.html".into()),

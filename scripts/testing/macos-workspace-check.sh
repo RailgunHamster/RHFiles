@@ -53,8 +53,43 @@ lib.write_text(code)
 with open('crates/rhfiles-ui-host/src/platform/workspace.m','a') as f:
     f.write('''
 #import <WebKit/WebKit.h>
+// Record real AppKit geometry, including the controls outside the web page.
+// Only linked into the disposable hidden test. Never activate a window.
+static void qa_check_header(WKWebView *web, int attempts) {
+    NSWindow *window=web.window;
+    NSView *content=window.contentView;
+    RHFilesWorkspaceView *metal=nil;
+    for(NSView *v in content.subviews)
+        if([v isKindOfClass:RHFilesWorkspaceView.class] && !v.hidden) metal=(RHFilesWorkspaceView *)v;
+    if(!window || !metal) {
+        if(attempts<=0) { NSLog(@"RH_HEADER missing visible workspace layer"); exit(86); }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+            qa_check_header(web,attempts-1);
+        });
+        return;
+    }
+    NSRect input=[content convertRect:web.bounds fromView:web];
+    NSRect paint=[content convertRect:metal.bounds fromView:metal];
+    NSRect layout=[content convertRect:window.contentLayoutRect fromView:nil];
+    BOOL ok=!window.visible && !NSIsEmptyRect(paint) && NSEqualRects(input,paint)
+        && NSContainsRect(layout,paint);
+    NSLog(@"RH_HEADER input=%@ paint=%@ layout=%@ scale=%g",
+          NSStringFromRect(input),NSStringFromRect(paint),NSStringFromRect(layout),window.backingScaleFactor);
+    for(NSUInteger i=0;i<3;i++) {
+        NSButton *button=[window standardWindowButton:i];
+        if(!button || button.hidden) { ok=NO; continue; }
+        NSRect box=[content convertRect:button.bounds fromView:button];
+        NSLog(@"RH_HEADER button=%lu rect=%@",(unsigned long)i,NSStringFromRect(box));
+        ok=ok && !NSIsEmptyRect(box) && !NSIntersectsRect(box,paint);
+    }
+    if(!ok) { NSLog(@"RH_HEADER FAIL"); exit(86); }
+    NSLog(@"RH_HEADER PASS");
+}
 void qa_schedule_while_hidden(void *v) {
     WKWebView *web=(__bridge WKWebView *)v;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        qa_check_header(web,200);
+    });
     if (@available(macOS 14.0,*)) {
         web.configuration.preferences.inactiveSchedulingPolicy=WKInactiveSchedulingPolicyNone;
     }
@@ -94,8 +129,8 @@ ENDTEST
 cargo build --offline --locked -p rhfiles-ui-files -p rhfiles-ui-desktop -p rhfiles-ui-panels -p rhfiles-tauri > mac-test-build.log 2>&1 || { tail -30 mac-test-build.log;exit 1; }
 app="$TEMP/Workspace Test.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/cordis"
-cp target/debug/librhfiles_*.dylib "$app/Resources/cordis/"
-cp target/debug/rhfiles "$app/MacOS/"
+cp "${CARGO_TARGET_DIR:-target}"/debug/librhfiles_*.dylib "$app/Resources/cordis/"
+cp "${CARGO_TARGET_DIR:-target}"/debug/rhfiles "$app/MacOS/"
 cat > "$app/Info.plist" <<'ENDPLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -115,6 +150,8 @@ for ((i=0;i<145;i++));do
     cp "$TEMP/rhfiles-test-results.json" mac-results.json
     cat mac-results.json
     grep -q '"pass":true' mac-results.json || exit 1
+    grep 'RH_HEADER' "$TEMP/session.log"
+    grep -q 'RH_HEADER PASS' "$TEMP/session.log" || exit 1
     exit 0
   fi
   kill -0 "$pid" 2>/dev/null || break

@@ -594,10 +594,10 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    #[ignore = "requires installed Windows color emoji font (Segoe UI Emoji)"]
-    fn windows_system_color_emoji_rasterizes_straight_rgba() {
+    #[ignore = "requires installed desktop color emoji font"]
+    fn system_color_emoji_rasterizes_straight_rgba() {
         let fonts = load_faces();
         for sample in ["😀", "👩🏽‍💻", "🇨🇳"] {
             let run = fonts.shape_text_styled(sample, 32., UI, 400);

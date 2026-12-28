@@ -27,12 +27,24 @@ async function testNativeWorkspace(fixture, dispatch = null) {
     await until(()=>api().state().frames>before,'deliver '+id);
     await sleep(90);
   }
+  async function checkHeader() {
+    const targets=await api().inspect();
+    const tabs=targets.filter(h=>/^(tab|newtab|tabclose):0(:|$)/.test(h.id));
+    const nav=targets.filter(h=>h.id.startsWith('nav:0:')||h.id.startsWith('toolbar:'));
+    if(!tabs.some(h=>h.id.startsWith('tab:0:'))||!nav.length)throw Error('Missing header targets');
+    for(const {rect:r,id} of tabs){
+      if(r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>innerWidth+1)throw Error('Tab outside content '+id);
+      if(nav.some(h=>r.y+r.h>h.rect.y))throw Error('Tab overlaps navigation '+id);
+    }
+    checks.push('tab targets clear of navigation');
+  }
   try{
     await until(()=>window.RHWorkspace&&typeof G!=='undefined'&&G.startupReady,'boot',30000);
     const initial=api().state();
     if(initial.mode!=='native')throw Error('Fresh profile did not start in native mode');
     await navigateTo(fixture);
     await until(()=>api().active()&&getTab().entries?.length>=320&&api().state().layout[0].count>=320,'native file viewport',25000);
+    await checkHeader();
     const hits=await idList();
     if(hits.length>220||hits.includes('file:0:300'))throw Error('Offscreen files should not have hit targets');
     await at('file:0:1');
@@ -64,6 +76,8 @@ async function testNativeWorkspace(fixture, dispatch = null) {
     await until(()=>scrollAt()===645,'scroll before tab switch');
     await at('newtab:0');
     await until(()=>getTab().id!==oldId,'open tab');
+    await until(async()=>(await idList()).includes('tab:0:'+getTab().id),'new tab hit target');
+    await checkHeader();
     const newId=getTab().id;
     await at('tab:0:'+oldId);
     await until(()=>getTab().id===oldId&&api().state().layout[0].count>=320,'restore previous tab');

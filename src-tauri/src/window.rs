@@ -66,6 +66,18 @@ pub fn with_browser_args<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     }
 }
 
+/// Keep the WKWebView input surface and Metal layer below the native title bar.
+/// In our Tauri runtime Visible enables full-size content, Transparent disables
+/// it. AppKit then owns the inset on resize, display changes and full screen.
+/// Keep this in sync with the main window in tauri.macos.conf.json.
+pub fn workspace_builder<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+    with_browser_args(builder)
+}
+
 const DEFAULT_WINDOW_WIDTH: u32 = 1200;
 const DEFAULT_WINDOW_HEIGHT: u32 = 800;
 const MIN_SAVED_WINDOW_WIDTH: i32 = 700;
@@ -348,7 +360,7 @@ pub async fn open_new_window(
         ).map_err(|e| e.to_string())?;
     }
     let _window =
-        with_browser_args(tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into())))
+        workspace_builder(tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into())))
             .disable_drag_drop_handler()
             // Tauri's native file-drop handler owns WebView2's drop target on
             // Windows. RHFiles uses HTML5 drag events for files and tabs, so

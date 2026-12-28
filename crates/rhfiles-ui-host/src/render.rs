@@ -573,12 +573,14 @@ fn physical_coverage_matches_gpu_pixels_across_dpi() {
     );
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
-#[ignore = "requires Windows color emoji and an exclusive GPU"]
+#[ignore = "requires desktop color emoji and an exclusive GPU"]
 fn native_color_and_mask_survive_dpi_changes() {
     use rhfiles_ui_kit::rect;
     let mut gpu = crate::Gpu::offscreen().expect("offscreen GPU");
+    #[cfg(target_os = "macos")]
+    assert!(gpu.backend.to_lowercase().contains("metal"), "{}", gpu.backend);
     let mut painter = Painter::default();
     let mut engine = Engine::default();
     engine.screen = rect(0., 0., 192., 64.);
