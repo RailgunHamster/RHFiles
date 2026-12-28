@@ -594,9 +594,9 @@ mod tests {
         }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     #[test]
-    #[ignore = "requires installed desktop color emoji font"]
+    #[ignore = "requires installed system color emoji font"]
     fn system_color_emoji_rasterizes_straight_rgba() {
         let fonts = load_faces();
         for sample in ["😀", "👩🏽‍💻", "🇨🇳"] {

@@ -5461,7 +5461,7 @@ dependencies = [
 [[package]]
 name = "rh_text"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=edce9c01b1c68b4d149b0b599faa989e6fa18971#edce9c01b1c68b4d149b0b599faa989e6fa18971"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=40c4812075e335d66b64fdd40de0d0be994d4641#40c4812075e335d66b64fdd40de0d0be994d4641"
 dependencies = [
  "cc",
  "rustybuzz",
@@ -5478,7 +5478,7 @@ dependencies = [
 [[package]]
 name = "rh_ui"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=edce9c01b1c68b4d149b0b599faa989e6fa18971#edce9c01b1c68b4d149b0b599faa989e6fa18971"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=40c4812075e335d66b64fdd40de0d0be994d4641#40c4812075e335d66b64fdd40de0d0be994d4641"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -5506,7 +5506,7 @@ dependencies = [
 [[package]]
 name = "rh_ui_frame"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=edce9c01b1c68b4d149b0b599faa989e6fa18971#edce9c01b1c68b4d149b0b599faa989e6fa18971"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=40c4812075e335d66b64fdd40de0d0be994d4641#40c4812075e335d66b64fdd40de0d0be994d4641"
 dependencies = [
  "bytemuck",
 ]
