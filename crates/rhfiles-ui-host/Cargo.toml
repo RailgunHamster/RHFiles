@@ -6,7 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
-rh_ui = { git = "https://github.com/RailgunHamster/rh_ui.git", rev = "761e1c6e680e4e5d6a2f979e48a4ffed0fff7058" }
+rh_ui = { git = "https://github.com/RailgunHamster/rh_ui.git", rev = "fa516ea1e442362deefc52c132e085c37cb37eb8" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rhfiles-ui-kit = { path = "../rhfiles-ui-kit" }

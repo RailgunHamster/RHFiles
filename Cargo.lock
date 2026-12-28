@@ -5461,7 +5461,7 @@ dependencies = [
 [[package]]
 name = "rh_text"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=761e1c6e680e4e5d6a2f979e48a4ffed0fff7058#761e1c6e680e4e5d6a2f979e48a4ffed0fff7058"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=fa516ea1e442362deefc52c132e085c37cb37eb8#fa516ea1e442362deefc52c132e085c37cb37eb8"
 dependencies = [
  "cc",
  "rustybuzz",
@@ -5478,7 +5478,7 @@ dependencies = [
 [[package]]
 name = "rh_ui"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=761e1c6e680e4e5d6a2f979e48a4ffed0fff7058#761e1c6e680e4e5d6a2f979e48a4ffed0fff7058"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=fa516ea1e442362deefc52c132e085c37cb37eb8#fa516ea1e442362deefc52c132e085c37cb37eb8"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -5506,7 +5506,7 @@ dependencies = [
 [[package]]
 name = "rh_ui_frame"
 version = "0.1.0"
-source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=761e1c6e680e4e5d6a2f979e48a4ffed0fff7058#761e1c6e680e4e5d6a2f979e48a4ffed0fff7058"
+source = "git+https://github.com/RailgunHamster/rh_ui.git?rev=fa516ea1e442362deefc52c132e085c37cb37eb8#fa516ea1e442362deefc52c132e085c37cb37eb8"
 dependencies = [
  "bytemuck",
 ]
@@ -5718,7 +5718,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-tauri"
-version = "0.1.171"
+version = "0.1.172"
 dependencies = [
  "axum",
  "base64 0.22.1",
