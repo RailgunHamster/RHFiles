@@ -1,11 +1,8 @@
 use crate::engine::{Bitmap, Engine};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use egui::{self as e, pos2, vec2, Color32 as Color, FontFamily, FontId, Rect, TextureHandle};
+use egui::{self as e, pos2, vec2, Color32 as Color, Rect, TextureHandle};
 use rhfiles_ui_kit::{Bounds, Model, Paint};
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::collections::HashMap;
 
 pub struct Painting {
     pub size: [u32; 2],
@@ -24,140 +21,17 @@ pub struct Painter {
     images: HashMap<String, CachedImage>,
     failed: HashMap<String, u64>,
     frame: u64,
-    synthesize_bold: bool,
-}
-fn fonts() -> e::FontDefinitions {
-    static FONTS: OnceLock<e::FontDefinitions> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
-            let mut fonts = e::FontDefinitions::default();
-            let mut normal = fonts.families[&FontFamily::Proportional].clone();
-            let mut strong = normal.clone();
-            let mut load = |key: &str, paths: &[&str], index: u32| -> bool {
-                let Some((bytes, index)) = paths.iter().find_map(|name| {
-                    let bytes = std::fs::read(name).ok()?;
-                    #[cfg(any(target_os = "android", target_os = "linux"))]
-                    let index = if key == "cjk" {
-                        crate::cjk::simplified_face(&bytes)?
-                    } else {
-                        index
-                    };
-                    Some((bytes, index))
-                }) else {
-                    return false;
-                };
-                let mut fd = e::FontData::from_owned(bytes);
-                fd.index = index;
-                fonts.font_data.insert(key.to_string(), Arc::new(fd));
-                true
-            };
-            #[cfg(windows)]
-            {
-                let root = std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".into());
-                if load(
-                    "system",
-                    &[
-                        &format!("{root}/Fonts/msyh.ttc"),
-                        &format!("{root}/Fonts/simhei.ttf"),
-                    ],
-                    0,
-                ) {
-                    normal.insert(0, "system".into());
-                    strong.insert(0, "system".into());
-                }
-                if load("strong", &[&format!("{root}/Fonts/msyhbd.ttc")], 0) {
-                    strong.insert(0, "strong".into());
-                }
-            }
-            #[cfg(target_os = "macos")]
-            {
-                if load(
-                    "cjk",
-                    &[
-                        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-                        "/System/Library/Fonts/STHeiti Light.ttc",
-                    ],
-                    0,
-                ) {
-                    normal.insert(0, "cjk".into());
-                    strong.insert(0, "cjk".into());
-                }
-                if load("latin", &["/System/Library/Fonts/SFNS.ttf"], 0) {
-                    normal.insert(0, "latin".into());
-                    strong.insert(0, "latin".into());
-                }
-            }
-            #[cfg(target_os = "android")]
-            {
-                if load(
-                    "cjk",
-                    &[
-                        "/system/fonts/NotoSansCJK-Regular.ttc",
-                        "/system/fonts/NotoSansCJKsc-Regular.otf",
-                        "/system/fonts/DroidSansFallback.ttf",
-                    ],
-                    0,
-                ) {
-                    normal.insert(0, "cjk".into());
-                    strong.insert(0, "cjk".into());
-                }
-                if load(
-                    "latin",
-                    &[
-                        "/system/fonts/Roboto-Regular.ttf",
-                        "/system/fonts/RobotoStatic-Regular.ttf",
-                    ],
-                    0,
-                ) {
-                    normal.insert(0, "latin".into());
-                    strong.insert(0, "latin".into());
-                }
-                if load(
-                    "strong",
-                    &[
-                        "/system/fonts/Roboto-Bold.ttf",
-                        "/system/fonts/RobotoStatic-Bold.ttf",
-                        "/system/fonts/Roboto-Medium.ttf",
-                        "/system/fonts/RobotoStatic-Medium.ttf",
-                    ],
-                    0,
-                ) {
-                    strong.insert(0, "strong".into());
-                }
-            }
-            #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-            if load(
-                "cjk",
-                &[
-                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-                ],
-                0,
-            ) {
-                normal.insert(0, "cjk".into());
-                strong.insert(0, "cjk".into());
-            }
-            fonts.families.insert(FontFamily::Proportional, normal);
-            fonts
-                .families
-                .insert(FontFamily::Name("strong".into()), strong);
-            fonts
-        })
-        .clone()
+    text: crate::text::Text,
 }
 impl Default for Painter {
     fn default() -> Self {
         let ctx = e::Context::default();
-        let definitions = fonts();
-        let synthesize_bold =
-            cfg!(target_os = "android") && !definitions.font_data.contains_key("strong");
-        ctx.set_fonts(definitions);
         Self {
             ctx,
             images: HashMap::new(),
             failed: HashMap::new(),
             frame: 0,
-            synthesize_bold,
+            text: Default::default(),
             clock: std::time::Instant::now(),
         }
     }
@@ -220,47 +94,6 @@ pub(crate) fn color(m: &Model, key: &str) -> Color {
     let c = if m.dark { dark } else { light };
     Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
-// egui measures actual atlas glyphs, but a glyph cutoff can split a user-perceived
-// character. Only repair such cutoffs. Path tabs intentionally scroll to the end.
-fn label_layout(
-    painter: &e::Painter,
-    text: &str,
-    font: FontId,
-    color: Color,
-    width: f32,
-    tab_path: bool,
-) -> Arc<e::Galley> {
-    let mut job = e::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
-    if !tab_path {
-        job.wrap = e::text::TextWrapping {
-            max_width: width,
-            max_rows: 1,
-            break_anywhere: true,
-            overflow_character: Some('…'),
-        };
-    }
-    let galley = painter.layout_job(job);
-    if !galley.elided || text.is_ascii() {
-        return galley;
-    }
-    let Some(row) = galley.rows.first() else {
-        return galley;
-    };
-    // One glyph per Unicode scalar, including the inserted ellipsis.
-    let shown = row.glyphs.len().saturating_sub(1);
-    let Some((cut, _)) = text.char_indices().nth(shown) else {
-        return galley;
-    };
-    if cut == 0 {
-        return galley;
-    }
-    let start = rh_ui::prev_grapheme_boundary(text, cut);
-    if rh_ui::next_grapheme_boundary(text, start) == cut {
-        return galley;
-    }
-    painter.layout_no_wrap(format!("{}…", &text[..start]), font, color)
-}
-
 fn decode_image(data: &str, photo: bool) -> Option<e::ColorImage> {
     // Limit the pixel buffer *before* decoding. Uncompressed tiles have
     // already been decoded by the platform codec, including EXIF orientation.
@@ -406,6 +239,7 @@ impl Painter {
             .pointer
             .and_then(|[x, y]| engine.hit(x, y))
             .map(|v| &v.id);
+        self.text.begin();
         let output = self.ctx.run(raw, |ctx| {
             let panel = e::CentralPanel::default().frame(e::Frame::NONE);
             panel.show(ctx, |ui| {
@@ -448,43 +282,18 @@ impl Painter {
                             if !r.intersects(painter.clip_rect()) {
                                 continue;
                             }
-                            let family = if *bold {
-                                FontFamily::Name("strong".into())
-                            } else {
-                                FontFamily::Proportional
-                            };
-                            let c = color(m, key);
-                            let tab_path = *align == rhfiles_ui_kit::TAB_PATH;
-                            let galley = label_layout(
+                            let clipped_tab = self.text.draw(
                                 &painter,
+                                r,
                                 text,
-                                FontId::new(*sz, family),
-                                c,
-                                b.w,
-                                tab_path,
+                                *sz,
+                                color(m, key),
+                                *align,
+                                *bold,
                             );
-                            // The old label scrolled to scrollWidth and masked its
-                            // first 12 pixels. Keep the original glyph order and shape.
-                            let clipped_tab = tab_path && galley.size().x > r.width();
-                            let x = match align {
-                                _ if clipped_tab => r.right() - galley.size().x,
-                                0 => r.center().x - galley.size().x / 2.,
-                                1 => r.right() - galley.size().x,
-                                _ => r.left(),
-                            };
-                            let pos = pos2(x, r.center().y - galley.size().y * 0.5);
-                            let clipped = painter.with_clip_rect(r.intersect(painter.clip_rect()));
-                            // Some Android images only ship the regular variable font.
-                            // egui selects its default weight even for strong headings.
-                            if *bold && self.synthesize_bold {
-                                clipped.galley_with_override_text_color(
-                                    pos + vec2(1. / scale.max(1.), 0.),
-                                    galley.clone(),
-                                    c.gamma_multiply(0.72),
-                                );
-                            }
-                            clipped.galley(pos, galley, c);
                             if clipped_tab {
+                                let clipped =
+                                    painter.with_clip_rect(r.intersect(painter.clip_rect()));
                                 let bg = color(m, if key == "text" { "card" } else { "soft" });
                                 let mut fade = e::Mesh::default();
                                 let dx = (r.width() * 0.12).min(12.);
@@ -502,9 +311,14 @@ impl Painter {
                                 clipped.add(e::Shape::mesh(fade));
                             }
                         }
-                        Paint::Icon(b, name, key) => {
-                            crate::icons::draw(&painter, bounds(*b), name, color(m, key), m.dark)
-                        }
+                        Paint::Icon(b, name, key) => crate::icons::draw(
+                            &mut self.text,
+                            &painter,
+                            bounds(*b),
+                            name,
+                            color(m, key),
+                            m.dark,
+                        ),
                         Paint::Photo(b, key, turns, uv, opacity) => {
                             let dest = bounds(*b);
                             if !dest.is_positive()
@@ -568,6 +382,7 @@ impl Painter {
                                 }
                                 let icon_rect = b.square(b.w.min(b.h).min(64.));
                                 crate::icons::draw(
+                                    &mut self.text,
                                     &painter,
                                     bounds(icon_rect),
                                     icon,
@@ -598,6 +413,7 @@ impl Painter {
                     }
                 }
             });
+            self.text.flush();
         });
         let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         Painting {
@@ -610,59 +426,6 @@ impl Painter {
             textures: output.textures_delta,
         }
     }
-}
-
-#[test]
-fn file_label_elision_preserves_complete_graphemes_and_path_tabs() {
-    let ctx = e::Context::default();
-    let mut broken_before = 0;
-    for scale in [1.0, 1.5, 2.0] {
-        ctx.set_pixels_per_point(scale);
-        let _ = ctx.run(Default::default(), |ctx| {
-            let p = ctx.debug_painter();
-            let font = FontId::proportional(16.);
-            for cluster in ["e\u{301}", "👩🏽‍💻", "🇨🇳", "✈️", "中文"] {
-                let name = format!("a{cluster}123.txt");
-                let full = label_layout(&p, &name, font.clone(), Color::WHITE, 500., false);
-                assert!(!full.elided);
-                assert_eq!(full.rows[0].text(), name);
-                let tab = label_layout(&p, &name, font.clone(), Color::WHITE, 12., true);
-                assert_eq!(tab.rows[0].text(), name);
-                for width in 16..120 {
-                    let mut raw = e::text::LayoutJob::simple_singleline(
-                        name.clone(),
-                        font.clone(),
-                        Color::WHITE,
-                    );
-                    raw.wrap = e::text::TextWrapping {
-                        max_width: width as f32,
-                        max_rows: 1,
-                        break_anywhere: true,
-                        overflow_character: Some('…'),
-                    };
-                    let reference = p.layout_job(raw);
-                    let old = reference.rows[0].text();
-                    let result =
-                        label_layout(&p, &name, font.clone(), Color::WHITE, width as f32, false);
-                    let displayed = result.rows[0].text();
-                    // Independent oracle: every scalar offset strictly within the
-                    // fixture cluster is forbidden. Chinese ideographs are separate.
-                    let split = cluster != "中文"
-                        && old
-                            .strip_suffix('…')
-                            .is_some_and(|s| s.len() > 1 && s.len() < 1 + cluster.len());
-                    if split {
-                        broken_before += 1;
-                        assert_eq!(displayed, "a…", "{name} at {width} / {scale}");
-                    } else {
-                        assert_eq!(displayed, old, "{name} at {width} / {scale}");
-                    }
-                }
-            }
-        });
-    }
-    assert!(broken_before > 0, "fixture never exercised a split cluster");
-    println!("fixed {broken_before} clipped graphemes across 1560 width/scale/name cases");
 }
 
 #[test]
@@ -744,4 +507,68 @@ mod photo_protocol {
         assert_eq!(decode_image(&data, false).unwrap().size, [640, 60]);
         assert_eq!(decode_image(&data, true).unwrap().size, [1280, 120]);
     }
+}
+
+#[test]
+#[ignore = "requires an exclusive GPU and a functioning native wgpu adapter"]
+fn physical_coverage_matches_gpu_pixels_across_dpi() {
+    use rh_ui::rh_text::FontFamilyKind;
+    use rhfiles_ui_kit::rect;
+    let mut gpu = crate::Gpu::offscreen().expect("offscreen GPU");
+    let mut painter = Painter::default();
+    let mut engine = Engine::default();
+    let mut reference = crate::text::load_faces();
+    engine.screen = rect(0., 0., 192., 48.);
+    let mut total = 0;
+    for scale in [1., 1.25, 1.5, 1.75, 2., 1.] {
+        for size in [11., 12.5, 14., 18., 22.] {
+            engine.scene = rhfiles_ui_kit::Scene::new();
+            engine.scene.fill(engine.screen, "#000000");
+            let mut expected = image::GrayImage::new((192. * scale) as u32, (48. * scale) as u32);
+            for (i, ch) in ["文", "件", "路", "A"].into_iter().enumerate() {
+                let x = 8. + i as f32 * 48.;
+                engine
+                    .scene
+                    .text(rect(x, 0., 40., 48.), ch, size, "#ffffff", -1, false);
+                let px = size * scale;
+                let run = reference.shape_text_styled(ch, px, FontFamilyKind::Ui, 400);
+                assert_eq!(run.missing_glyph_count, 0);
+                assert_eq!(run.glyphs.len(), 1);
+                let g = &run.glyphs[0];
+                let bitmap = reference
+                    .rasterize_hinted_coverage_r8(g.font_index, g.glyph_id, px, 400)
+                    .unwrap();
+                assert!(bitmap.alpha_r8.iter().any(|a| *a >= 128), "{ch} {px}");
+                let (a, d) = reference.font_vertical_metrics_em(g.font_index);
+                let left = (x * scale + g.x_offset).round() as i32 + bitmap.left_px;
+                let top = (24. * scale + px * (a + d) / 2.).round() as i32
+                    - g.y_offset.round() as i32
+                    - bitmap.top_px;
+                for (j, &alpha) in bitmap.alpha_r8.iter().enumerate() {
+                    let col = left + (j as u32 % bitmap.width) as i32;
+                    let row = top + (j as u32 / bitmap.width) as i32;
+                    expected.put_pixel(col as u32, row as u32, image::Luma([alpha]));
+                }
+                total += 1;
+            }
+            let submitted = painter.paint(&engine, scale, gpu.limit, &mut Vec::new());
+            let actual = gpu.capture(submitted).unwrap();
+            assert_eq!(actual.dimensions(), expected.dimensions());
+            let error = actual
+                .pixels()
+                .zip(expected.pixels())
+                .map(|(a, b)| a[0].abs_diff(b[0]))
+                .max()
+                .unwrap();
+            assert!(
+                error <= 1,
+                "DPI {scale} size {size}, max 8-bit coverage error {error}"
+            );
+        }
+    }
+    assert_eq!(total, 120);
+    println!(
+        "{}: {total} glyph placements, 30 full pixel comparisons, tolerance 1/255",
+        gpu.backend
+    );
 }

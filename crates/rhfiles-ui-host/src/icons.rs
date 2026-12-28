@@ -1,7 +1,14 @@
 //! Small stroke icons in a 24-point coordinate system, scaled for the current
 //! DPI. No dependency on emoji, web fonts, or remote image services.
-use egui::{pos2, Align2, Color32 as C, FontId, Painter, Rect, Shape, Stroke, StrokeKind};
-pub fn draw(p: &Painter, b: Rect, id: &str, mut color: C, dark: bool) {
+use egui::{pos2, Color32 as C, Painter, Rect, Shape, Stroke, StrokeKind};
+pub fn draw(
+    labels: &mut crate::text::Text,
+    p: &Painter,
+    b: Rect,
+    id: &str,
+    mut color: C,
+    dark: bool,
+) {
     if !p.clip_rect().intersects(b) || b.width() < 1. {
         return;
     }
@@ -324,12 +331,14 @@ pub fn draw(p: &Painter, b: Rect, id: &str, mut color: C, dark: bool) {
         }
         "help" | "info" => {
             circ(12., 12., 9.);
-            p.text(
-                b.center(),
-                Align2::CENTER_CENTER,
+            labels.draw(
+                p,
+                b,
                 if id == "help" { "?" } else { "i" },
-                FontId::proportional(13. * unit),
+                13. * unit,
                 color,
+                0,
+                false,
             );
         }
         "scan" => {
@@ -393,12 +402,14 @@ pub fn draw(p: &Painter, b: Rect, id: &str, mut color: C, dark: bool) {
                 } else {
                     id.to_uppercase()
                 };
-                p.text(
-                    xy(12., 15.),
-                    Align2::CENTER_CENTER,
-                    text,
-                    FontId::proportional(7. * unit),
+                labels.draw(
+                    p,
+                    Rect::from_center_size(xy(12., 15.), b.size()),
+                    &text,
+                    7. * unit,
                     color,
+                    0,
+                    false,
                 );
             }
         }
