@@ -138,6 +138,7 @@ pub(crate) fn load_faces() -> TextShapingEngine {
     // Shared platform fallback discovery runs after the preset faces and
     // de-duplicates anything already installed above.
     engine.install_platform_fallbacks();
+    engine.set_shape_cache_budget(if cfg!(target_os = "android") { 2 << 20 } else { 8 << 20 });
     if let Err(err) = engine.install_configured_fonts() {
         eprintln!("RHFiles font pack: {err}");
     }
@@ -266,36 +267,11 @@ impl Text {
     }
 
     fn layout(&self, text: &str, px: f32, weight: u16, width: f32, path: bool) -> ShapedTextResult {
-        let shape = |s: &str| self.fonts.shape_text_styled(s, px, UI, weight);
-        let full = shape(text);
-        if path || full.total_advance_x <= width {
-            return full;
+        if path {
+            self.fonts.shape_text_styled(text, px, UI, weight)
+        } else {
+            self.fonts.shape_ellipsized(text, px, UI, weight, width)
         }
-        let ellipsis = shape("…");
-        if ellipsis.total_advance_x > width {
-            return shape("");
-        }
-        // Binary search by extended grapheme, re-shaping the prefix with its
-        // ellipsis so kerning and ligatures cannot make the accepted label overflow.
-        let mut cuts = vec![0];
-        let mut offset = 0;
-        while offset < text.len() {
-            offset = rh_ui::next_grapheme_boundary(text, offset);
-            cuts.push(offset);
-        }
-        let (mut lo, mut hi) = (0, cuts.len() - 1);
-        let mut best = ellipsis;
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            let candidate = shape(&format!("{}…", &text[..cuts[mid]]));
-            if candidate.total_advance_x <= width {
-                lo = mid;
-                best = candidate
-            } else {
-                hi = mid
-            }
-        }
-        best
     }
 
     fn lookup(&mut self, p: &Painter, key: Key) -> Option<Slot> {

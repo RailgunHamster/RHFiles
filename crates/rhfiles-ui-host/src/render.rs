@@ -272,7 +272,7 @@ impl Painter {
                                 painter.rect_stroke(
                                     rect,
                                     *r,
-                                    e::Stroke::new(1., color(m, stroke)),
+                                    e::Stroke::new(1.0_f32, color(m, stroke)),
                                     e::StrokeKind::Inside,
                                 );
                             }
