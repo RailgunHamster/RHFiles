@@ -482,6 +482,7 @@
       return base;
     },present,suspend,pointer,key,install(api){
       navigation.install();
+      preferences.installScroll(api);
       root.RHWorkspaceDocuments?.observe(document,api.invalidate,()=>navigation.active()||documentView()||G.previewOn||visible($('settings-dialog'))||visible($('operation-center'))||nameEditor()||addressInput()||query.active()||browser.filterInput()||dialogStack().length);
       api.observe(document.body);
       for(const type of ['focusin','focusout'])RHFilesUI.listen(document,type,api.invalidate,true,'workspace.desktop.'+type);

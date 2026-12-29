@@ -292,10 +292,45 @@ try{
   await renderer.capture('fixture-preferences');
   await click('settings-section:plugins');
   await settle(()=>document.querySelector('.settings-page.active')?.dataset.settingsPage==='plugins');
+  const prefScroll=()=>page.evaluate(()=>RHWorkspace.state().scrolls.find(s=>s.id==='overlay'));
+  const region=await prefScroll();
+  assert.ok(region?.max>0);
+  await page.mouse.move(region.rect.x+50,region.rect.y+50);
+  await page.mouse.wheel(0,320);
+  await settle(()=>RHWorkspace.state().scrolls.some(s=>s.id==='overlay'&&s.offset>0));
   await click('settings-section:appearance');
   for(const section of ['appearance','files','integration','updates','lan','shortcuts','sync']){
     if(section!=='appearance')await page.locator('#settings-nav-'+section).click({timeout:4500});
     await page.waitForFunction(k=>RHWorkspace.state().panels.includes('settings-'+k),section,{timeout:9000});
+    const area=page.locator('#settings-content'),b=await area.boundingBox();
+    const max=await area.evaluate(el=>el.scrollHeight-el.clientHeight);
+    if(max>1){
+      await page.mouse.move(b.x+b.width/2,b.y+115);
+      await page.mouse.wheel(0,340);
+      await settle(()=>document.getElementById('settings-content').scrollTop>0);
+      const moved=await area.evaluate(el=>el.scrollTop);
+      assert.ok(Math.abs(moved-Math.min(340,max))<=1,section+' single wheel '+moved);
+      await page.mouse.wheel(0,-440);
+      await settle(()=>document.getElementById('settings-content').scrollTop===0);
+      const x=b.x+b.width-4;
+      await page.mouse.move(x,b.y+12);
+      await page.mouse.down();
+      await page.mouse.move(x,b.y+b.height-5,{steps:6});
+      await page.mouse.up();
+      await settle(()=>{const el=document.getElementById('settings-content');return el.scrollHeight-el.clientHeight-el.scrollTop<=1;});
+      const target=await area.evaluate(el=>{
+        const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.bottom-48;
+        const node=document.elementFromPoint(x,y);
+        if(!el.contains(node))throw Error('missed scrolled content');
+        window.settingsHit=false;
+        document.addEventListener('click',e=>{window.settingsHit=e.target===node;e.preventDefault();e.stopImmediatePropagation();},{once:true,capture:true});
+        return {x,y};
+      });
+      await page.mouse.click(target.x,target.y);
+      assert.equal(await page.evaluate(()=>window.settingsHit),true,section+' scrolled hit');
+      await area.evaluate(el=>el.scrollTop=0);
+      console.log('PASS settings wheel, scrollbar and scrolled hit',section,max);
+    }
     await renderer.capture('fixture-settings-'+section);
   }
   const field=page.locator('#config-sync-password');

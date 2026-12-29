@@ -93,6 +93,9 @@
     const canvas=image.tagName==='CANVAS',src=canvas?image.dataset.rhPage:image.currentSrc||image.src;
     const w=canvas?image.width:image.naturalWidth,h=canvas?image.height:image.naturalHeight;
     let record=sources.get(image);
+    if(record&&record.url===src&&image.dataset.localPage&&record.w===0&&w){
+      record.w=w;record.h=h;
+    }
     if(!record||record.url!==src||record.w!==w||record.h!==h){
       record={url:src,id:session+'-'+(++serial),w,h};
       sources.set(image,record);
@@ -270,14 +273,13 @@
   // An offscreen <img>.decode() warms the WebView, not the native texture.
   // Send one complete, bounded backing image before a page enters the clip.
   // The normal tile pass still supplies original pixels at rest and on zoom.
-  function preparePage(image,initial,bitmaps){
-    if(!image.complete||!image.naturalWidth||!image.naturalHeight)return;
+  function preparePage(image,initial,bitmaps,draw){
     const record=identity(image),opaque=image.dataset.localPage==='opaque';
-    if(!record.preparing){
+    const thumb=image.rhPageThumb;
+    if(opaque&&!record.backing&&!record.next&&thumb?.length<100000&&/^data:image\/(jpeg|png);base64,/.test(thumb))
+      record.next={key:'photo:'+record.id+':thumb',data:thumb};
+    if(image.complete&&record.w&&record.h&&!record.preparing){
       record.preparing=true;
-      const thumb=image.rhPageThumb;
-      if(opaque&&thumb?.length<100000&&/^data:image\/(jpeg|png);base64,/.test(thumb))
-        record.backing={key:'photo:'+record.id+':thumb',data:thumb};
       const valid=()=>image.isConnected&&image.complete&&sources.get(image)===record&&image.currentSrc===record.url;
       const prepare=()=>{
         if(!valid())return;
@@ -293,36 +295,70 @@
           // toBlob completion until the first touch. Bound the synchronous
           // JPEG path to one megapixel; tiles handle the original resolution.
           if(opaque){
-            const data=canvas.toDataURL('image/jpeg',.90);
+            let data=canvas.toDataURL('image/jpeg',.90);
+            if(data.length>1100000)data=canvas.toDataURL('image/jpeg',.72);
             if(valid()&&data.startsWith('data:image/jpeg;')&&data.length<=1100000){
-              record.backing={key:'photo:'+record.id+':fit',data};
+              record.next={key:'photo:'+record.id+':fit',data};
               root.RHWorkspace?.invalidate();
-            }
+            }else image.rhPageFailed=true;
             return;
           }
-          canvas.toBlob(blob=>{
-            if(!valid()||!blob||blob.size>830000)return;
+          const encode=surface=>surface.toBlob(blob=>{
+            if(!valid())return;
+            if(!blob||blob.size>830000){
+              if(!blob||Math.max(surface.width,surface.height)<=384){image.rhPageFailed=true;return;}
+              const smaller=document.createElement('canvas');
+              smaller.width=Math.max(1,surface.width>>1);smaller.height=Math.max(1,surface.height>>1);
+              smaller.getContext('2d').drawImage(surface,0,0,smaller.width,smaller.height);
+              encode(smaller);
+              return;
+            }
             const reader=new FileReader();
             reader.onload=()=>{
               if(!valid())return;
-              record.backing={key:'photo:'+record.id+':fit',data:reader.result};
+              record.next={key:'photo:'+record.id+':fit',data:reader.result};
               root.RHWorkspace?.invalidate();
             };
             reader.readAsDataURL(blob);
           },'image/png');
-        }catch{/* Tainted canvases or codec failures keep the ordinary tile path. */}
-        finally{canvas.width=canvas.height=0;}
+          encode(canvas);
+        }catch{image.rhPageFailed=true;}
+        finally{if(opaque)canvas.width=canvas.height=0;}
       };
       setTimeout(prepare,0);
     }
-    const backing=record.backing;
-    if(!backing)return;
-    bitmaps.set(backing.key,()=>backing.data);
-    if(!backing.submitted)initial.push({key:backing.key,data:backing.data,record:backing,area:image.parentElement.dataset.relative==='0'?2:1});
+    const next=record.next,backing=record.backing;
+    if(backing){
+      bitmaps.set(backing.key,()=>backing.data);
+      // The APK's 48 MiB LRU protects only keys referenced in the scene.
+      // Zero opacity retains the two neighbors without drawing a pixel.
+      if(image.parentElement.dataset.relative!=='0')
+        draw.push({Photo:[box(0,0,1,1),backing.key,0,box(0,0,1,1),0]});
+    }
+    if(!next)return;
+    bitmaps.set(next.key,()=>next.data);
+    initial.push({key:next.key,data:next.data,area:image.parentElement.dataset.relative==='0'?2:1,
+      record:{set submitted(ok){
+        if(!ok||!image.isConnected||sources.get(image)!==record)return;
+        record.backing=next;
+        if(record.next===next)record.next=null;
+        image.rhPageReady=true;
+        const status=image.parentElement.querySelector('.gallery-load-state');
+        if(status&&!status.classList.contains('danger')&&!status.hidden)status.hidden=true;
+        root.RHWorkspace?.invalidate();
+      }}});
   }
   function photo(draw,bitmaps,image,b,clip,style,opacity,ratio,initial) {
     if(!positive(b))return false;
     const page=image.tagName==='CANVAS';
+    if(!page&&initial&&image.rhThumbSize&&(!image.complete||!image.naturalWidth)){
+      const record=identity(image),backing=record.backing||record.next;
+      if(backing){
+        const area=imageBox(b,...image.rhThumbSize,style.objectFit);
+        draw.push({Clip:clip},{Photo:[area,backing.key,0,box(0,0,1,1),Math.round(255*opacity)]},'EndClip');
+        return true;
+      }
+    }
     if(page?(!image.dataset.rhPage||!image.width||!image.height):(!image.complete||!image.naturalWidth||!image.naturalHeight))return false;
     const record=identity(image),{w,h}=record;
     const matrix=style.transform!=='none'?new DOMMatrixReadOnly(style.transform):null;
@@ -336,14 +372,15 @@
       draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
       return true;
     }
-    if(initial&&record.backing){
+    if(initial&&(record.backing||record.next)){
+      const backing=record.backing||record.next;
       const moving=image.parentElement.dataset.relative!=='0'||Math.abs(image.parentElement.getBoundingClientRect().x-
         image.closest('.media-viewport').getBoundingClientRect().x)>.5;
       const opaque=image.dataset.localPage==='opaque';
       // A translucent page cannot be drawn twice. Use its lossless fit
       // texture alone at normal scale, then tile the enlarged original.
       const fit=moving||!opaque&&(!matrix||Math.hypot(matrix.a,matrix.b)<=1);
-      if(opaque||fit)draw.push({Clip:clip},{Photo:[area,record.backing.key,turn,box(0,0,1,1),alpha]},'EndClip');
+      if(opaque||fit)draw.push({Clip:clip},{Photo:[area,backing.key,turn,box(0,0,1,1),alpha]},'EndClip');
       if(fit)return true;
     }
     // Android's remote reader already returns an oriented, resized static bitmap.
@@ -414,7 +451,7 @@
       const win=node.ownerDocument.defaultView;
       if(phone&&view.kind==='image-gallery'){
         for(const image of node.querySelectorAll('.gallery-track > .gallery-page > img[data-local-page]'))
-          preparePage(image,initial,bitmaps);
+          preparePage(image,initial,bitmaps,draw);
       }
       const rect=el=>{
         const r=el.getBoundingClientRect();
@@ -678,11 +715,11 @@
         let map;
         try{map=event.target.ownerDocument.defaultView?.parent?.RHWorkspaceDocuments;}catch{}
         // A retry may replace pixels at the same URL and dimensions.
-        (map?.forget||forget)(event.target);
+        if(!event.target.dataset.localPage)(map?.forget||forget)(event.target);
       }
       if(active())invalidate();
     };
-    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','compositionstart','compositionupdate','compositionend','rhfiles-page-drawn','toggle','transitionrun','transitionend','animationend']){
+    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','pointerdown','pointerup','pointercancel','lostpointercapture','focusin','focusout','selectionchange','compositionstart','compositionupdate','compositionend','rhfiles-page-drawn','toggle','transitionrun','transitionend','animationend']){
       root.RHFilesUI.listen(doc,type,update,{capture:true,passive:true},'workspace.document.'+type);
     }
   }

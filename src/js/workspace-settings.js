@@ -117,5 +117,47 @@ const desktopWorkspaceSettings = (() => {
       if(offset&&open())RHWorkspace.scroll('overlay',offset);
     }
   }
-  return {open,snapshot,activate,present};
+  // Sections projected from HTML draw a synthetic thumb. Keep a single
+  // scroll owner for input, geometry, hit tests and the native scene.
+  function installScroll(api){
+    const el=document.getElementById('settings-content');
+    if(!el)return;
+    const active=()=>api.active()&&!open()&&visible(el);
+    const on=(name,fn)=>RHFilesUI.listen(el,name,fn,{capture:true,passive:false},'workspace.settings.'+name);
+    const move=value=>{el.scrollTop=value;api.invalidate();};
+    let drag=null;
+    on('wheel',e=>{
+      if(e.defaultPrevented||e.ctrlKey||e.shiftKey||!e.deltaY||!active())return;
+      const unit=e.deltaMode===1?30:e.deltaMode===2?el.clientHeight:1;
+      // Give nested text areas, logs and lists first refusal.
+      for(let n=e.target;n&&n!==el;n=n.parentElement){
+        if(n.scrollHeight>n.clientHeight&&/(auto|scroll)/.test(getComputedStyle(n).overflowY)&&
+          (e.deltaY<0?n.scrollTop>0:n.scrollTop+n.clientHeight<n.scrollHeight-1))return;
+      }
+      e.preventDefault();e.stopPropagation();
+      move(el.scrollTop+unit*e.deltaY);
+    });
+    on('pointerdown',e=>{
+      if(e.button!==0||e.pointerType!=='mouse'||drag||!active())return;
+      const b=el.getBoundingClientRect(),max=el.scrollHeight-el.clientHeight;
+      if(max<=1||e.clientX<b.right-12)return;
+      const track=el.clientHeight-6,h=Math.max(18,track*el.clientHeight/el.scrollHeight);
+      const travel=track-h;
+      if(travel<=0)return;
+      const y=e.clientY-b.top-3,top=travel*el.scrollTop/max;
+      e.preventDefault();e.stopPropagation();el.setPointerCapture(e.pointerId);
+      const grip=y>=top&&y<=top+h?y-top:h/2;
+      drag={id:e.pointerId,origin:b.top+3+grip,scale:max/travel};
+      move((e.clientY-drag.origin)*drag.scale);
+    });
+    on('pointermove',e=>{
+      if(drag?.id!==e.pointerId)return;
+      e.preventDefault();e.stopPropagation();
+      move((e.clientY-drag.origin)*drag.scale);
+    });
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])on(event,e=>{
+      if(drag?.id===e.pointerId)drag=null;
+    });
+  }
+  return {open,snapshot,activate,present,installScroll};
 })();

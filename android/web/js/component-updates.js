@@ -11,6 +11,56 @@ const componentUpdates = (() => {
   };
   let actions, language, root, offer, running, message, activeRevision, lastCheck=0, lastSource='', pendingRestart=false, bootConfirmed=false, rawInvoke=null;
   let liveRevision='',currentSequence=0;
+  let install=null, retry=null, settings;
+  // Keep the public apply and activate actions independent. Only an install
+  // requested from Settings (or by the opt-in scheduler) owns this handoff.
+  function editing(){
+    const docs=[document],host=workbench();
+    if(host){
+      docs.push(host.document);
+      for(const pane of host.document.querySelectorAll?.('iframe.file-pane')||[]){
+        if(!pane.contentDocument)return true;
+        docs.push(pane.contentDocument);
+      }
+    }
+    return docs.some(doc=>doc.activeElement?.matches?.('textarea,input:not([type=checkbox],[type=radio],[type=button],[type=range]),[contenteditable=true]')||
+      doc.querySelector?.('input.rename-input,.tab-rename-input,dialog[open]'));
+  }
+  function beginInstall(revision,automatic){
+    if(install||running||!revision)return;
+    install={revision,automatic,source:lastSource,downloaded:false};
+    return advance(install);
+  }
+  async function advance(job){
+    if(install!==job)return;
+    const later=()=>{
+      message=language()==='zh'?'任务或编辑结束后将自动继续更新。':'Update will resume after editing and file tasks finish.';
+      retry=setTimeout(()=>advance(job),2500);
+      retry?.unref?.();
+    };
+    retry=null;
+    try{
+      const config=await settings();
+      if(config.source!==job.source||job.automatic&&config.autoInstall===false)return;
+      if(running||editing()||config.shellBusy)return later();
+      if(!job.downloaded){
+        if(offer?.revision!==job.revision||!offer.available)return;
+        const result=await actions.invoke('plugins.update.apply',{revision:job.revision});
+        if(result.deferred)return later();
+        if(!result.applied||result.revision!==job.revision||result.requiresRestart)return;
+        job.downloaded=true;
+      }
+      if(pendingRestart||activeRevision!==job.revision||!needsReload())return;
+      if(editing())return later();
+      const result=await actions.invoke('plugins.update.activate');
+      if(result.busy)return later();
+    }catch(error){
+      message=(words[language()]||words.en).failed+' · '+String(error?.message||error);
+    }finally{
+      if(!retry)install=null;
+      paint();
+    }
+  }
   // Android mounts a file pane inside the window which owns input and drawing.
   // A reload inside just the iframe would leave gestures on the old generation.
   function workbench(){
@@ -58,18 +108,18 @@ const componentUpdates = (() => {
     status.textContent=message===w.current&&needsReload()?w.applied:
       message===w.current&&verified&&currentSequence?w.current+' · '+w.generation+' '+currentSequence:message||'';
     const button=(label,fn,site)=>{
-      const b=document.createElement('button');b.type='button';b.className='dialog-btn';b.textContent=label;b.disabled=!!running;
+      const b=document.createElement('button');b.type='button';b.className='dialog-btn';b.textContent=label;b.disabled=!!(running||install);
       RHFilesUI.listen(b,'click',()=>fn().catch(()=>{}),undefined,site);
       controls.append(b);
     };
     button(w.check,()=>actions.invoke('plugins.update.check'),'plugins.update.check');
-    if(offer?.available)button(w.apply,()=>actions.invoke('plugins.update.apply',{revision:offer.revision}),'plugins.update.apply');
+    if(offer?.available)button(w.apply,async()=>beginInstall(offer?.revision,false),'plugins.update.apply');
     if(pendingRestart)button(w.restartLabel,()=>actions.invoke('plugins.update.restart'),'plugins.update.restart');
-    else if(needsReload())button((activation[language()]||activation.en).label,()=>actions.invoke('plugins.update.activate'),'plugins.update.activate');
+    else if(!install&&needsReload())button((activation[language()]||activation.en).label,()=>actions.invoke('plugins.update.activate'),'plugins.update.activate');
     root.replaceChildren(title,status,controls);
   }
   function register(api,raw,options,getLanguage,canUpdate,saveWindow,restartApp) {
-    actions=api;rawInvoke=raw;language=getLanguage;
+    actions=api;rawInvoke=raw;language=getLanguage;settings=options;
     const schema=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
     api.register('plugins.update.status',()=>raw('component_status',{}),{params:schema(),risk:'read'});
     async function request(expectedRevision=null){
@@ -109,14 +159,18 @@ const componentUpdates = (() => {
     api.register('plugins.update.check',()=>request(),{params:schema(),risk:'read'});
     api.register('plugins.update.apply',p=>request(p.revision),{params:schema({revision:{type:'string',minLength:64,maxLength:64}},['revision']),risk:'write'});
     api.register('plugins.update.activate',async()=>{
-      activeRevision=(await raw('component_status',{})).revision;
+      const state=await raw('component_status',{});
+      activeRevision=state.revision;
+      pendingRestart=!!state.pendingRestart;
+      if(pendingRestart||install&&activeRevision!==install.revision)return {reloading:false};
       if(!needsReload())return {reloading:false};
       if(!await canUpdate()){
         message=(activation[language()]||activation.en).busy;
         paint();
         return {reloading:false,busy:true};
       }
-      if(saveWindow)saveWindow();
+      if(install&&editing())return {reloading:false,busy:true};
+      if(saveWindow)await saveWindow();
       reloadWindow();
       return {reloading:true,revision:activeRevision};
     },{params:schema(),risk:'ui'});
@@ -156,12 +210,15 @@ const componentUpdates = (() => {
     paint();
   }
   async function check(manual,autoApply,source){
-    if(!actions||running)return;
-    if(!manual&&source===lastSource&&Date.now()-lastCheck<3600000)return;
+    if(!actions||running||install)return;
+    if(!manual&&source===lastSource&&Date.now()-lastCheck<3600000){
+      if(autoApply&&offer?.available)await beginInstall(offer.revision,true);
+      return;
+    }
     lastSource=source;lastCheck=Date.now();
     try{
       const result=await actions.invoke('plugins.update.check');
-      if(result.available&&autoApply)await actions.invoke('plugins.update.apply',{revision:result.revision});
+      if(result.available&&autoApply)await beginInstall(result.revision,true);
     }catch{/* The plugin panel retains the error; shell update checks run independently. */}
   }
   return {register,mount,check,confirmBoot};

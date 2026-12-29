@@ -52,6 +52,8 @@ const androidUpdates=(()=>{
     const {autoApplyPlugins:enabled,...config}=values();
     status=await api.native('update.save',config);
     if(!!enabled!==autoApplyPlugins())localStorage.setItem(componentPreference,enabled?'1':'0');
+    if(enabled&&status.config.autoCheck&&workbench.primary()&&typeof componentUpdates!=='undefined')
+      void componentUpdates.check(false,true,status.config[status.config.source]);
   }
   async function check(manual,reason){
     const config=status?.config;
@@ -151,5 +153,5 @@ const androidUpdates=(()=>{
     if(workbench.primary())hourTimer=setInterval(()=>{if(!document.hidden){lastAuto=Date.now();check(false,'hour').catch(app.error);}},3600000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)load().then(()=>{if(workbench.primary()&&Date.now()-lastAuto>=3600000){lastAuto=Date.now();return check(false,'hour');}}).catch(app.error);});
   }
-  return {init,onSettings,paintHome,historyState,setHistoryPage};
+  return {init,onSettings,paintHome,historyState,setHistoryPage,autoApplyPlugins};
 })();

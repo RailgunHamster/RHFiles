@@ -3,6 +3,58 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+for(const scenario of ['button','auto','cached opt-in','busy before','busy after','opt-out','restart','native','bad signature','revision changed','editing']){
+  test('component installation and handoff / '+scenario,async()=>{
+    const rev='4'.repeat(64),pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html?pane=2';
+    const actions=new Map(),buttons=new Map(),timers=[],urls=[];
+    const doc={baseURI:pinned,createElement:()=>({append(){},setAttribute(){}})};
+    const node={ownerDocument:doc,isConnected:true,replaceChildren(){}};
+    const api={register:(id,f)=>actions.set(id,f),invoke:(id,p)=>actions.get(id)(p)};
+    let installed=false,checks=0,downloads=0,saves=0,ready=true,enabled=true;
+    const raw=async(method,args)=>{
+      if(method==='component_status')return {revision:installed?(scenario==='revision changed'?'7'.repeat(64):rev):'bundled'};
+      assert.equal(method,'component_update');
+      if(args.expectedRevision){
+        assert.equal(args.expectedRevision,rev);
+        downloads++;
+        if(scenario==='bad signature')throw Error('bad signature');
+        installed=true;
+        if(scenario==='busy after')ready=false;
+      }else checks++;
+      return {revision:rev,available:true,changed:[scenario==='native'?'native-x64-ui-files':'browser'],
+        applied:installed,downloadBytes:1024,requiresRestart:scenario==='restart'};
+    };
+    const c=vm.createContext({URL,document:doc,location:{href:pinned,replace:url=>urls.push(url)},
+      RHFilesUI:{listen:(el,event,fn,opts,site)=>buttons.set(site,fn)},
+      setTimeout:(fn,ms)=>{if(!ms)return fn();timers.push(fn);return timers.length;}});
+    vm.runInContext(readFileSync(new URL('../../src/js/component-updates.js',import.meta.url),'utf8'),c);
+    const controller=vm.runInContext('componentUpdates',c);
+    controller.register(api,raw,()=>({source:'origin',autoInstall:enabled}),()=>'zh',()=>ready,()=>{saves++;});
+    await controller.mount(node);
+    if(scenario==='button'){
+      await buttons.get('plugins.update.check')();
+      await buttons.get('plugins.update.apply')();
+    }else{
+      if(scenario==='cached opt-in')await controller.check(false,false,'origin');
+      if(scenario==='opt-out'||scenario==='busy before')ready=false;
+      if(scenario==='editing')doc.activeElement={matches:()=>true};
+      await controller.check(false,true,'origin');
+    }
+    if(['busy before','busy after','editing','opt-out'].includes(scenario)){
+      assert.equal(timers.length,1);assert.equal(urls.length,0);
+      ready=true;doc.activeElement=null;
+      if(scenario==='opt-out')enabled=false;
+      await timers.shift()();
+    }
+    assert.equal(checks,1);
+    assert.equal(downloads,scenario==='opt-out'?0:1);
+    assert.equal(timers.length,0);
+    const reload=!['opt-out','restart','native','bad signature','revision changed'].includes(scenario);
+    assert.equal(saves,reload?1:0);
+    assert.deepEqual(urls,reload?['https://tauri.localhost/index.html?pane=2&rhfiles-revision='+rev]:[]);
+  });
+}
+
 test('plugin updates use the selected source, defer busy files and reload only the requesting pane',async()=>{
   const revision='f'.repeat(64);
   const pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html?pane=second';

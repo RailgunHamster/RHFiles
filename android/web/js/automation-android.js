@@ -10,7 +10,8 @@ const androidAutomation=(()=>{
   function registerModules(actions){
     if(typeof componentUpdates!=='undefined')componentUpdates.register(actions,api.raw,async()=>{
       const {config}=await api.native('update.status');
-      return {source:config[config.source],proxy:config.proxyEnabled?config.proxy:null};
+      return {source:config[config.source],proxy:config.proxyEnabled?config.proxy:null,
+        autoInstall:config.autoCheck&&androidUpdates.autoApplyPlugins()&&workbench.primary()};
     },()=>'zh',async()=>{
       const jobs=await api.native('jobs');
       return Array.isArray(jobs)&&!jobs.some(job=>['queued','scanning','running','paused'].includes(job.state));

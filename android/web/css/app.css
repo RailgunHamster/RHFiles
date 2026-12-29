@@ -311,6 +311,11 @@ summary.json-tree-row:active{background:var(--surface)}
 .viewer-filename { flex:1; min-width:0; font-size:14px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .image-viewer .viewer-toolbar { position:absolute; bottom:0; left:0; right:0; padding:16px 8px calc(14px + env(safe-area-inset-bottom)); background:linear-gradient(transparent,#000c); justify-content:space-evenly; flex-wrap:nowrap; gap:0; z-index:1; }
 .image-viewer .viewer-toolbar .media-icon-btn { flex:1 1 0; width:auto; min-width:0; max-width:52px; }
+@media (pointer:coarse) {
+  .image-viewer .viewer-toolbar .media-icon-btn:active:not(:disabled) { background:transparent; }
+  .image-viewer .viewer-toolbar .media-icon-btn.gallery-touch:not(:disabled),
+  .image-viewer .viewer-toolbar .media-icon-btn.gallery-touch:active:not(:disabled) { background:#ffffff30; }
+}
 .image-viewer .media-icon-btn { display:grid; place-items:center; min-width:40px; width:44px; height:48px; padding:8px; border:0; border-radius:24px; color:inherit; background:transparent; }
 .image-viewer .media-icon-btn svg { display:block; width:23px; height:23px; }
 .image-viewer .viewer-info { position:absolute; bottom:84px; left:0; right:0; text-align:center; color:#c4cad4; pointer-events:none; font-size:12px; }

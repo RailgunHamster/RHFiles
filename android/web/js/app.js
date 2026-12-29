@@ -504,8 +504,6 @@
         }
         state.entries = withRemoteRootRecycle(listing.path, rawEntries);
         if(folderHold){
-          await warmVisiblePhotos(id,route.scroll,position);
-          if(id!==navigationId)return;
           finishFolderHold();renderShell();
         }
         showList(route.scroll,position);
@@ -527,8 +525,6 @@
           if (id !== navigationId) return;
           state.entries = libraryEntries(page.entries,route); state.listing = page;
           if(folderHold){
-            await warmVisiblePhotos(id,route.scroll,position);
-            if(id!==navigationId)return;
             finishFolderHold();renderShell();
           }
           showList(route.scroll,position);
@@ -549,16 +545,6 @@
     } finally {
       if (id === navigationId) { state.busy = false; renderShell(); }
     }
-  }
-  async function warmVisiblePhotos(id,scroll,position){
-    if(scroll||position||!state.entries.some(e=>e.libraryAlbum||e.kind==='image'))return;
-    const first=currentEntries().slice(0,10).map(e=>e.libraryAlbum?e.cover:e)
-      .filter(e=>e?.kind==='image'&&!e.isDir&&e.path?.startsWith('/')&&!thumbnails.peek(e));
-    if(!first.length)return;
-    // Let the first rows share the existing two-worker queue. Slow storage
-    // must never hold navigation indefinitely. Stale requests lose ownership.
-    const alive=()=>id===navigationId;
-    await Promise.race([Promise.all(first.map(e=>thumbnails.load(e,alive))),new Promise(r=>setTimeout(r,80))]);
   }
   function showList(scroll = 0,position=null) {
     $('placeholder').hidden = true; $('filelist').hidden = false;
@@ -672,6 +658,8 @@
       mobileList.reconcile(windowNode,list.slice(first,last),rowFor);thumbnails.prune();
     }
     container.onscroll = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(paint); } clearTimeout(navigationTimer);navigationTimer=setTimeout(rememberNavigation,100); };
+    // A single sorted list feeds the native viewport and the visible rows.
+    // Each row queues its thumbnail without making navigation wait on I/O.
     paint(); paintSelection();
   }
   function entryVolumeSpace(entry) {

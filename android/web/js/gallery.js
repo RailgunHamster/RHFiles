@@ -27,6 +27,31 @@ const androidGallery=(()=>{
     return state();
   }
   function register(view){
+    // WebView can keep :active set beyond pointerup while it dispatches a
+    // synthetic click. Mirror only the actual touch in the native projection.
+    let press,timer;
+    const clear=()=>{
+      clearTimeout(timer);
+      press?.button.classList.remove('gallery-touch');
+      press=null;
+    };
+    const listen=(type,fn)=>RHFilesUI.listen(document,type,fn,{signal:view.signal,capture:true,passive:true},'gallery.toolbar.'+type);
+    listen('pointerdown',event=>{
+      if(event.pointerType==='mouse')return;
+      clear();
+      const button=event.target.closest?.('.image-viewer .viewer-toolbar button:not(:disabled)');
+      if(!button)return;
+      press={button,id:event.pointerId};
+      button.classList.add('gallery-touch');
+      timer=setTimeout(clear,650);
+    });
+    listen('pointerup',event=>{
+      if(press?.id!==event.pointerId)return;
+      clearTimeout(timer);timer=setTimeout(clear,65);
+    });
+    listen('pointercancel',event=>{if(press?.id===event.pointerId)clear();});
+    listen('visibilitychange',clear);
+    view.signal.addEventListener('abort',clear,{once:true});
     active=view;
     return ()=>{
       if(active===view)active=null;
@@ -235,7 +260,23 @@ const androidGallery=(()=>{
       const slot={item,page,image,status,relative,live:true};
       if(!item.external&&item.path.startsWith('/')&&/\.(?:jpe?g|jfif|bmp|heic|heif|avif|png)$/i.test(item.name)){
         image.dataset.localPage=/\.(?:jpe?g|jfif|bmp)$/i.test(item.name)?'opaque':'alpha';
-        image.rhPageThumb=app.thumbnails?.peek?.(item)||'';
+        const thumb=data=>{
+          if(!slot.live||!data||signal.aborted||image.rhPageReady||data.length>=100000||
+            !/^data:image\/(jpeg|png);base64,/.test(data))return;
+          const probe=new Image();
+          probe.onload=()=>{
+            if(!slot.live||signal.aborted||image.rhPageReady)return;
+            image.rhPageThumb=data;
+            image.rhThumbSize=[probe.naturalWidth,probe.naturalHeight];
+            image.dispatchEvent(new Event('rhfiles-page-drawn',{bubbles:true}));
+          };
+          probe.src=data;
+        };
+        if(image.dataset.localPage==='opaque'){
+          const cached=app.thumbnails?.peek?.(item);
+          if(cached)thumb(cached);
+          else app.thumbnails?.load?.(item,()=>slot.live&&!signal.aborted).then(thumb).catch(()=>{});
+        }
       }
       bind(item,image,status,()=>slot.live,()=>Math.abs(slot.relative),()=>{
         // Offscreen pages may otherwise be decoded only when they first move
@@ -265,9 +306,20 @@ const androidGallery=(()=>{
       });
       old.forEach(dispose);
     }
-    function animate(delta){
+    function waitingForPage(delta){
+      const target=pages.find(p=>p.relative===delta);
+      if(!target?.image.dataset.localPage||target.status.classList.contains('danger'))return false;
+      // The host, not the WebView decoder, acknowledges a complete texture.
+      return !target.image.rhPageReady&&!target.image.rhPageFailed&&window.parent.RHWorkspace?.active();
+    }
+    function animate(delta,until=performance.now()+450){
       if(settling||signal.aborted)return;
       if(images.length<2)delta=0;
+      if(delta&&waitingForPage(delta)&&performance.now()<until){
+        settling=true;sliding=false;
+        settleTimer=setTimeout(()=>{settling=false;animate(delta,until);},16);
+        return;
+      }
       const wrapped=delta&&(index+delta<0||index+delta>=images.length);settling=true;sliding=false;const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:220;
       track.style.transition=`transform ${duration}ms cubic-bezier(.2,.7,.3,1)`;track.style.transform=`translateX(${-delta*viewport.clientWidth}px)`;
       settleTimer=setTimeout(()=>{settling=false;if(delta){index=((index+delta)%images.length+images.length)%images.length;render(delta);if(wrapped)boundary.notify(delta);}else{track.style.transition='none';dx=dy=0;}},duration+20);
@@ -284,7 +336,7 @@ const androidGallery=(()=>{
       if(zoom>1){x=origin[2]+dx;y=origin[3]+dy;transform();return;}
       const now=performance.now();samples.push([event.clientX,now]);if(samples.length>32)samples.shift();
       if(Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy)*1.25)sliding=true;
-      if(sliding){track.style.transition='none';track.style.transform=`translateX(${images.length<2?dx*.22:dx}px)`;}
+      if(sliding&&!waitingForPage(-Math.sign(dx))){track.style.transition='none';track.style.transform=`translateX(${images.length<2?dx*.22:dx}px)`;}
     },{signal},"android.web.js.gallery.open.1cd6d22ede11");
     RHFilesUI.listen(viewport,'pointerup',event=>{
       if(!points.has(event.pointerId))return;

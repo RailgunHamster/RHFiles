@@ -391,8 +391,9 @@ try{
   await until(()=>page.evaluate(()=>RHWorkspace.state().panels.includes('mobile-operation')&&fixtureGallery.some(d=>d.Text?.[3]==='正在重命名')),'short operation draws over the native folder');
   await child.locator('#task-bar').evaluate(el=>{el.hidden=true;el.querySelector('#task-label').textContent='';});
   await until(async()=>!(await state()).panels.includes('mobile-operation'),'short operation restores the list');
+  const galleryState=()=>child.locator('body').evaluate(()=>RHFilesAPI.invoke('gallery.state'));
   const galleryLoaded=()=>page.evaluate(()=>{
-    const photos=window.fixtureGallery?.filter(p=>p.Photo);
+    const photos=window.fixtureGallery?.filter(p=>p.Photo?.[4]>0);
     return RHWorkspace.state().panels.includes('image-gallery')&&photos?.length&&photos.every(p=>window.fixtureUploads?.has(p.Photo[1]));
   });
   const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
@@ -402,8 +403,23 @@ try{
   });
   await until(()=>page.evaluate(()=>[...(window.fixtureUploads||[])].filter(k=>k.endsWith(':fit')).length>=3),'both offscreen local neighbors reach native before the swipe');
   const warm=await page.evaluate(()=>[...fixtureUploads].filter(k=>k.endsWith(':fit')));
+  await until(()=>page.evaluate(()=>new Set(fixtureGallery.filter(d=>d.Photo?.[4]===0&&d.Photo[1].endsWith(':fit')).map(d=>d.Photo[1])).size===2),
+    'the two warm pages survive native texture cache pressure');
+  const fitButton=child.locator('.viewer-toolbar button[aria-label="适应"]');
+  await fitButton.dispatchEvent('pointerdown',{pointerType:'touch',pointerId:88});
+  assert.ok(await fitButton.evaluate(el=>el.classList.contains('gallery-touch')));
+  await fitButton.dispatchEvent('pointercancel',{pointerType:'touch',pointerId:88});
+  assert.ok(!await fitButton.evaluate(el=>el.classList.contains('gallery-touch')));
+  await galleryTap('放大');
+  await until(async()=> (await galleryState()).zoom>1,'zoom touch delivered');
+  await page.waitForTimeout(180);
+  assert.ok(await child.locator('.viewer-toolbar button[aria-label="放大"]').evaluate(el=>
+    !el.classList.contains('gallery-touch')&&getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'));
+  await galleryTap('适应');
+  await until(async()=> (await galleryState()).zoom===1,'fit restores zoom without retaining a pressed button');
+  assert.ok(await child.locator('.gallery-mode-switch [aria-pressed=true]').count());
   await galleryTap('下一张');
-  await until(()=>page.evaluate(keys=>fixtureGallery.some(d=>d.Text?.[3]==='local3.jpg')&&fixtureGallery.some(d=>d.Photo&&keys.includes(d.Photo[1])),warm),'settled local page retains a preuploaded full backing');
+  await until(()=>page.evaluate(keys=>fixtureGallery.some(d=>d.Text?.[3]==='local3.jpg')&&fixtureGallery.some(d=>d.Photo?.[4]>0&&keys.includes(d.Photo[1])),warm),'settled local page retains a preuploaded full backing');
   await child.locator('body').evaluate(()=>ui.closeSheet());
   await until(async()=>!(await state()).panels.includes('image-gallery'),'local photo restores folder');
   await child.locator('body').evaluate(()=>{
@@ -421,7 +437,7 @@ try{
     window.incoming={id,view,paths:view?[]:['content://fixture/ordinary-share']};
     window.dispatchEvent(new Event('rhfiles-incoming'));
   },{id,view});
-  const galleryState=()=>child.locator('body').evaluate(()=>RHFilesAPI.invoke('gallery.state'));
+
   await deliver(101);
   await until(()=>page.evaluate(()=>typeof window.resolveSlowImage==='function'),'temporary preview starts reading');
   // On resume a WebView can keep the native texture visible yet stop
