@@ -237,7 +237,7 @@
         if(!dragTimer)dragTimer=setTimeout(()=>{dragTimer=0;if(events.length)schedule()},Math.ceil(remaining));
         return;
       }
-      if(motion && (remaining<=0||events.at(-1)?.kind==='up'||events.at(-1)?.kind==='cancel')){
+      if(listReady&&shown&&!blocked&&!document.hidden||motion && (remaining<=0||events.at(-1)?.kind==='up'||events.at(-1)?.kind==='cancel')){
         if(requested===-1)return;
         if(requested)cancelAnimationFrame(requested);
         requested=-1;
@@ -255,6 +255,10 @@
       }
     }
     function invalidate(){dirty=true;if(enabled||shown)schedule();}
+    // A directory reply already contains the new rows. Submit after the
+    // synchronous DOM commit, without waiting for the obscured WebView's rAF.
+    let listReady=false;
+    function presentList(){listReady=true;invalidate();}
     function send(event){
       if(!enabled||stopped)return;
       const prev=events.at(-1);
@@ -346,7 +350,7 @@
         // inputs (including a left dismissal) still belong to the old layer.
         const retarget=last?.model.overlay?.kind==='web-menu'&&events.some(e=>e.kind==='down'&&e.button===2);
         const needsModel=!last||(dirty&&(!events.length||retarget));
-        if(needsModel)dirty=false;
+        if(needsModel){dirty=false;listReady=false;}
         if(needsModel){
           snapshot=adapter.snapshot(scrolls);
           if(!snapshot.bitmaps)root.RHWorkspaceDocuments?.stopAnimation();
@@ -572,7 +576,7 @@
       invalidate();
     });
     listen(root,'rhfiles-workspace-lost',()=>{void hide(true).finally(()=>{stopped=false;blocked=true;invalidate()});});
-    const publicAPI={invalidate,videoFrame,observe,inspect,state,setMode,send,input,
+    const publicAPI={invalidate,presentList,videoFrame,observe,inspect,state,setMode,send,input,
       active:()=>shown,enabled:()=>enabled&&!stopped,
       scroll:(id,delta)=>send({kind:'scroll',id,delta,time:performance.now()}),
       suspend:()=>{blocked=true;return hide(false)}};

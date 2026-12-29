@@ -300,9 +300,9 @@
       $('banner').append(button('去授权', 'open', () => api.openAppSettings(), 'text-btn'));
     }
   }
-  function paintSelection() {
+  function paintSelection(refreshShell=true) {
     if(state.selected.size)$('filelist').dispatchEvent(new Event('rhfiles-list-reset'));
-    renderShell();
+    if(refreshShell)renderShell();
     for (const node of $('filelist').querySelectorAll('[data-path]')) {
       node.classList.toggle('selected', state.selected.has(node.dataset.path));
       node.classList.toggle('pending-cut',state.clipboard?.mode==='cut'&&state.clipboard.paths.includes(node.dataset.path));
@@ -446,6 +446,7 @@
   // Request IDs make old directory/search/preview responses unable to replace a
   // newer screen. The in-app back stack is independent of WebView history.
   async function go(route, options = {}) {
+    let presented=false;
     const position=options.position||(options.replace&&sameRoute(route,state.route)?captureListPosition():null);
     if(route.screen!=='tool'||route.tool!=='nearby')androidNearby.leave();
     if(route.screen!=='tool'||route.tool!=='usage')androidUsage.leave();
@@ -503,14 +504,12 @@
           }
         }
         state.entries = withRemoteRootRecycle(listing.path, rawEntries);
-        if(folderHold){
-          finishFolderHold();renderShell();
-        }
-        showList(route.scroll,position);
+        finishFolderHold($('filelist'));
+        showList(route.scroll,position);presented=true;
         androidHistory.record(state.route,state.route.boundary===listing.path?state.route.boundaryLabel:state.route.label||folderDisplayName(listing.path),rootFor(listing.path)?pathLabel(listing.path):fmt.displayPath(listing.path));
       } else if (route.screen === 'favorites') {
         state.entries = state.favorites.map(item => ({ ...item, kind: item.isDir ? 'folder' : kindOf(item.name) }));
-        showList(route.scroll,position);
+        showList(route.scroll,position);presented=true;
       } else if (route.screen === 'library') {
         if(!folderHold)showPlaceholder('正在读取分类…');
         const status = route.folder?{entryCount:1}:await api.indexStatus();
@@ -524,10 +523,8 @@
           const page = await categoryPage(route);
           if (id !== navigationId) return;
           state.entries = libraryEntries(page.entries,route); state.listing = page;
-          if(folderHold){
-            finishFolderHold();renderShell();
-          }
-          showList(route.scroll,position);
+          finishFolderHold($('filelist'));
+          showList(route.scroll,position);presented=true;
           if(route.folder)androidHistory.record(state.route,(route.label||folderDisplayName(route.folder))+' · '+labels[route.category],rootFor(route.folder)?pathLabel(route.folder):fmt.displayPath(route.folder));
         }
       } else if (route.screen === 'search') {
@@ -543,12 +540,17 @@
       state.navigationError=String(err?.message||err);
       showPlaceholder('无法打开此位置\n' + (err?.message || err), () => go(route, { replace: true }));
     } finally {
-      if (id === navigationId) { state.busy = false; renderShell(); }
+      if (id === navigationId&&!presented) { state.busy = false; renderShell(); }
     }
   }
   function showList(scroll = 0,position=null) {
+    // Publish the ready controls once, before measuring the new viewport.
+    // No input runs between these synchronous updates.
+    state.busy=false;
     $('placeholder').hidden = true; $('filelist').hidden = false;
-    renderList(scroll || 0,position);
+    renderShell();
+    renderList(scroll || 0,position,true);
+    rememberNavigation();
   }
 
   // Storage notifications must not perform navigation or hide a usable listing.
@@ -621,7 +623,7 @@
   }
   let listGeometry;
   function captureListPosition(exclude=[]){const node=$('filelist');if(!isList()||node.hidden)return null;return mobileList.capturePosition(currentEntries(),node.scrollTop,node.clientHeight,state.view==='grid'?136:64,state.view==='grid'?Math.max(2,Math.floor(node.clientWidth/112)):1,exclude);}
-  function renderList(scrollOverride,position=null) {
+  function renderList(scrollOverride,position=null,shellReady=false) {
     if (folderHold || !isList() || $('filelist').hidden) return;
     const container = $('filelist'), list = currentEntries();
     window.rhfilesWorkspacePane?.list(list, scrollOverride,position);
@@ -660,7 +662,7 @@
     container.onscroll = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(paint); } clearTimeout(navigationTimer);navigationTimer=setTimeout(rememberNavigation,100); };
     // A single sorted list feeds the native viewport and the visible rows.
     // Each row queues its thumbnail without making navigation wait on I/O.
-    paint(); paintSelection();
+    paint(); paintSelection(!shellReady);
   }
   function entryVolumeSpace(entry) {
     if (!entry?.isDir) return null;

@@ -54,7 +54,8 @@
         if(at>=0)restore={reveal:at};
       }else if(same&&saved!=null)restore={resetScroll:saved};
       else restore={resetScroll:typeof requested==='number'?requested:0};
-      invalidate();
+      if(!same&&api()?.presentList)api().presentList();
+      else invalidate();
     }
     function blocked(){
       if(!app.ready()||!state.permissions)return 'storage';

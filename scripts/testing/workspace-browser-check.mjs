@@ -305,6 +305,8 @@ try{
     const area=page.locator('#settings-content'),b=await area.boundingBox();
     const max=await area.evaluate(el=>el.scrollHeight-el.clientHeight);
     if(max>1){
+      assert.equal(await area.evaluate(el=>getComputedStyle(el).scrollbarWidth),'none',
+        'the invisible WebView scrollbar must not capture thumb drags');
       await page.mouse.move(b.x+b.width/2,b.y+115);
       await page.mouse.wheel(0,340);
       await settle(()=>document.getElementById('settings-content').scrollTop>0);

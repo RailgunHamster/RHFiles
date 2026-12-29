@@ -1308,6 +1308,10 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   overflow: auto;
 }
 
+/* Only the projected thumb is visible in native mode. A WebView2 system
+   scrollbar underneath it captures pointer movement before the DOM can. */
+body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:none; }
+
 .settings-page {
   display: none;
   width: min(100%, 720px);
