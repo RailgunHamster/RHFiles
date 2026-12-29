@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {launchApp,until,sleep} from './app-session.mjs';
 import {isLoadedMainTarget} from './app-startup-target.mjs';
+import {checkTabBorder} from './tab-border.mjs';
 
 const profileDirectory=mkdtempSync(join(tmpdir(),'rhfiles-tab-profile-'));
 // A fresh Server RDP profile can spend over a minute creating its initial
@@ -35,16 +36,20 @@ const mouse=(type,x,y,buttons=1)=>app.send('Input.dispatchMouseEvent',{
 const press=({x,y,h})=>mouse('mousePressed',x+23,y+h/2);
 const box=id=>until(async()=>(await ev('RHWorkspace.inspect()')).find(h=>h.id===id)?.rect,id);
 let baseline;
-const shot=async (name,rect)=>{
+const shot=async (name,rect,edges=[])=>{
   if(process.env.RHFILES_TAB_PIXELS==='1'){
     const frame=await app.readMainFrame();
     copyFileSync(frame.path,join(app.artifactDir,name+'.bmp'));
     const pixels=readFileSync(frame.path);
+    const viewport=await ev('[innerWidth,innerHeight]');
+    for(const [id,r,bottom,accent] of edges){
+      console.log(name,id,checkTabBorder(pixels,viewport,r,bottom,accent));
+    }
     if(!rect){baseline=pixels;return}
     const w=pixels.readInt32LE(18),h=pixels.readInt32LE(22),offset=pixels.readUInt32LE(10);
     assert.equal(pixels.readUInt16LE(28),32);
     assert.equal(baseline.length,pixels.length);
-    const [width,height]=await ev('[innerWidth,innerHeight]');
+    const [width,height]=viewport;
     const x0=Math.floor(rect.x*w/width),x1=Math.min(w,Math.floor((rect.x+rect.w)*w/width));
     const y0=Math.floor(rect.y*Math.abs(h)/height),y1=Math.min(Math.abs(h),Math.floor((rect.y+rect.h)*Math.abs(h)/height));
     let changed=0;
@@ -75,11 +80,14 @@ try{
   console.log('Rects',source,target,await ev('RHWorkspace.state().backend'));
   const before=await list();
   assert.equal(before.length,1);
-  await shot('before');
+  const active=await box('tab:0:'+c);
+  await shot('before',null,[['active',active],['inactive',target,false,false]]);
   await press(source);
   await mouse('mouseMoved',pos,y);
   await wait('document.querySelector("[style*=grabbing]")!==null','grabbing cursor');
-  await shot('dragging',{x:target.x+target.w+1,y:target.y,w:3,h:target.h});
+  const ghost={x:pos-23,y:y+source.h/2+3,w:source.w,h:source.h};
+  await shot('dragging',{x:target.x+target.w+1,y:target.y,w:3,h:target.h},
+    [['active',active],['preview-top',ghost],['preview-bottom',ghost,true]]);
   await mouse('mouseReleased',pos,y,0);
   await wait('JSON.stringify(G.tabs.map(t=>t.id))==='+JSON.stringify(JSON.stringify([b,a,c])),'native reorder');
   const moved=await box('tab:0:'+a);

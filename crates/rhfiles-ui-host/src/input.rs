@@ -643,6 +643,51 @@ mod tests {
         }
     }
     #[test]
+    fn file_drag_uses_all_selected_rows_and_only_adds_plus_for_copy() {
+        use rhfiles_ui_kit::{Paint, Row};
+        for (index, ctrl, expected) in [
+            (2, false, vec!["拖动 3 个项目"]),
+            (2, true, vec!["拖动 3 个项目", "+"]),
+            (4, false, vec!["single.txt"]),
+        ] {
+            let mut host = tab_host();
+            let pane = &mut host.model.panes[1];
+            pane.viewport = Some(rect(100., 60., 200., 300.));
+            pane.count = 501;
+            pane.selected = 3;
+            pane.drag_summary = "拖动 3 个项目".into();
+            host.selection[1].indices = [2, 3, 500].into_iter().collect();
+            host.hits.push(Hit {
+                id: format!("file:1:{index}"),
+                rect: rect(100., 60., 200., 32.),
+            });
+            host.pages[1] = Some(crate::engine::Page {
+                pane: 1,
+                items: vec![Row {
+                    index,
+                    name: if index == 4 { "single.txt" } else { "folder" }.into(),
+                    folder: index == 2,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            host.process(mouse("down", 130., 72.));
+            let mut event = mouse("move", 170., 140.);
+            event.ctrl = ctrl;
+            host.process(event);
+            let scene = host.desktop_feedback();
+            let labels: Vec<_> = scene
+                .draw
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Text(_, _, _, text, _, _) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels, expected);
+        }
+    }
+    #[test]
     fn tab_drag_follows_mouse_without_rebuilding_layout_then_drops_over_close() {
         use rhfiles_ui_kit::Paint;
         let mut host = tab_host();

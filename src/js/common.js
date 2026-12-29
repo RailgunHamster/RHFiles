@@ -237,6 +237,9 @@ Object.assign(_builtinEn, {
   'dragDrop.title': 'Copy or move items?',
   'dragDrop.item': 'Choose what to do with "{name}".',
   'dragDrop.items': 'Choose what to do with {count} items.',
+  'dragPreview.folders': 'Dragging {count} folders',
+  'dragPreview.files': 'Dragging {count} files',
+  'dragPreview.items': 'Dragging {count} items',
   'dragDrop.destination': 'Destination: {path}',
   'alert.copyFailed': 'Copy failed: {error}',
   'preview.truncated': 'Large file · preview shortened',
@@ -682,39 +685,33 @@ function clearFileListForRender(list) {
   list.replaceChildren();
 }
 
-// Builds the drag image shown while dragging. A single item keeps the native
-// row snapshot, but a multi-selection must show every dragged item instead of
-// only the row the pointer grabbed.
-function buildFileDragGhost(paths) {
+// Use the full provider selection. A visible page or a file extension
+// cannot reliably identify all selected folders and files.
+function fileDragSummary(entries, indices = entries.keys()) {
+  let count = 0, folders = 0, files = 0;
+  for (const index of indices) {
+    if (index < 0 || index >= entries.length) continue;
+    count++;
+    const dir = entries[index]?.is_dir;
+    if (dir === true) folders++;
+    if (dir === false) files++;
+  }
+  if (count < 2) return '';
+  const kind = folders === count ? 'folders' : files === count ? 'files' : 'items';
+  return t('dragPreview.' + kind, {count});
+}
+
+function buildFileDragGhost(entries) {
   const ghost = document.createElement('div');
   ghost.className = 'file-drag-ghost';
-  const header = document.createElement('div');
-  header.className = 'file-drag-ghost-title';
-  header.textContent = t('status.items', { count: paths.length });
-  ghost.appendChild(header);
-  const list = document.createElement('div');
-  list.className = 'file-drag-ghost-list';
-  const shown = paths.slice(0, 4);
-  shown.forEach(path => {
-    const row = document.createElement('div');
-    row.className = 'file-drag-ghost-item';
-    row.textContent = String(path).split(/[\\/]/).filter(Boolean).pop() || path;
-    list.appendChild(row);
-  });
-  if (paths.length > shown.length) {
-    const more = document.createElement('div');
-    more.className = 'file-drag-ghost-more';
-    more.textContent = `+${paths.length - shown.length}`;
-    list.appendChild(more);
-  }
-  ghost.appendChild(list);
+  ghost.textContent = fileDragSummary(entries);
   return ghost;
 }
 
-function applyFileDragImage(dataTransfer, paths, sourceNode) {
+function applyFileDragImage(dataTransfer, entries) {
   if (!dataTransfer || typeof dataTransfer.setDragImage !== 'function') return;
-  if (paths.length < 2) return;
-  const ghost = buildFileDragGhost(paths);
+  if (entries.length < 2) return;
+  const ghost = buildFileDragGhost(entries);
   // The browser snapshots the element synchronously during dragstart, so it
   // only has to be in the layout for this turn.
   ghost.style.position = 'fixed';
@@ -727,18 +724,23 @@ function applyFileDragImage(dataTransfer, paths, sourceNode) {
   setTimeout(() => ghost.remove(), 0);
 }
 
-function setRhfilesFileDragData(dataTransfer, paths, isRight, sourceNode, event) {
+function setRhfilesFileDragData(dataTransfer, items, isRight, sourceNode, event) {
   if (!dataTransfer) return;
+  const byPath = new Map();
+  for (const item of items || []) {
+    const path = typeof item === 'string' ? item : item?.path;
+    if (typeof path === 'string' && path) byPath.set(path, item);
+  }
   const dragPayload = {
     kind: 'rhfiles-file-drag',
     sourceWindow: currentFileDragWindowId(),
     sourcePane: isRight ? 'right' : 'left',
-    paths: [...new Set((paths || []).filter(path => typeof path === 'string' && path))],
+    paths: [...byPath.keys()],
   };
   if (!dragPayload.paths.length) return;
   if(typeof nativeFileDrag!=='undefined'&&nativeFileDrag.start(event,dragPayload))return;
   rememberRhfilesFileDragSource(sourceNode);
-  applyFileDragImage(dataTransfer, dragPayload.paths, sourceNode);
+  if (byPath.size > 1) applyFileDragImage(dataTransfer, [...byPath.values()]);
   G._activeFileDragPayload = dragPayload;
   const payload = JSON.stringify(dragPayload);
   dataTransfer.effectAllowed = 'copyMove';

@@ -371,7 +371,6 @@ impl Text {
         })
     }
 
-    /// Returns true only for a path scrolled to its trailing component.
     pub(crate) fn draw(
         &mut self,
         p: &Painter,
@@ -381,14 +380,14 @@ impl Text {
         color: Color32,
         align: i8,
         bold: bool,
-    ) -> bool {
+    ) {
         if text.is_empty()
             || !r.is_positive()
             || !p.clip_rect().intersects(r)
             || !size.is_finite()
             || size <= 0.
         {
-            return false;
+            return;
         }
         let scale = p.ctx().pixels_per_point();
         let ppem64 = (size * scale * 64.).round().clamp(384., 16384.) as u32;
@@ -398,6 +397,7 @@ impl Text {
         let run = self.layout(text, px, weight, r.width() * scale, path);
         let width = run.total_advance_x;
         let tail = path && width > r.width() * scale;
+        let fade = tail.then(|| (r.left(), (r.width() * 0.12).min(12.)));
         let mut x = match align {
             _ if tail => r.right() * scale - width,
             0 => r.center().x * scale - width * 0.5,
@@ -439,31 +439,101 @@ impl Text {
                 // Color glyphs are already premultiplied in gamma space: only
                 // scale them by the text alpha, never tint or synthesize bold.
                 let a = color.a();
-                mesh.add_rect_with_uv(
+                add_glyph(
+                    &mut mesh,
                     target,
                     slot.uv,
                     Color32::from_rgba_premultiplied(a, a, a, a),
+                    fade,
                 );
                 continue;
             }
             if bold && !g.has_native_weight {
-                mesh.add_rect_with_uv(
+                add_glyph(
+                    &mut mesh,
                     target.translate(vec2(1. / scale, 0.)),
                     slot.uv,
                     color.gamma_multiply(0.65),
+                    fade,
                 );
             }
-            mesh.add_rect_with_uv(target, slot.uv, color);
+            add_glyph(&mut mesh, target, slot.uv, color, fade);
         }
         if !mesh.is_empty() {
             painter.add(mesh);
         }
-        tail
     }
 }
+
+// Fade only the glyph coverage. The title box can span the whole tab,
+// including its stroke, highlight and the floating preview's shadow.
+fn add_glyph(mesh: &mut Mesh, dst: Rect, uv: Rect, tint: Color32, fade: Option<(f32, f32)>) {
+    let Some((left, width)) = fade.filter(|(l, w)| dst.left() < l + w) else {
+        mesh.add_rect_with_uv(dst, uv, tint);
+        return;
+    };
+    if dst.right() <= left || !dst.is_positive() {
+        return;
+    }
+    let start = dst.left().max(left);
+    let end = dst.right().min(left + width);
+    let slice = |a, b| {
+        let u = |x: f32| uv.left() + (x - dst.left()) / dst.width() * uv.width();
+        (
+            Rect::from_min_max(pos2(a, dst.top()), pos2(b, dst.bottom())),
+            Rect::from_min_max(pos2(u(a), uv.top()), pos2(u(b), uv.bottom())),
+        )
+    };
+    // Split a wide glyph exactly where opacity reaches one, preserving UVs.
+    let (r, tex) = slice(start, end);
+    let first = mesh.vertices.len();
+    mesh.add_rect_with_uv(r, tex, tint);
+    for v in &mut mesh.vertices[first..] {
+        v.color = tint.gamma_multiply(((v.pos.x - left) / width).clamp(0., 1.));
+    }
+    if end < dst.right() {
+        let (r, tex) = slice(end, dst.right());
+        mesh.add_rect_with_uv(r, tex, tint);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipped_path_fades_only_glyphs_and_preserves_uvs() {
+        let tint = Color32::from_rgba_premultiplied(100, 80, 40, 160);
+        let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+        let mut mesh = Mesh::default();
+        let rect = |a, b| Rect::from_min_max(pos2(a, 5.), pos2(b, 15.));
+        add_glyph(&mut mesh, rect(0., 4.), uv, tint, Some((4., 12.)));
+        assert!(mesh.is_empty());
+        add_glyph(&mut mesh, rect(0., 32.), uv, tint, Some((4., 12.)));
+        assert_eq!(mesh.vertices.len(), 8);
+        for v in &mesh.vertices {
+            assert!([4., 16., 32.].contains(&v.pos.x));
+            assert_eq!(v.uv.x, v.pos.x / 32.);
+            assert_eq!(
+                v.color,
+                if v.pos.x == 4. {
+                    Color32::TRANSPARENT
+                } else {
+                    tint
+                }
+            );
+        }
+        mesh.clear();
+        add_glyph(&mut mesh, rect(10., 16.), uv, tint, Some((4., 12.)));
+        assert!(mesh
+            .vertices
+            .iter()
+            .any(|v| v.pos.x == 10. && v.color == tint.gamma_multiply(0.5)));
+        mesh.clear();
+        add_glyph(&mut mesh, rect(0., 32.), uv, tint, None);
+        assert_eq!(mesh.vertices.len(), 4);
+        assert!(mesh.vertices.iter().all(|v| v.color == tint));
+    }
 
     #[test]
     fn file_label_elision_preserves_complete_graphemes_and_path_tabs() {

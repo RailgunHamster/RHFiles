@@ -253,21 +253,37 @@ impl Engine {
             } else if c.dragging_tab() {
                 self.tab_feedback(&mut s, c, e);
             } else if c.dragging_files() {
-                let Some((title, icon)) = &c.drag_label else {
-                    continue;
-                };
                 let sel = &self.selection[c.pane];
                 let n = if c.row().is_some_and(|i| sel.indices.contains(&i)) {
                     sel.indices.len()
                 } else {
                     1
                 };
+                let pane = &self.model.panes[c.pane];
+                let generic;
+                let (title, icon) = if n > 1 {
+                    let summary = if pane.selected == n && !pane.drag_summary.is_empty() {
+                        pane.drag_summary.as_str()
+                    } else {
+                        generic = if self.model.language.starts_with("zh") {
+                            format!("拖动 {n} 个项目")
+                        } else {
+                            format!("Dragging {n} items")
+                        };
+                        &generic
+                    };
+                    (summary, "copy")
+                } else if let Some((title, icon)) = &c.drag_label {
+                    (title.as_str(), icon.as_str())
+                } else {
+                    continue;
+                };
                 if let Some(h) = self.hit(e.x, e.y) {
                     if self.accepts_drag(c, &h.id) {
                         s.round(h.rect.pad(1.), 5., "", "accent");
                     }
                 }
-                let w = 240f32.min(self.screen.w);
+                let w = (if n > 1 && n < 1000 { 208f32 } else { 240f32 }).min(self.screen.w);
                 let x = (e.x + 16.).min(self.screen.right() - w).max(0.);
                 let y = if e.y + 60. > self.screen.bottom() {
                     (e.y - 54.).max(0.)
@@ -278,14 +294,18 @@ impl Engine {
                 s.round(b.inner(0., 3., w, 39.), 9., "dragShadow", "");
                 s.round(b, 9., "card", "accent");
                 s.icon(b.inner(10., 9., 21., 21.), icon, "file");
-                s.left(b.inner(39., 0., w - 89., 39.), title, 13., "text");
-                s.round(b.inner(w - 44., 8., 35., 23.), 11., "accent", "");
-                let count = if e.ctrl {
-                    format!("+{n}")
-                } else {
-                    n.to_string()
-                };
-                s.center(b.inner(w - 44., 8., 35., 23.), &count, 12., "white");
+                let reserved = if e.ctrl { 79. } else { 49. };
+                s.left(
+                    b.inner(39., 0., (w - reserved).max(0.), 39.),
+                    title,
+                    13.,
+                    "text",
+                );
+                if e.ctrl {
+                    let badge = b.inner(w - 32., 8., 23., 23.);
+                    s.round(badge, 11., "accent", "");
+                    s.center(badge, "+", 15., "white");
+                }
             }
         }
         s

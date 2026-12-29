@@ -2100,7 +2100,7 @@
       }
     });
 
-    await test("[drag] Multi-selection drag image lists every dragged item", async () => {
+    await test("[drag] Multi-selection drag image summarizes the full payload", async () => {
       let captured = null;
       const transfer = {
         effectAllowed: '',
@@ -2110,10 +2110,11 @@
       try {
         setRhfilesFileDragData(transfer, ['C:\\one.txt', 'C:\\folder\\two.txt', 'C:\\three.txt'], false);
         assert(captured, "Multi-selection drag did not set a drag image");
-        assertIncludes(captured.textContent, '3', "Drag image does not show the item count");
-        assertIncludes(captured.textContent, 'one.txt', "Drag image is missing the first item");
-        assertIncludes(captured.textContent, 'two.txt', "Drag image is missing the second item");
-        assertIncludes(captured.textContent, 'three.txt', "Drag image is missing the third item");
+        assertEqual(captured.textContent, t('dragPreview.items',{count:3}), "Unknown types must use a generic summary");
+        const entries = [{path:'C:/a',is_dir:true},{path:'C:/b',is_dir:true}];
+        setRhfilesFileDragData(transfer, [...entries, entries[0]], false);
+        assertEqual(captured.textContent, t('dragPreview.folders',{count:2}), "Count unique folders");
+        assertEqual(G._activeFileDragPayload.paths.length, 2, "Summary must match the drop paths");
         captured = null;
         setRhfilesFileDragData(transfer, ['C:\\only.txt'], false);
         assertEqual(captured, null, "Single-item drag should keep the native row snapshot");

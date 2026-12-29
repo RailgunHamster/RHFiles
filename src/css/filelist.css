@@ -77,11 +77,8 @@
   border:1px solid var(--border); border-radius:8px;
   background:var(--bg-card); color:var(--text-2);
   box-shadow:0 10px 26px var(--shadow);
-  font-size:12px; pointer-events:none;
+  font-size:13px; white-space:nowrap; pointer-events:none;
 }
-.file-drag-ghost-title { margin-bottom:3px; color:var(--text); font-weight:600; font-size:11px; }
-.file-drag-ghost-item { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.5; }
-.file-drag-ghost-more { color:var(--text-4); font-size:11px; }
 .file-row .row-fname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
 .file-row .row-path { font-size:10px; color:var(--text-4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .file-list.search-results .file-row .row-name { min-width:0; }

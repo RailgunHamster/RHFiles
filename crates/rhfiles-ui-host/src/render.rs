@@ -282,34 +282,8 @@ impl Painter {
                             if !r.intersects(painter.clip_rect()) {
                                 continue;
                             }
-                            let clipped_tab = self.text.draw(
-                                &painter,
-                                r,
-                                text,
-                                *sz,
-                                color(m, key),
-                                *align,
-                                *bold,
-                            );
-                            if clipped_tab {
-                                let clipped =
-                                    painter.with_clip_rect(r.intersect(painter.clip_rect()));
-                                let bg = color(m, if key == "text" { "card" } else { "soft" });
-                                let mut fade = e::Mesh::default();
-                                let dx = (r.width() * 0.12).min(12.);
-                                fade.colored_vertex(r.left_top(), bg);
-                                fade.colored_vertex(r.left_bottom(), bg);
-                                fade.colored_vertex(
-                                    r.left_top() + vec2(dx, 0.),
-                                    Color::TRANSPARENT,
-                                );
-                                fade.colored_vertex(
-                                    r.left_bottom() + vec2(dx, 0.),
-                                    Color::TRANSPARENT,
-                                );
-                                fade.indices.extend([0, 1, 2, 2, 1, 3]);
-                                clipped.add(e::Shape::mesh(fade));
-                            }
+                            self.text
+                                .draw(&painter, r, text, *sz, color(m, key), *align, *bold);
                         }
                         Paint::Icon(b, name, key) => crate::icons::draw(
                             &mut self.text,
