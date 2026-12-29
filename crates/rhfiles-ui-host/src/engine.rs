@@ -82,7 +82,7 @@ pub struct Reply {
     pub wants_tick: bool,
     pub cursor: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub file_drag: Option<(i64, usize, usize)>,
+    pub file_drag: Option<(i64, usize, usize, usize)>,
     /// Input and painting, then surface acquisition and presentation, in microseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_drag_us: Option<[u64; 2]>,

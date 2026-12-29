@@ -466,7 +466,16 @@ const desktopWorkspaceBrowser = (() => {
         }
       }
     }
-    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,dragPage,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
+    function externalPaths(row,count){
+      if(trash||state.archivePath||!current()||!sameSelection())return null;
+      const index=order.original(row);
+      const source=entries[index];
+      if(!source)return null;
+      const indices=sel.has(index)?Array.from(sel):[index];
+      if(indices.length!==count||indices.some(i=>!entries[i]?.path||entries[i].is_recycle_entry||entries[i].archive_entry))return null;
+      return indices.map(i=>entries[i].path);
+    }
+    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,dragPage,externalPaths,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
       save(scroll){positions.set(tab,{path,epoch:token,offset:scroll.offset,layout:model.layout});}};
   }
   return {read,sidebar,active,displayChoice,filterInput,endFilter};

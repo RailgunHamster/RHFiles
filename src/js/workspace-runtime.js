@@ -136,7 +136,36 @@
     let lastMotion=0,videoDirty=false,frameTimeout=0;
     let capturedMouse=null,dragTimer=0,previousHoles;
     let fileDrag=null,spaceHeld=false,peek=null,mouseStart=null,movedMouse=false,wheelDistance=0;
+    // Keep the initiating frame. Neither a later selection nor a different
+    // page of the virtual list may supply paths for this gesture.
+    let shell=null;
+    function transfer(candidate){
+      if(shell!==candidate||!candidate.drag||!shown||blocked)return false;
+      const [pointer,pane,count,row]=candidate.drag;
+      if(pointer!==capturedMouse)return false;
+      shell=null;
+      if(!candidate.origin.externalDrag(candidate.press,pane,count,row))return false;
+      capturedMouse=null;spaceHeld=false;resetDrag();
+      if(input.hasPointerCapture?.(pointer))input.releasePointerCapture(pointer);
+      adapter.pointer?.({type:'pointercancel',pointerId:pointer,pointerType:'mouse'},send);
+      send({kind:'cancel',pointer,time:performance.now()});
+      return true;
+    }
+    function watchBoundary(candidate){
+      // Fall back to the actual Windows cursor when WebView2 coalesces the
+      // last move or stops delivering events outside the client rectangle.
+      candidate.timer=setTimeout(async()=>{
+        if(candidate!==shell)return;
+        let outside=false;
+        try{outside=await candidate.origin.outside();}catch{return;}
+        if(candidate!==shell)return;
+        if(outside)transfer(candidate);
+        else watchBoundary(candidate);
+      },32);
+    }
     function resetDrag(){
+      if(shell)clearTimeout(shell.timer);
+      shell=null;
       fileDrag=null;peek=null;mouseStart=null;movedMouse=false;wheelDistance=0;
     }
     // The native hit test owns the drag. Fetch names only on expansion or a
@@ -401,6 +430,11 @@
         inspectRequest?.resolve(hits);
         if(input.style.cursor!==result.cursor)input.style.cursor=result.cursor;
         fileDrag=capturedMouse!==null&&result.fileDrag?.[0]===capturedMouse?result.fileDrag:null;
+        if(shell&&fileDrag&&!shell.drag&&frame.sequence>shell.sequence){
+          shell.drag=fileDrag;
+          if(shell.outside)transfer(shell);
+          else watchBoundary(shell);
+        }
         if(!fileDrag)peek=null;
         else if(spaceHeld)showDragPage();
         pendingPages=scrolls.some(missing);
@@ -440,8 +474,14 @@
         try{input.setPointerCapture(e.pointerId)}catch{}
         if(e.pointerType==='mouse'&&e.button===0){
           resetDrag();capturedMouse=e.pointerId;mouseStart=[e.clientX,e.clientY];
+          if(e.isTrusted&&e.isPrimary&&last?.externalDrag)
+            shell={press:e,origin:last,sequence,outside:false,drag:null};
         }
         input.focus({preventScroll:true});
+      }
+      if(shell&&e.type==='pointermove'&&e.pointerId===capturedMouse&&e.isTrusted){
+        shell.outside=!!(e.buttons&1)&&(e.clientX<0||e.clientY<0||e.clientX>=innerWidth||e.clientY>=innerHeight);
+        if(shell.outside&&shell.drag&&transfer(shell))return;
       }
       if(e.type==='pointermove'&&mouseStart&&e.pointerId===capturedMouse&&
          Math.hypot(e.clientX-mouseStart[0],e.clientY-mouseStart[1])>5)movedMouse=true;

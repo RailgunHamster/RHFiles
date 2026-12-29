@@ -246,11 +246,11 @@ impl Engine {
         }
     }
 
-    pub(crate) fn file_drag(&self) -> Option<(i64, usize, usize)> {
+    pub(crate) fn file_drag(&self) -> Option<(i64, usize, usize, usize)> {
         self.captures
             .values()
             .find(|c| !self.model.phone && c.dragging_files())
-            .map(|c| (c.start.pointer, c.pane, self.drag_count(c)))
+            .and_then(|c| Some((c.start.pointer, c.pane, self.drag_count(c), c.row()?)))
     }
 
     pub(crate) fn desktop_feedback(&self) -> Scene {

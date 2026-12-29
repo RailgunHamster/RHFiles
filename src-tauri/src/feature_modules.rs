@@ -150,6 +150,8 @@ pub fn registry() -> Registry<tauri::ipc::Invoke<tauri::Wry>> {
         ],
         "desktop-drag" => [
             crate::native_drag::native_drag_start,
+            #[cfg(windows)]
+            crate::native_drag::native_drag_outside,
             crate::native_drag::native_drag_cache,
             crate::native_drag::native_drag_cache_list,
             #[cfg(all(windows,debug_assertions))]

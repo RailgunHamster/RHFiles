@@ -187,6 +187,35 @@ unsafe fn shell_object(
         unsafe { array.BindToHandler(None, &BHID_DataObject) }.map_err(|e| e.to_string())?;
     Ok(file_only::Files(original).into())
 }
+// WebView2 may stop delivering pointer moves at the edge while the physical
+// button is still down. Return only the boundary decision, never screen data.
+#[cfg(windows)]
+#[tauri::command]
+pub fn native_drag_outside(window: tauri::WebviewWindow) -> bool {
+    use windows::Win32::{
+        Foundation::{POINT, RECT},
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    };
+    let Ok(raw) = window.hwnd() else { return false };
+    let hwnd = windows::Win32::Foundation::HWND(raw.0);
+    let mut point = POINT::default();
+    let mut rect = RECT::default();
+    unsafe {
+        GetForegroundWindow() == hwnd
+            && primary_button_held(
+                GetSystemMetrics(SM_SWAPBUTTON) != 0,
+                GetAsyncKeyState(VK_LBUTTON.0 as i32),
+                GetAsyncKeyState(VK_RBUTTON.0 as i32),
+            )
+            && GetWindowRect(hwnd, &mut rect).is_ok()
+            && GetCursorPos(&mut point).is_ok()
+            && (point.x < rect.left
+                || point.x >= rect.right
+                || point.y < rect.top
+                || point.y >= rect.bottom)
+    }
+}
+
 #[cfg(windows)]
 unsafe fn shell_drag(
     paths: &[String],

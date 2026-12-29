@@ -4,20 +4,25 @@ const nativeFileDrag=(()=>{
   const prepared=new Map();let active=false;
   const text=(zh,en)=>String(_lang||'').startsWith('zh')?zh:en;
   const remote=path=>isDevicePath(path)||isFtpPath(path);
-  function start(event,payload){
+  function start(event,payload,workspace=false){
     if(IS_MAC||!invoke||!event?.isTrusted||active)return false;
     const paths=payload.paths.map(path=>remote(path)?prepared.get(path)?.target:path);
-    if(paths.some(path=>!path))return false;
+    if(paths.some(path=>!path)){
+      if(workspace)showNotice(text('请先右键选择“准备拖到其他应用”。','Prepare the selection for dragging into other apps first.'));
+      return false;
+    }
     if(payload.paths.some(path=>remote(path)&&Date.now()-prepared.get(path).at>300000)){
       for(const path of payload.paths)prepared.delete(path);
       showNotice(text('外拖副本已过期，请重新准备以避免发送旧内容。','Prepared copies expired; prepare again to avoid sending stale content.'));return false;
     }
-    event.preventDefault();active=true;
+    if(!workspace)event.preventDefault();
+    active=true;
     // One drag per preparation: the retained disk copy may outlive the drop,
     // but it must never silently stand in for a later remote-file revision.
     for(const path of payload.paths)prepared.delete(path);
     // Let the cancelled HTML drag unwind before entering the Shell's modal loop.
-    setTimeout(()=>call('native_drag_start',{paths,payload}).then(result=>{if(result?.status==='released')showNotice(text('鼠标已松开，拖拽未开始；请再次拖动。','The mouse was released before dragging started; drag again.'));}).catch(error=>showNotice(String(error))).finally(()=>{active=false;clearRhfilesFileDragSession();}),0);
+    const run=()=>call('native_drag_start',{paths,payload}).then(result=>{if(result?.status==='released')showNotice(text('鼠标已松开，拖拽未开始；请再次拖动。','The mouse was released before dragging started; drag again.'));}).catch(error=>showNotice(String(error))).finally(()=>{active=false;clearRhfilesFileDragSession();});
+    if(workspace)void run();else setTimeout(run,0);
     return true;
   }
   async function prepare(paths){

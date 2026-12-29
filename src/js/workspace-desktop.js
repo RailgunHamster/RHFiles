@@ -339,6 +339,15 @@
       return panes[paneFor(a)]?.action(a);
     }
     return {model,activate,selections:panes.map(p=>p.chosen),
+      externalDrag:liveWebControls?(event,pane,count,row)=>{
+        const paths=panes[pane]?.externalPaths(row,count);
+        if(!paths?.length||typeof nativeFileDrag==='undefined')return false;
+        return nativeFileDrag.start(event,{
+          kind:'rhfiles-file-drag',sourceWindow:currentFileDragWindowId(),
+          sourcePane:pane?'right':'left',paths
+        },true);
+      }:null,
+      outside:()=>invoke('native_drag_outside',{}),
       dragPage:(pane,start,length)=>panes[pane]?.dragPage(start,length)||[],
       rows:(i,from,to)=>panes[i].rows(from,to),
       current(a){
