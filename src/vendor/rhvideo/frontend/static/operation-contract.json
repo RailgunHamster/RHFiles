@@ -134,6 +134,30 @@
       ]
     },
     {
+      "id": "GET /api/v1/duplicates/arrangements",
+      "operation_id": "reversible_arrangements_api_v1_duplicates_arrangements_get",
+      "parameters": [
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 100000,
+            "minimum": 1,
+            "default": 1,
+            "title": "Page"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
       "id": "GET /api/v1/duplicates/choices",
       "operation_id": "saved_choices_api_v1_duplicates_choices_get",
       "parameters": [
@@ -216,6 +240,48 @@
           }
         }
       },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "DELETE /api/v1/duplicates/folds/{video_id}",
+      "operation_id": "unfold_videos_api_v1_duplicates_folds__video_id__delete",
+      "parameters": [
+        {
+          "name": "video_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Video Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/duplicates/folds/{video_id}",
+      "operation_id": "video_versions_api_v1_duplicates_folds__video_id__get",
+      "parameters": [
+        {
+          "name": "video_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Video Id"
+          }
+        }
+      ],
+      "body": null,
       "security": [
         {
           "HTTPBearer": []
@@ -523,7 +589,9 @@
             "enum": [
               "all",
               "ready",
-              "skipped"
+              "skipped",
+              "exact",
+              "same"
             ],
             "type": "string",
             "default": "all",
@@ -558,7 +626,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/RequestId"
+              "$ref": "#/components/schemas/ConfirmRequest"
             }
           }
         }
@@ -2287,6 +2355,28 @@
       ]
     },
     {
+      "id": "GET /api/v1/system/telegram-storage-usage",
+      "operation_id": "telegram_storage_usage_api_v1_system_telegram_storage_usage_get",
+      "parameters": [
+        {
+          "name": "force",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "Force"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
       "id": "GET /api/v1/system/watch-folder-usage",
       "operation_id": "watch_folder_usage_api_v1_system_watch_folder_usage_get",
       "parameters": [
@@ -2298,6 +2388,957 @@
             "type": "boolean",
             "default": false,
             "title": "Force"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/auth/connect",
+      "operation_id": "connect_telegram_api_v1_telegram_auth_connect_post",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/auth/logout",
+      "operation_id": "telegram_logout_api_v1_telegram_auth_logout_post",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/auth/send-code",
+      "operation_id": "telegram_send_code_api_v1_telegram_auth_send_code_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramSendCodeRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/auth/verify-code",
+      "operation_id": "telegram_verify_code_api_v1_telegram_auth_verify_code_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramVerifyCodeRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/auth/verify-password",
+      "operation_id": "telegram_verify_password_api_v1_telegram_auth_verify_password_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramVerifyPasswordRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/channels/load-more",
+      "operation_id": "load_more_telegram_channel_media_api_v1_telegram_channels_load_more_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramLoadMoreRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/channels/scan",
+      "operation_id": "scan_telegram_channel_api_v1_telegram_channels_scan_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramScanChannelRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/channels/{channel_key}/media",
+      "operation_id": "list_telegram_channel_media_api_v1_telegram_channels__channel_key__media_get",
+      "parameters": [
+        {
+          "name": "channel_key",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Key"
+          }
+        },
+        {
+          "name": "category",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Category"
+          }
+        },
+        {
+          "name": "search",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "",
+            "title": "Search"
+          }
+        },
+        {
+          "name": "status",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Status"
+          }
+        },
+        {
+          "name": "date_from",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "",
+            "title": "Date From"
+          }
+        },
+        {
+          "name": "date_to",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "",
+            "title": "Date To"
+          }
+        },
+        {
+          "name": "topic_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "msg_desc",
+            "title": "Sort"
+          }
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "title": "Page"
+          }
+        },
+        {
+          "name": "page_size",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1,
+            "default": 60,
+            "title": "Page Size"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/channels/{channel_key}/messages/{msg_id}/thumbnail",
+      "operation_id": "get_telegram_thumbnail_api_v1_telegram_channels__channel_key__messages__msg_id__thumbnail_get",
+      "parameters": [
+        {
+          "name": "channel_key",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Key"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/dialogs",
+      "operation_id": "list_telegram_dialogs_api_v1_telegram_dialogs_get",
+      "parameters": [
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 500,
+            "minimum": 1,
+            "default": 200,
+            "title": "Limit"
+          }
+        },
+        {
+          "name": "search",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "",
+            "title": "Search"
+          }
+        },
+        {
+          "name": "include_archived",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "Include Archived"
+          }
+        },
+        {
+          "name": "force_refresh",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "Force Refresh"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/downloads/start",
+      "operation_id": "start_telegram_download_api_v1_telegram_downloads_start_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramStartDownloadRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/files",
+      "operation_id": "list_telegram_downloaded_files_api_v1_telegram_files_get",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "category",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Category"
+          }
+        },
+        {
+          "name": "search",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "",
+            "title": "Search"
+          }
+        },
+        {
+          "name": "disk_status",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Disk Status"
+          }
+        },
+        {
+          "name": "favorite_status",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Favorite Status"
+          }
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "downloaded_desc",
+            "title": "Sort"
+          }
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "title": "Page"
+          }
+        },
+        {
+          "name": "page_size",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 5000,
+            "minimum": 1,
+            "default": 50,
+            "title": "Page Size"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/delete",
+      "operation_id": "delete_telegram_files_api_v1_telegram_files_delete_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramDeleteFilesRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/favorites/move",
+      "operation_id": "move_telegram_favorite_files_api_v1_telegram_files_favorites_move_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramMoveFavoritesRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/files/favorites/summary",
+      "operation_id": "get_telegram_favorites_summary_api_v1_telegram_files_favorites_summary_get",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "default": "all",
+            "title": "Channel Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/purge-missing",
+      "operation_id": "purge_missing_telegram_files_api_v1_telegram_files_purge_missing_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramPurgeMissingRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/redownload",
+      "operation_id": "redownload_telegram_files_api_v1_telegram_files_redownload_post",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramRedownloadRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/files/{channel_id}/{msg_id}/content",
+      "operation_id": "download_telegram_local_file_api_v1_telegram_files__channel_id___msg_id__content_get",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        },
+        {
+          "name": "token",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        }
+      ],
+      "body": null,
+      "security": []
+    },
+    {
+      "id": "PUT /api/v1/telegram/files/{channel_id}/{msg_id}/favorite",
+      "operation_id": "toggle_telegram_file_favorite_api_v1_telegram_files__channel_id___msg_id__favorite_put",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        }
+      ],
+      "body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramFavoriteToggleRequest"
+            }
+          }
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/{channel_id}/{msg_id}/open",
+      "operation_id": "open_telegram_downloaded_file_api_v1_telegram_files__channel_id___msg_id__open_post",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/files/{channel_id}/{msg_id}/open-folder",
+      "operation_id": "open_telegram_downloaded_file_folder_api_v1_telegram_files__channel_id___msg_id__open_folder_post",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/files/{channel_id}/{msg_id}/thumbnail",
+      "operation_id": "get_telegram_downloaded_file_thumbnail_api_v1_telegram_files__channel_id___msg_id__thumbnail_get",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Channel Id"
+          }
+        },
+        {
+          "name": "msg_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "title": "Msg Id"
+          }
+        },
+        {
+          "name": "token",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        }
+      ],
+      "body": null,
+      "security": []
+    },
+    {
+      "id": "DELETE /api/v1/telegram/history",
+      "operation_id": "clear_telegram_history_api_v1_telegram_history_delete",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/settings",
+      "operation_id": "get_telegram_settings_api_v1_telegram_settings_get",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "PUT /api/v1/telegram/settings",
+      "operation_id": "update_telegram_settings_api_v1_telegram_settings_put",
+      "parameters": [],
+      "body": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TelegramSettingsUpdate"
+            }
+          }
+        },
+        "required": true
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/status",
+      "operation_id": "get_telegram_status_api_v1_telegram_status_get",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/tasks",
+      "operation_id": "get_telegram_tasks_api_v1_telegram_tasks_get",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/tasks/pause-all",
+      "operation_id": "pause_all_telegram_tasks_api_v1_telegram_tasks_pause_all_post",
+      "parameters": [
+        {
+          "name": "after_current",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "After Current"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/tasks/resume-all",
+      "operation_id": "resume_all_telegram_tasks_api_v1_telegram_tasks_resume_all_post",
+      "parameters": [],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "DELETE /api/v1/telegram/tasks/{task_id}",
+      "operation_id": "cancel_telegram_task_api_v1_telegram_tasks__task_id__delete",
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Task Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/tasks/{task_id}/pause",
+      "operation_id": "pause_telegram_task_api_v1_telegram_tasks__task_id__pause_post",
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Task Id"
+          }
+        },
+        {
+          "name": "after_current",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "default": false,
+            "title": "After Current"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/tasks/{task_id}/resume",
+      "operation_id": "resume_telegram_task_api_v1_telegram_tasks__task_id__resume_post",
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Task Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "POST /api/v1/telegram/tasks/{task_id}/retry-failed",
+      "operation_id": "retry_failed_telegram_task_api_v1_telegram_tasks__task_id__retry_failed_post",
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "title": "Task Id"
+          }
+        }
+      ],
+      "body": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "id": "GET /api/v1/telegram/topics",
+      "operation_id": "list_telegram_topics_api_v1_telegram_topics_get",
+      "parameters": [
+        {
+          "name": "channel",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Channel"
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "maximum": 500,
+            "minimum": 1,
+            "default": 100,
+            "title": "Limit"
           }
         }
       ],
@@ -2924,9 +3965,11 @@
     "buildPicStripOrder",
     "buildPlaylistEntries",
     "calcGridLayout",
+    "cancelMediaPageRequest",
     "cancelPicStripHover",
     "cancelPicStripTouch",
     "cancelPreviewDeleteExecution",
+    "cancelTelegramMasonry",
     "changeFavPage",
     "changeGridPage",
     "changeNovelPage",
@@ -2978,6 +4021,7 @@
     "cycleMediaSpeed",
     "cyclePlaylistSpeed",
     "deleteSavedGridOrder",
+    "deleteTelegramMasonryFile",
     "doReplaceConfirm",
     "doReplaceEstimate",
     "doShuffle",
@@ -3054,6 +4098,7 @@
     "gridToggleCellExpandCell",
     "gridToggleVideo",
     "gridToggleVideoMute",
+    "gridToggleVideoRotation",
     "gridTouchEnd",
     "gridTouchStart",
     "gridUpdatePlayAllButton",
@@ -3072,6 +4117,7 @@
     "isPointOutsideMediaElement",
     "isPortraitResolution",
     "isPreviewDeleteMarked",
+    "isTouchTap",
     "jumpGridPage",
     "jumpPage",
     "jumpPicPage",
@@ -3105,6 +4151,7 @@
     "loadGrid",
     "loadGridTagPrefs",
     "loadMediaTagFilter",
+    "loadMoreTelegramMasonry",
     "loadNovelIndex",
     "loadNovelPreviewPage",
     "loadNovels",
@@ -3115,13 +4162,17 @@
     "loadRotationPref",
     "loadSavedGridOrdersForPartition",
     "loadStorageUsage",
+    "loadTelegramStorage",
     "loadTrash",
     "loadVideoIndex",
+    "loadVideoSortPreference",
     "loadVideos",
     "loadWatchFolderUsage",
     "loadWatchFolders",
     "login",
     "logout",
+    "markVideoReleased",
+    "maybeLoadTelegramMasonry",
     "mediaDeleteBtn",
     "mediaDeleteTarget",
     "mediaKeyHandler",
@@ -3139,7 +4190,9 @@
     "mediaWheelHandler",
     "navMedia",
     "navPicStripVideo",
+    "navigateMediaPage",
     "nextSearchRender",
+    "nextTelegramMasonryEntry",
     "normalizeFavItem",
     "normalizeGridOrderSnapshots",
     "notify",
@@ -3188,6 +4241,7 @@
     "openGridOrderSaveModal",
     "openGridTagDrawer",
     "openKenburns",
+    "openListMediaBrowse",
     "openMediaViewer",
     "openNovelFromAddress",
     "openNovelPreview",
@@ -3195,6 +4249,7 @@
     "openNovelTagDrawer",
     "openPicStrip",
     "openPicStripScreenshot",
+    "openTelegramMasonry",
     "openTimeline",
     "openTrashPreview",
     "openVideo",
@@ -3225,6 +4280,7 @@
     "pictureStarBtnHtml",
     "planKenburnsFade",
     "playDuplicateVideo",
+    "playListVideoSequential",
     "playPicStripVideo",
     "playSuper",
     "playSuperLocal",
@@ -3276,9 +4332,12 @@
     "register",
     "reindexGridItems",
     "releasePicStripVideo",
+    "releaseVideoPlayback",
     "removeMediaTagGroup",
     "removePictureFromLocalState",
     "removePictureFromStripState",
+    "removeTelegramMasonryEntry",
+    "removeVideoFromPlaylist",
     "removeWatchFolder",
     "renderCleanupStep1",
     "renderFavorites",
@@ -3306,6 +4365,7 @@
     "renderQueueStatus",
     "renderReplacementProgress",
     "renderTaskProgress",
+    "renderTelegramStorage",
     "renderVideoProcessingProgress",
     "renderVideos",
     "renderWatchFolderUsage",
@@ -3341,6 +4401,7 @@
     "restoreTrash",
     "resumeBrowse",
     "resumePageAudio",
+    "rewindTelegramMasonryPager",
     "rhDebug",
     "saveBrowsePosition",
     "saveGridOrder",
@@ -3353,6 +4414,7 @@
     "savePicStripScroll",
     "savePlaylistState",
     "saveRotationPref",
+    "saveVideoSortPreference",
     "scanWatchFolder",
     "scheduleSearch",
     "scheduleStoragePoll",
@@ -3379,6 +4441,7 @@
     "setPicStripFullscreen",
     "setPicStripMode",
     "setPicStripScroll",
+    "setRotationPref",
     "shouldRotate",
     "showApp",
     "showBatchReplaceModal",
@@ -3414,11 +4477,14 @@
     "syncPicStripGridOrder",
     "syncPicStripVideoTiles",
     "syncVideoSelection",
+    "telegramContextTarget",
+    "tgStarBtnHtml",
     "timelineKeyHandler",
     "timelineSeek",
     "timelineStep",
     "toggleFavorite",
     "toggleFavshow",
+    "toggleFavshowRotation",
     "toggleGlobalQueue",
     "toggleGridPlayAll",
     "toggleGridTagGroup",
@@ -3434,6 +4500,8 @@
     "togglePlaylistLoop",
     "togglePreviewDelete",
     "togglePreviewDeleteFromButton",
+    "toggleTelegramBrowseFavorite",
+    "toggleTelegramStarButton",
     "toggleVideoMultiSelect",
     "toggleVideoSelect",
     "toggleWatchFolder",
@@ -3445,12 +4513,14 @@
     "updateKenburnsDuration",
     "updateKenburnsFadeCfg",
     "updateKenburnsOverlap",
+    "updateMediaCounter",
     "updateMediaProgress",
     "updateMediaProgressVisibility",
     "updateMediaRotBtn",
     "updateMediaTagFilter",
     "updatePageVolumeControl",
     "updatePerVideoLabel",
+    "updatePicStripCount",
     "updatePicStripDeleteButton",
     "updatePicStripImageTile",
     "updatePicStripSpeedUI",
@@ -3461,7 +4531,10 @@
     "updateTimelineLabel",
     "updateVideoBatchBar",
     "updateVideoLoudnessMap",
+    "versionsButton",
     "videoLoudnessGain",
+    "videoSortKey",
+    "videoWasJustReleased",
     "watchUsageDate",
     "watchUsagePercent",
     "watchUsageTone",
@@ -3481,21 +4554,23 @@
     "static/config-backups.js",
     "static/duplicates.js",
     "static/duplicate-rules.js",
+    "static/video-controls.js",
+    "static/telegram.js",
     "static/app-entry.js"
   ],
   "sources": {
-    "static/app-entry.js": "9fb0a0bc1a834b67b60887b31cad773a4c25d64cd3520165d8933204a0b3c916",
-    "static/app.css": "c2e0d970aa3f5e0cda9560867bafc074fc527018adbad7e569109f7bff0f0c81",
-    "static/app.js": "020c5893389732e4b54ce0f9f8105371f22bd8a63cb5da81279ab664c8365ef3",
-    "static/automation-api.js": "103a92d0fa3aace2138975f7f11bc06551c8172f698e1026711424984751915a",
+    "static/app-entry.js": "a78397118bc421cfa37351ad6b1cbb5d483b2ffc05c5ddc8e613c4275a8e2fc1",
+    "static/app.css": "17373519d18591556507d831a4b9af17a9505f079b695ab04306f9e572b7b6e0",
+    "static/app.js": "8fcd5f09bc5debae8612f8f338ba00d1dcf81ee42895646dedb73e87d4890271",
+    "static/automation-api.js": "2258a383cb04633c0347e2cb9179a28afe1e03d5289ec2ebad5d815dd9107d53",
     "static/config-backups.js": "b735cc033d19dc4b6d1c9892936bb52924e941c2093fd4aa3708476d4d5f1d1e",
-    "static/duplicate-rules.js": "b87e670bdbb7703e68427f1ef7fe6504e752570d9039445ec23f4af67ee18150",
-    "static/duplicates.js": "e7fd606cc4e574f9d6b422d02b515896f74c3310235caa06c00f3455a77108dc",
+    "static/duplicate-rules.js": "434021ed6bc6ab7ac172eacabb34e99cf61d6359b95da5b7c812c2f26e290e85",
+    "static/duplicates.js": "8e72832cca373ba22b4b57db16ce4ffa4b377b6f9b5c51c5ac91d62bf1509831",
     "static/favorite-exports.js": "fce7343b2cb9aae309b15306e17cd69e899836d639ca8ded080c23e8dcf9e4e1",
-    "static/host-media.css": "c857c102d48f0c944aa34518bf5c44efdaded75f948aadb7d9174cd8d1167b18",
-    "static/host-media.js": "5df16f2a45f8aa82099919c48773a9b260687ac67be40262e5c8c68d16fa7959",
-    "static/image-preview.js": "14d7dbd38db961f95fb053c1607fa09224fc3941ff73a2a15bbcd2aa210a5f89",
-    "static/index.html": "ca28346993fa50657ce39fe676ba5923922e8e829a6e412a8151e59f32db2807",
+    "static/host-media.css": "f8cd02be7323c9ae31750a1fa73e22f1e3f2760e17a4622564abdbdb127e60b3",
+    "static/host-media.js": "c933aea0d9c3f88619557282a6a5a6a6cbc84efe16ce8940b2ec84221d5a3078",
+    "static/image-preview.js": "87a930eac59957174ea6590d85ecf885800350e7a695463c2f4dae2b79d9fb18",
+    "static/index.html": "ef4f0c1e5aecba094dd57f0ad1d71802e9a2cb738943d88aedc2597e4f79433f",
     "static/platform.js": "6a5f270576429bc94a0470af26b1e9cdff757d4814e3b3beed010a832bb2a5de",
     "static/search-client.js": "ff3fdd0cc04857aa4d891d893e847d2e0d542456ab06fdda2fdca3291230b024",
     "static/search-core.js": "74fc781c94054e5d6a2a3287a0e8dfb07a6e8f3c6861f70b39ca285f98a5f7e0",
@@ -3503,7 +4578,9 @@
     "static/settings.js": "ec569d46558a841601e169555781612a6ef4ec3c309527e383f2db2d3b374ba7",
     "static/storage-savings.js": "a29109ca345dbc83e337ae715795467fa18032600f9876e30874b033c819b3a9",
     "static/tag-filter.js": "9394151bc4c2743d960f055286e90ca078d453a0220af42c920befc71047f685",
-    "static/task-center.js": "afd25697961efcc9f984af64cff0fcc4bba666418eefec156f04cc57d3405f64"
+    "static/task-center.js": "afd25697961efcc9f984af64cff0fcc4bba666418eefec156f04cc57d3405f64",
+    "static/telegram.js": "a283044f4028f508bd1d4b5997a89fe54323afa08b8203bc6542560258cb9b90",
+    "static/video-controls.js": "600c094a10b8c775102844db6ade4a30ba60db4b2a15a6a6113e43b40072b05f"
   },
   "ui_adapters": [
     "click",
@@ -3518,5 +4595,5 @@
     "media",
     "fullscreen"
   ],
-  "schemas_sha256": "007f2125fafb5d89719ebc3ce647eddfcb09bde9e4b7b7609b01d86b663f35de"
+  "schemas_sha256": "82b37db0d7f47bcf596646f5ca3f9954eb3ac47640eaa78c47469a6ae1502dd0"
 }

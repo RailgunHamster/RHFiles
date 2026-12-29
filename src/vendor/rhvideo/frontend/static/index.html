@@ -10,13 +10,15 @@
     <link rel="icon" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256" href="/static/rhvideo-icon.ico?v=20261108-1">
     <link rel="icon" type="image/svg+xml" sizes="any" href="/static/rhvideo-icon.svg?v=20261108-1">
     <link rel="apple-touch-icon" href="/static/rhvideo-icon.png?v=20261108-1">
-    <link rel="stylesheet" href="/static/app.css?v=20261220-masonry-video-1">
+    <link rel="stylesheet" href="/static/app.css?v=grid-toolbar-1">
     <link rel="stylesheet" href="/static/theme.css?v=20261108-icon-1">
     <link rel="stylesheet" href="/static/task-center.css?v=20261029-prioritize-1">
-    <link rel="stylesheet" href="/static/image-preview.css?v=20261112-masonry-hover-1">
+    <link rel="stylesheet" href="/static/image-preview.css?v=tg-masonry-1">
     <link rel="stylesheet" href="/static/settings.css?v=20261028-config-backup-1">
     <link rel="stylesheet" href="/static/favorite-exports.css?v=20261028-1">
-    <link rel="stylesheet" href="/static/duplicates.css?v=20261102-multiple-keepers-1">
+    <link rel="stylesheet" href="/static/duplicates.css?v=duplicate-results-1">
+    <link rel="stylesheet" href="/static/telegram.css?v=tg-player-2">
+    <link rel="stylesheet" href="/static/video-controls.css?v=touch-seek-1">
 </head>
 <body>
     <div id="toast-container"></div>
@@ -84,6 +86,7 @@
                 <button class="tab-btn" data-rh-click="h14" data-rh-a-h14="[]" id="tab-btn-favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.8a5.2 5.2 0 0 0-7.4 0L12 6.2l-1.4-1.4a5.2 5.2 0 0 0-7.4 7.4L12 21l8.8-8.8a5.2 5.2 0 0 0 0-7.4Z"/></svg><span>喜爱</span></button>
                 <button class="tab-btn" data-rh-click="h15" data-rh-a-h15="[]" id="tab-btn-duplicates"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="13" height="13" rx="3"/><path d="M9 19v2h12V9h-2M7 9l2 2 4-4"/></svg><span>疑似重复</span></button>
                 <button class="tab-btn" data-rh-click="h16" data-rh-a-h16="[]" id="tab-btn-storage"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>存储</span></button>
+                <button class="tab-btn" data-rh-click="h17" data-rh-a-h17="[]" id="tab-btn-telegram"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5 2 12.5l7 2.2M21 5l-3.5 14-6.5-4.3M21 5 9 14.7m0 0v4.3l3.2-3.2"/></svg><span>Telegram</span></button>
             </div>
 
             <!-- Tab: Grid -->
@@ -93,44 +96,44 @@
                     <div class="grid-controls">
                         <label>
                             每视频截图:
-                            <input type="range" id="per-video-slider" min="2" max="30" value="8" data-rh-input="h17" data-rh-a-h17="[]">
+                            <input type="range" id="per-video-slider" min="2" max="30" value="8" data-rh-input="h18" data-rh-a-h18="[]">
                             <span class="interval-val" id="per-video-value">8</span>张
                         </label>
-                        <button class="btn" data-rh-click="h18" data-rh-a-h18="[]" style="padding:8px 16px;font-size:0.85em">刷新</button>
-                        <button class="btn btn-secondary" id="cleanup-btn" data-rh-click="h19" data-rh-a-h19="[]" style="padding:8px 16px;font-size:0.85em">清理多余帧</button>
-                        <button class="btn btn-secondary" data-rh-click="h20" data-rh-a-h20="[]" style="padding:8px 16px;font-size:0.85em">随机打乱</button>
-                        <button class="btn btn-secondary" data-rh-click="h21" data-rh-a-h21="[]">紧凑瀑布流</button>
-                         <button class="btn btn-secondary" id="grid-save-order-btn" data-rh-click="h22" data-rh-a-h22="[]" style="padding:8px 16px;font-size:0.85em" title="保存当前截图顺序">保存当前顺序</button>
-                         <select id="grid-saved-order-select" class="grid-order-select" data-rh-change="h23" data-rh-a-h23="[]" title="选择要恢复的截图顺序" aria-label="已保存的截图顺序">
+                        <button class="btn" data-rh-click="h19" data-rh-a-h19="[]" style="padding:8px 16px;font-size:0.85em">刷新</button>
+                        <button class="btn btn-secondary" id="cleanup-btn" data-rh-click="h20" data-rh-a-h20="[]" style="padding:8px 16px;font-size:0.85em">清理多余帧</button>
+                        <button class="btn btn-secondary" data-rh-click="h21" data-rh-a-h21="[]" style="padding:8px 16px;font-size:0.85em">随机打乱</button>
+                        <button class="btn btn-secondary" data-rh-click="h22" data-rh-a-h22="[]">紧凑瀑布流</button>
+                         <button class="btn btn-secondary" id="grid-save-order-btn" data-rh-click="h23" data-rh-a-h23="[]" style="padding:8px 16px;font-size:0.85em" title="保存当前截图顺序">保存当前顺序</button>
+                         <select id="grid-saved-order-select" class="grid-order-select" data-rh-change="h24" data-rh-a-h24="[]" title="选择要恢复的截图顺序" aria-label="已保存的截图顺序">
                              <option value="">选择已保存顺序</option>
                          </select>
-                         <button class="btn btn-secondary" id="grid-restore-saved-order-btn" data-rh-click="h24" data-rh-a-h24="[]" style="padding:8px 16px;font-size:0.85em" title="恢复最近保存的截图顺序" disabled>恢复选中顺序</button>
-                         <button class="btn btn-secondary" id="grid-delete-saved-order-btn" data-rh-click="h25" data-rh-a-h25="[]" style="padding:8px 12px;font-size:0.85em" title="删除选中的保存顺序" disabled>删除选中</button>
-                        <button class="btn btn-secondary" data-rh-click="h26" data-rh-a-h26="[]" style="padding:8px 16px;font-size:0.85em">恢复默认顺序</button>
+                         <button class="btn btn-secondary" id="grid-restore-saved-order-btn" data-rh-click="h25" data-rh-a-h25="[]" style="padding:8px 16px;font-size:0.85em" title="恢复最近保存的截图顺序" disabled>恢复选中顺序</button>
+                         <button class="btn btn-secondary" id="grid-delete-saved-order-btn" data-rh-click="h26" data-rh-a-h26="[]" style="padding:8px 12px;font-size:0.85em" title="删除选中的保存顺序" disabled>删除选中</button>
+                        <button class="btn btn-secondary" data-rh-click="h27" data-rh-a-h27="[]" style="padding:8px 16px;font-size:0.85em">恢复默认顺序</button>
                          <span id="grid-order-status" class="grid-order-status" aria-live="polite"></span>
-                        <button class="btn btn-play" id="playlist-btn" data-rh-click="h27" data-rh-a-h27="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▶ 连播</button>
-                        <button class="btn btn-play" id="gridplay-btn" data-rh-click="h28" data-rh-a-h28="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">⊞ 网格播放</button>
-                        <button class="btn btn-play" data-rh-click="h29" data-rh-a-h29="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▣ 自动放映</button>
-                        <button class="btn btn-secondary" id="resume-btn" data-rh-click="h30" data-rh-a-h30="[]" style="padding:8px 16px;font-size:0.85em;display:none">继续浏览</button>
+                        <button class="btn btn-play" id="playlist-btn" data-rh-click="h28" data-rh-a-h28="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▶ 连播</button>
+                        <button class="btn btn-play" id="gridplay-btn" data-rh-click="h29" data-rh-a-h29="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">⊞ 网格播放</button>
+                        <button class="btn btn-play" data-rh-click="h30" data-rh-a-h30="[]" style="padding:8px 16px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▣ 自动放映</button>
+                        <button class="btn btn-secondary" id="resume-btn" data-rh-click="h31" data-rh-a-h31="[]" style="padding:8px 16px;font-size:0.85em;display:none">继续浏览</button>
                         <label style="font-size:0.85em;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0">
-                            <input type="checkbox" id="mix-pictures" data-rh-change="h31" data-rh-a-h31="[]" style="margin:0">含图片
+                            <input type="checkbox" id="mix-pictures" data-rh-change="h32" data-rh-a-h32="[]" style="margin:0">含图片
                         </label>
                         <span class="grid-stats" id="grid-stats"></span>
                     </div>
                     <div class="grid-tag-bar" aria-label="截图标签筛选">
                         <span class="grid-tag-label">标签</span>
-                        <button class="grid-tag-current" id="grid-tag-current" data-rh-click="h32" data-rh-a-h32="[]" title="打开标签管理">全部截图</button>
-                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h33" data-rh-a-h33="[]">组合筛选</button>
-                        <button class="media-tag-clear hidden" id="grid-tags-clear" data-rh-click="h34" data-rh-a-h34="[]">清除</button>
-                        <div class="media-tag-chips" id="grid-tag-chips" data-rh-click="h35" data-rh-a-h35="[]"></div>
+                        <button class="grid-tag-current" id="grid-tag-current" data-rh-click="h33" data-rh-a-h33="[]" title="打开标签管理">全部截图</button>
+                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h34" data-rh-a-h34="[]">组合筛选</button>
+                        <button class="media-tag-clear hidden" id="grid-tags-clear" data-rh-click="h35" data-rh-a-h35="[]">清除</button>
+                        <div class="media-tag-chips" id="grid-tag-chips" data-rh-click="h36" data-rh-a-h36="[]"></div>
                     </div>
                     <div id="folder-tabs" class="folder-tabs hidden"></div>
                     <div id="screenshot-grid" class="screenshot-grid"></div>
                     <div class="flex-between" style="margin-top:10px;font-size:0.85em;color:#888">
-                        <button class="btn btn-secondary" id="grid-prev" data-rh-click="h36" data-rh-a-h36="[]" style="padding:4px 12px">上一页</button>
+                        <button class="btn btn-secondary" id="grid-prev" data-rh-click="h37" data-rh-a-h37="[]" style="padding:4px 12px">上一页</button>
                         <span id="grid-page-info"></span>
-                        <span>跳至 <input type="number" id="grid-page-jump" data-rh-keydown="h37" data-rh-a-h37="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
-                        <button class="btn btn-secondary" id="grid-next" data-rh-click="h38" data-rh-a-h38="[]" style="padding:4px 12px">下一页</button>
+                        <span>跳至 <input type="number" id="grid-page-jump" data-rh-keydown="h38" data-rh-a-h38="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
+                        <button class="btn btn-secondary" id="grid-next" data-rh-click="h39" data-rh-a-h39="[]" style="padding:4px 12px">下一页</button>
                     </div>
                     <div id="grid-loading" class="grid-loading hidden">
                         <span class="spinner"></span> 加载截图中...
@@ -142,7 +145,7 @@
             <div id="tab-list" class="hidden">
                 <div class="card">
                     <div class="upload-row mb-10" style="padding-bottom:12px;border-bottom:1px solid #eee">
-                        <div class="import-area" data-rh-click="h39" data-rh-a-h39="[]">
+                        <div class="import-area" data-rh-click="h40" data-rh-a-h40="[]">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 9h18M9 15h6m-3-3v6"/></svg>
                             <p>自动监控设置（添加 / 管理监控文件夹）</p>
                         </div>
@@ -150,13 +153,13 @@
                     <div class="queue-bar mb-10 hidden" id="queue-bar">
                         <div class="queue-overview-header">
                             <span class="queue-overview-title">处理队列</span>
-                            <button type="button" id="list-queue-toggle" class="btn btn-secondary queue-overview-toggle" data-rh-click="h40" data-rh-a-h40="[]" aria-controls="global-queue-status" aria-expanded="false" title="展开队列"><span>队列浮层</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
+                            <button type="button" id="list-queue-toggle" class="btn btn-secondary queue-overview-toggle" data-rh-click="h41" data-rh-a-h41="[]" aria-controls="global-queue-status" aria-expanded="false" title="展开队列"><span>队列浮层</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
                         </div>
                         <div class="list-queue-row">
                         <span class="dot" id="queue-dot"></span>
                         <div class="queue-label" id="queue-text">默认压缩：空闲</div>
                         <div class="queue-actions">
-                          <button type="button" class="btn btn-secondary" data-rh-click="h41" data-rh-a-h41="[]">任务详情</button>
+                          <button type="button" class="btn btn-secondary" data-rh-click="h42" data-rh-a-h42="[]">任务详情</button>
                         </div>
                         <div class="queue-context" id="queue-context"><div class="queue-context-filename">暂无正在处理的视频</div><div class="queue-context-summary"></div></div>
                         </div>
@@ -164,7 +167,7 @@
                             <span class="dot" id="list-replacement-queue-dot"></span>
                             <div class="queue-label" id="list-replacement-queue-text">原片替换：空闲</div>
                             <div class="queue-actions">
-                            <button type="button" class="btn btn-secondary" data-rh-click="h42" data-rh-a-h42="[]">任务详情</button>
+                            <button type="button" class="btn btn-secondary" data-rh-click="h43" data-rh-a-h43="[]">任务详情</button>
                             </div>
                             <div class="queue-context" id="replacement-queue-context"><div class="queue-context-filename">暂无正在处理的视频</div><div class="queue-context-summary"></div></div>
                         </div>
@@ -172,8 +175,8 @@
                     <div class="flex-between mb-10 library-toolbar">
                         <h2 style="margin:0">视频 <span id="video-count" class="text-sm">(0)</span></h2>
                         <div class="library-search-group" style="flex:1;display:flex;gap:8px">
-                            <input type="text" id="search-input" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h43" data-rh-a-h43="[]" style="flex:1;padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none">
-                            <select id="sort-select" data-rh-change="h44" data-rh-a-h44="[]" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:0.8em;background:#fff">
+                            <input type="text" id="search-input" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h44" data-rh-a-h44="[]" style="flex:1;padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none">
+                            <select id="sort-select" data-rh-change="h45" data-rh-a-h45="[]" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:0.8em;background:#fff">
                                 <option value="date-desc">时间↓</option>
                                 <option value="date-asc">时间↑</option>
                                 <option value="size-desc">大小：大→小</option>
@@ -182,39 +185,39 @@
                             </select>
                         </div>
                         <div style="display:flex;gap:8px;align-items:center">
-                            <button class="btn btn-secondary" id="video-masonry-btn" data-rh-click="h45" data-rh-a-h45="[]">紧凑瀑布流</button>
-                            <button class="btn btn-play" id="seqplay-btn" data-rh-click="h46" data-rh-a-h46="[]" style="padding:6px 10px;font-size:0.75em;background:#5274e8;border-color:#5274e8" title="按当前列表顺序（含搜索与排序结果，跨页）从头整段连播，可边看边标记删除，关闭后统一执行">↧ 顺序连播</button>
-                            <button class="btn btn-play" id="seqplay-super-btn" data-rh-click="h47" data-rh-a-h47="[]" style="padding:6px 10px;font-size:0.75em;background:#8b5be2;border-color:#8b5be2" title="同上，但播放超压压缩版本（带宽占用更低）">↧ 顺序连播·超压</button>
-                            <button class="btn btn-secondary" id="multiselect-btn" data-rh-click="h48" data-rh-a-h48="[]" style="padding:6px 10px;font-size:0.75em" title="进入多选后，点击整行选中视频并批量操作">☐ 多选</button>
-                            <button class="btn btn-secondary" data-rh-click="h49" data-rh-a-h49="[]" style="padding:6px 10px;font-size:0.75em">替换任务</button>
-                                                                                    <button class="btn btn-secondary" data-rh-click="h50" data-rh-a-h50="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
-                             <button class="btn btn-secondary" data-rh-click="h51" data-rh-a-h51="[]" style="padding:6px 10px;font-size:0.75em" title="删除本地源文件已不存在的图片、视频和小说记录">清理本地已删除文件</button>
-                            <button class="btn btn-secondary" data-rh-click="h52" data-rh-a-h52="[]" style="padding:6px 10px;font-size:0.75em">导出</button>
-                            <button class="btn btn-secondary" data-rh-click="h53" data-rh-a-h53="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
+                            <button class="btn btn-secondary" id="video-masonry-btn" data-rh-click="h46" data-rh-a-h46="[]">紧凑瀑布流</button>
+                            <button class="btn btn-play" id="seqplay-btn" data-rh-click="h47" data-rh-a-h47="[]" style="padding:6px 10px;font-size:0.75em;background:#5274e8;border-color:#5274e8" title="按旧版「播放」路径播放当前列表首条视频并关联截图流（滚轮可直接切入截图浏览、支持返回截图）">▣ 截图式浏览</button>
+                            <button class="btn btn-play" id="seqplay-super-btn" data-rh-click="h48" data-rh-a-h48="[]" style="padding:6px 10px;font-size:0.75em;background:#8b5be2;border-color:#8b5be2" title="同上，但播放超压压缩版本（带宽占用更低）">▣ 截图式浏览·超压</button>
+                            <button class="btn btn-secondary" id="multiselect-btn" data-rh-click="h49" data-rh-a-h49="[]" style="padding:6px 10px;font-size:0.75em" title="进入多选后，点击整行选中视频并批量操作">☐ 多选</button>
+                            <button class="btn btn-secondary" data-rh-click="h50" data-rh-a-h50="[]" style="padding:6px 10px;font-size:0.75em">替换任务</button>
+                                                                                    <button class="btn btn-secondary" data-rh-click="h51" data-rh-a-h51="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
+                             <button class="btn btn-secondary" data-rh-click="h52" data-rh-a-h52="[]" style="padding:6px 10px;font-size:0.75em" title="删除本地源文件已不存在的图片、视频和小说记录">清理本地已删除文件</button>
+                            <button class="btn btn-secondary" data-rh-click="h53" data-rh-a-h53="[]" style="padding:6px 10px;font-size:0.75em">导出</button>
+                            <button class="btn btn-secondary" data-rh-click="h54" data-rh-a-h54="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
                         </div>
                     </div>
                     <div class="grid-tag-bar media-tag-bar" aria-label="视频标签筛选">
                         <span class="grid-tag-label">标签</span>
-                        <button class="grid-tag-current" id="video-tag-current" data-rh-click="h54" data-rh-a-h54="[]">全部视频</button>
-                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h55" data-rh-a-h55="[]">组合筛选</button>
-                        <button class="media-tag-clear hidden" id="video-tags-clear" data-rh-click="h56" data-rh-a-h56="[]">清除</button>
-                        <div class="media-tag-chips" id="video-tag-chips" data-rh-click="h57" data-rh-a-h57="[]"></div>
+                        <button class="grid-tag-current" id="video-tag-current" data-rh-click="h55" data-rh-a-h55="[]">全部视频</button>
+                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h56" data-rh-a-h56="[]">组合筛选</button>
+                        <button class="media-tag-clear hidden" id="video-tags-clear" data-rh-click="h57" data-rh-a-h57="[]">清除</button>
+                        <div class="media-tag-chips" id="video-tag-chips" data-rh-click="h58" data-rh-a-h58="[]"></div>
                     </div>
                     <div class="queue-bar mb-10 hidden" id="video-batch-bar" style="background:#e0f7fa;border-color:#b2ebf2">
                         <span id="video-batch-count">已选 0 个</span>
                         <span class="text-sm">点击行内任意位置选中 / 取消选中</span>
-                        <button class="btn btn-secondary" data-rh-click="h58" data-rh-a-h58="[]" style="padding:2px 10px;font-size:0.75em">全选本页</button>
-                        <button class="btn btn-secondary" data-rh-click="h59" data-rh-a-h59="[]" style="padding:2px 10px;font-size:0.75em">清空选择</button>
-                        <button class="btn" id="batch-replace-btn" data-rh-click="h60" data-rh-a-h60="[]" style="padding:2px 10px;font-size:0.75em" disabled>⇄ 批量替换原片</button>
-                        <button class="btn btn-secondary" data-rh-click="h61" data-rh-a-h61="[]" style="padding:2px 10px;font-size:0.75em;margin-left:auto">退出多选</button>
+                        <button class="btn btn-secondary" data-rh-click="h59" data-rh-a-h59="[]" style="padding:2px 10px;font-size:0.75em">全选本页</button>
+                        <button class="btn btn-secondary" data-rh-click="h60" data-rh-a-h60="[]" style="padding:2px 10px;font-size:0.75em">清空选择</button>
+                        <button class="btn" id="batch-replace-btn" data-rh-click="h61" data-rh-a-h61="[]" style="padding:2px 10px;font-size:0.75em" disabled>⇄ 批量替换原片</button>
+                        <button class="btn btn-secondary" data-rh-click="h62" data-rh-a-h62="[]" style="padding:2px 10px;font-size:0.75em;margin-left:auto">退出多选</button>
                     </div>
                     <div id="videos-loading" class="hidden"><span class="spinner"></span>加载中...</div>
                     <div id="videos-grid" class="video-grid"></div>
                     <div id="paginator" class="flex-between" style="margin-top:10px;font-size:0.85em;color:#888;gap:8px">
-                        <button class="btn btn-secondary" data-rh-click="h62" data-rh-a-h62="[]" style="padding:4px 12px">上一页</button>
+                        <button class="btn btn-secondary" data-rh-click="h63" data-rh-a-h63="[]" style="padding:4px 12px">上一页</button>
                         <span id="page-info"></span>
-                        <span>跳至 <input type="number" id="page-jump" data-rh-keydown="h63" data-rh-a-h63="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
-                        <button class="btn btn-secondary" data-rh-click="h64" data-rh-a-h64="[]" style="padding:4px 12px">下一页</button>
+                        <span>跳至 <input type="number" id="page-jump" data-rh-keydown="h64" data-rh-a-h64="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
+                        <button class="btn btn-secondary" data-rh-click="h65" data-rh-a-h65="[]" style="padding:4px 12px">下一页</button>
                     </div>
                 </div>
             </div>
@@ -224,7 +227,7 @@
             <div id="tab-pictures" class="hidden" data-image-preview="off">
                 <div class="card">
                     <div class="upload-row mb-10" style="padding-bottom:12px;border-bottom:1px solid #eee">
-                        <div class="import-area" data-rh-click="h65" data-rh-a-h65="[]">
+                        <div class="import-area" data-rh-click="h66" data-rh-a-h66="[]">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 9h18M9 15h6m-3-3v6"/></svg>
                             <p>自动监控设置（添加 / 管理监控文件夹）</p>
                         </div>
@@ -232,29 +235,29 @@
                     <div class="flex-between mb-10 library-toolbar">
                         <h2 style="margin:0">图片 <span id="pic-count" class="text-sm"></span></h2>
                         <div class="library-search-group" style="flex:1">
-                            <input type="text" id="pic-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h66" data-rh-a-h66="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:200px">
+                            <input type="text" id="pic-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h67" data-rh-a-h67="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:200px">
                         </div>
                         <div style="display:flex;gap:8px">
-                            <button class="btn" data-rh-click="h67" data-rh-a-h67="[]" style="padding:6px 14px;font-size:0.85em">连续浏览</button>
-                            <button class="btn btn-secondary" data-rh-click="h68" data-rh-a-h68="[]">紧凑瀑布流</button>
-                            <button class="btn btn-play" data-rh-click="h69" data-rh-a-h69="[]" style="padding:6px 14px;font-size:0.85em;background:#8b5be2">自动放映</button>
-                            <button class="btn btn-secondary" data-rh-click="h70" data-rh-a-h70="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
-                             <button class="btn btn-secondary" data-rh-click="h71" data-rh-a-h71="[]" style="padding:6px 10px;font-size:0.75em" title="删除本地源文件已不存在的图片、视频和小说记录">清理本地已删除文件</button>
-                            <button class="btn btn-secondary" data-rh-click="h72" data-rh-a-h72="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
+                            <button class="btn" data-rh-click="h68" data-rh-a-h68="[]" style="padding:6px 14px;font-size:0.85em">连续浏览</button>
+                            <button class="btn btn-secondary" data-rh-click="h69" data-rh-a-h69="[]">紧凑瀑布流</button>
+                            <button class="btn btn-play" data-rh-click="h70" data-rh-a-h70="[]" style="padding:6px 14px;font-size:0.85em;background:#8b5be2">自动放映</button>
+                            <button class="btn btn-secondary" data-rh-click="h71" data-rh-a-h71="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
+                             <button class="btn btn-secondary" data-rh-click="h72" data-rh-a-h72="[]" style="padding:6px 10px;font-size:0.75em" title="删除本地源文件已不存在的图片、视频和小说记录">清理本地已删除文件</button>
+                            <button class="btn btn-secondary" data-rh-click="h73" data-rh-a-h73="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
                         </div>
                     </div>
                     <div class="grid-tag-bar media-tag-bar" aria-label="图片标签筛选">
-                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="picture-tag-current" data-rh-click="h73" data-rh-a-h73="[]">全部图片</button>
-                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h74" data-rh-a-h74="[]">组合筛选</button><button class="media-tag-clear hidden" id="picture-tags-clear" data-rh-click="h75" data-rh-a-h75="[]">清除</button>
-                        <div class="media-tag-chips" id="picture-tag-chips" data-rh-click="h76" data-rh-a-h76="[]"></div>
+                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="picture-tag-current" data-rh-click="h74" data-rh-a-h74="[]">全部图片</button>
+                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h75" data-rh-a-h75="[]">组合筛选</button><button class="media-tag-clear hidden" id="picture-tags-clear" data-rh-click="h76" data-rh-a-h76="[]">清除</button>
+                        <div class="media-tag-chips" id="picture-tag-chips" data-rh-click="h77" data-rh-a-h77="[]"></div>
                     </div>
                     <div id="pic-loader" class="hidden"><span class="spinner"></span>加载中...</div>
                     <div id="pic-grid" class="screenshot-grid"></div>
                     <div class="flex-between" style="margin-top:10px;font-size:0.85em;color:#888">
-                        <button class="btn btn-secondary" id="pic-prev" data-rh-click="h77" data-rh-a-h77="[]" style="padding:4px 12px">上一页</button>
+                        <button class="btn btn-secondary" id="pic-prev" data-rh-click="h78" data-rh-a-h78="[]" style="padding:4px 12px">上一页</button>
                         <span id="pic-page-info"></span>
-                        <span>跳至 <input type="number" id="pic-page-jump" data-rh-keydown="h78" data-rh-a-h78="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
-                        <button class="btn btn-secondary" id="pic-next" data-rh-click="h79" data-rh-a-h79="[]" style="padding:4px 12px">下一页</button>
+                        <span>跳至 <input type="number" id="pic-page-jump" data-rh-keydown="h79" data-rh-a-h79="[]" style="width:50px;padding:2px 4px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;text-align:center" min="1"> 页</span>
+                        <button class="btn btn-secondary" id="pic-next" data-rh-click="h80" data-rh-a-h80="[]" style="padding:4px 12px">下一页</button>
                     </div>
                 </div>
             </div>
@@ -264,23 +267,23 @@
                 <div class="card">
                     <div class="flex-between mb-10 library-toolbar" style="flex-wrap:wrap;gap:10px">
                         <h2 style="margin:0">小说 <span id="novel-count" class="text-sm"></span></h2>
-                        <input type="text" id="novel-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h80" data-rh-a-h80="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:180px">
+                        <input type="text" id="novel-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h81" data-rh-a-h81="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:180px">
                         <div style="display:flex;gap:8px;align-items:center">
-                            <button class="btn btn-secondary" data-rh-click="h81" data-rh-a-h81="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
-                            <button class="btn btn-secondary" data-rh-click="h82" data-rh-a-h82="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
+                            <button class="btn btn-secondary" data-rh-click="h82" data-rh-a-h82="[]" style="padding:6px 10px;font-size:0.75em">暂存区</button>
+                            <button class="btn btn-secondary" data-rh-click="h83" data-rh-a-h83="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
                         </div>
                     </div>
                     <div class="grid-tag-bar media-tag-bar" aria-label="小说标签筛选">
-                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="novel-tag-current" data-rh-click="h83" data-rh-a-h83="[]">全部小说</button>
-                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h84" data-rh-a-h84="[]">组合筛选</button><button class="media-tag-clear hidden" id="novel-tags-clear" data-rh-click="h85" data-rh-a-h85="[]">清除</button>
-                        <div class="media-tag-chips" id="novel-tag-chips" data-rh-click="h86" data-rh-a-h86="[]"></div>
+                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="novel-tag-current" data-rh-click="h84" data-rh-a-h84="[]">全部小说</button>
+                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h85" data-rh-a-h85="[]">组合筛选</button><button class="media-tag-clear hidden" id="novel-tags-clear" data-rh-click="h86" data-rh-a-h86="[]">清除</button>
+                        <div class="media-tag-chips" id="novel-tag-chips" data-rh-click="h87" data-rh-a-h87="[]"></div>
                     </div>
                     <div id="novel-loader" class="hidden"><span class="spinner"></span>加载中...</div>
                     <div id="novel-grid" class="novel-grid"></div>
                     <div class="flex-between" style="margin-top:14px;font-size:.85em;color:#888">
-                        <button class="btn btn-secondary" id="novel-prev" data-rh-click="h87" data-rh-a-h87="[]">上一页</button>
+                        <button class="btn btn-secondary" id="novel-prev" data-rh-click="h88" data-rh-a-h88="[]">上一页</button>
                         <span id="novel-page-info"></span>
-                        <button class="btn btn-secondary" id="novel-next" data-rh-click="h88" data-rh-a-h88="[]">下一页</button>
+                        <button class="btn btn-secondary" id="novel-next" data-rh-click="h89" data-rh-a-h89="[]">下一页</button>
                     </div>
                 </div>
             </div>
@@ -291,31 +294,31 @@
                     <div class="flex-between mb-10 library-toolbar" style="flex-wrap:wrap;gap:10px">
                         <h2 style="margin:0">喜爱 <span id="fav-count" class="text-sm"></span></h2>
                         <div class="folder-tabs" style="margin:0">
-                            <span class="folder-tab active" id="fav-filter-all" data-rh-click="h89" data-rh-a-h89="[]">全部</span>
-                            <span class="folder-tab" id="fav-filter-video" data-rh-click="h90" data-rh-a-h90="[]">视频</span>
-                            <span class="folder-tab" id="fav-filter-picture" data-rh-click="h91" data-rh-a-h91="[]">图片</span>
-                            <span class="folder-tab" id="fav-filter-novel" data-rh-click="h92" data-rh-a-h92="[]">小说</span>
+                            <span class="folder-tab active" id="fav-filter-all" data-rh-click="h90" data-rh-a-h90="[]">全部</span>
+                            <span class="folder-tab" id="fav-filter-video" data-rh-click="h91" data-rh-a-h91="[]">视频</span>
+                            <span class="folder-tab" id="fav-filter-picture" data-rh-click="h92" data-rh-a-h92="[]">图片</span>
+                            <span class="folder-tab" id="fav-filter-novel" data-rh-click="h93" data-rh-a-h93="[]">小说</span>
                         </div>
-                        <input type="text" id="fav-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h93" data-rh-a-h93="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:200px">
+                        <input type="text" id="fav-search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h94" data-rh-a-h94="[]" style="padding:4px 10px;border:1px solid #ddd;border-radius:4px;font-size:0.85em;outline:none;width:200px">
                         <div style="display:flex;gap:8px;align-items:center">
-                            <button class="btn" data-rh-click="h94" data-rh-a-h94="[]" style="padding:6px 14px;font-size:0.85em">连续浏览</button>
-                            <button class="btn btn-secondary" data-rh-click="h95" data-rh-a-h95="[]">紧凑瀑布流</button>
-                            <button class="btn btn-play" data-rh-click="h96" data-rh-a-h96="[]" style="padding:6px 14px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▶ 自动放映</button>
-                            <button class="btn btn-secondary" id="favorite-export-open" data-rh-click="h97" data-rh-a-h97="[]" style="padding:6px 14px;font-size:0.85em">↓ 打包导出</button>
-                            <button class="btn btn-secondary" data-rh-click="h98" data-rh-a-h98="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
+                            <button class="btn" data-rh-click="h95" data-rh-a-h95="[]" style="padding:6px 14px;font-size:0.85em">连续浏览</button>
+                            <button class="btn btn-secondary" data-rh-click="h96" data-rh-a-h96="[]">紧凑瀑布流</button>
+                            <button class="btn btn-play" data-rh-click="h97" data-rh-a-h97="[]" style="padding:6px 14px;font-size:0.85em;background:#8b5be2;border-color:#8b5be2">▶ 自动放映</button>
+                            <button class="btn btn-secondary" id="favorite-export-open" data-rh-click="h98" data-rh-a-h98="[]" style="padding:6px 14px;font-size:0.85em">↓ 打包导出</button>
+                            <button class="btn btn-secondary" data-rh-click="h99" data-rh-a-h99="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
                         </div>
                     </div>
                     <div class="grid-tag-bar media-tag-bar" aria-label="喜爱标签筛选">
-                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="favorite-tag-current" data-rh-click="h99" data-rh-a-h99="[]">全部喜爱</button>
-                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h100" data-rh-a-h100="[]">组合筛选</button><button class="media-tag-clear hidden" id="favorite-tags-clear" data-rh-click="h101" data-rh-a-h101="[]">清除</button>
-                        <div class="media-tag-chips" id="favorite-tag-chips" data-rh-click="h102" data-rh-a-h102="[]"></div>
+                        <span class="grid-tag-label">标签</span><button class="grid-tag-current" id="favorite-tag-current" data-rh-click="h100" data-rh-a-h100="[]">全部喜爱</button>
+                        <button class="btn btn-secondary grid-tag-manage-btn" data-rh-click="h101" data-rh-a-h101="[]">组合筛选</button><button class="media-tag-clear hidden" id="favorite-tags-clear" data-rh-click="h102" data-rh-a-h102="[]">清除</button>
+                        <div class="media-tag-chips" id="favorite-tag-chips" data-rh-click="h103" data-rh-a-h103="[]"></div>
                     </div>
                     <div id="fav-loader" class="hidden"><span class="spinner"></span>加载中...</div>
                     <div id="fav-grid" class="screenshot-grid"></div>
                     <div id="fav-paginator" class="flex-between library-paginator hidden">
-                        <button class="btn btn-secondary" id="fav-prev" data-rh-click="h103" data-rh-a-h103="[]">上一页</button>
+                        <button class="btn btn-secondary" id="fav-prev" data-rh-click="h104" data-rh-a-h104="[]">上一页</button>
                         <span id="fav-page-info" aria-live="polite"></span>
-                        <button class="btn btn-secondary" id="fav-next" data-rh-click="h104" data-rh-a-h104="[]">下一页</button>
+                        <button class="btn btn-secondary" id="fav-next" data-rh-click="h105" data-rh-a-h105="[]">下一页</button>
                     </div>
                 </div>
             </div>
@@ -324,7 +327,8 @@
                 <div class="dup-hero"><div><span class="dup-eyebrow">VISUAL SIMILARITY</span><h2>疑似重复</h2><p>图片按画面对比，视频核对时长和片中 7 处画面。每组可保留多项，确认后将未选项放入暂存区。</p></div><div class="dup-hero-actions"><button type="button" class="btn btn-secondary hidden" id="dup-cancel-scan">取消检测</button><button type="button" class="btn" id="dup-scan">开始检测</button></div></div>
                 <div id="dup-scan-state" class="dup-scan-state" aria-live="polite"></div><p id="dup-error" role="status"></p>
                 <div class="dup-toolbar"><div class="dup-kind-tabs" aria-label="重复项类型"><button type="button" data-dup-kind="all" aria-pressed="true">全部</button><button type="button" data-dup-kind="picture" aria-pressed="false">图片</button><button type="button" data-dup-kind="video" aria-pressed="false">视频</button></div><label class="dup-sort-label">排序 <select id="dup-sort" aria-label="重复项排序" title="时间按文件修改时间，缺失时用入库时间；大小按组内文件总大小。"><option value="similarity">相似度优先</option><option value="time_desc">文件时间 · 最新在前</option><option value="time_asc">文件时间 · 最早在前</option><option value="size_desc">文件大小 · 从大到小</option><option value="size_asc">文件大小 · 从小到大</option></select></label><span id="dup-total"></span></div>
-                <div class="dup-rules-entry"><div><strong>按目录规则，批量准备保留方案</strong><p id="dup-rules-summary">收藏与保护目录优先保留，先预览，再确认。</p></div><button type="button" class="btn btn-secondary" id="dup-rules-open">规则批量整理</button></div>
+                <div class="dup-rules-entry"><div><strong>批量整理</strong><p id="dup-rules-summary">先预览保留位置和预计节省的空间，再确认。</p></div><button type="button" class="btn btn-secondary" id="dup-rules-open">整理方案</button></div>
+                <div id="dup-overview" class="dup-tier-grid hidden"></div>
                 <div class="dup-view-toolbar"><div class="dup-kind-tabs" aria-label="重复项加载方式"><button type="button" data-dup-mode="scroll" aria-pressed="true">滚动加载</button><button type="button" data-dup-mode="pages" aria-pressed="false">分页浏览</button></div><button type="button" class="dup-reload" id="dup-reload">重新载入列表</button></div>
                 <aside id="dup-choice-bar" class="dup-choice-bar hidden" aria-label="已保存的保留选择"><div><strong id="dup-choice-count"></strong><p id="dup-choice-description"></p></div><span id="dup-choice-saving" role="status"></span><button type="button" class="btn btn-secondary" id="dup-manage-choices">管理选择</button><button type="button" class="btn" id="dup-confirm-all">统一确认</button></aside>
                 <div id="dup-groups" class="dup-groups"></div><div id="dup-scroll-loader" class="dup-scroll-loader"><span id="dup-scroll-status"></span><button type="button" class="btn btn-secondary" id="dup-load-more">加载更多</button></div><div id="dup-pagination" class="dup-paginator hidden"><button type="button" class="btn btn-secondary" id="dup-prev">上一页</button><span id="dup-page">1 / 1</span><button type="button" class="btn btn-secondary" id="dup-next">下一页</button></div>
@@ -336,9 +340,17 @@
                     <div class="flex-between mb-10 library-toolbar" style="flex-wrap:wrap;gap:10px">
                         <h2 style="margin:0">存储</h2>
                         <span id="storage-root" class="text-sm" style="color:#64748b;flex:1;margin-left:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
-                        <button class="btn btn-secondary" data-rh-click="h105" data-rh-a-h105="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
+                        <button class="btn btn-secondary" data-rh-click="h106" data-rh-a-h106="[]" style="padding:6px 14px;font-size:0.85em">刷新</button>
                     </div>
                     <div id="storage-summary" class="storage-summary"></div>
+                    <section class="storage-detail-section" id="telegram-storage" aria-labelledby="tg-storage-title">
+                        <div class="watch-usage-head">
+                            <div><h3 id="tg-storage-title">Telegram 存储明细</h3><p>下载目录、缓存、媒体类型、喜爱和频道排行。</p></div>
+                            <button class="btn btn-secondary" id="telegram-storage-refresh" data-rh-click="h107" data-rh-a-h107="[]">重新统计</button>
+                        </div>
+                        <p id="telegram-storage-status" class="watch-usage-status" role="status" aria-live="polite"></p>
+                        <div id="telegram-storage-content"></div>
+                    </section>
                     <section class="storage-savings" aria-labelledby="replacement-savings-title">
                         <div class="storage-savings-head"><div><h3 id="replacement-savings-title">原片替换节省空间</h3><p>全库成功记录累计，包含历史替换，自动更新。</p></div><span id="replacement-savings-state" role="status"></span></div>
                         <div id="replacement-savings-content" class="storage-savings-content"></div>
@@ -349,16 +361,365 @@
                     <section class="storage-detail-section storage-watch-section" aria-labelledby="watch-usage-title">
                         <div class="watch-usage-head">
                             <div><h3 id="watch-usage-title">监控文件夹占用</h3><p>包含子文件夹，可展开查看类型分布、子目录占用和大文件；与程序存储分开统计。</p></div>
-                            <div class="watch-usage-actions"><button class="btn btn-secondary" data-rh-click="h106" data-rh-a-h106="[]">管理监控</button><button class="btn btn-secondary" id="watch-usage-refresh" data-rh-click="h107" data-rh-a-h107="[]">重新统计</button></div>
+                            <div class="watch-usage-actions"><button class="btn btn-secondary" data-rh-click="h108" data-rh-a-h108="[]">管理监控</button><button class="btn btn-secondary" id="watch-usage-refresh" data-rh-click="h109" data-rh-a-h109="[]">重新统计</button></div>
                         </div>
                         <div id="watch-usage-summary" class="watch-usage-summary"></div>
                         <div id="watch-usage-distribution" class="watch-usage-distribution"></div>
                         <p id="watch-usage-status" class="watch-usage-status" role="status" aria-live="polite"></p>
-                        <div id="watch-usage-list" class="watch-usage-list" data-rh-click="h108" data-rh-a-h108="[]"></div>
+                        <div id="watch-usage-list" class="watch-usage-list" data-rh-click="h110" data-rh-a-h110="[]"></div>
                     </section>
                     <div class="storage-detail-section">
                         <h3>最大文件</h3>
                         <div id="storage-largest-files"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab: Telegram -->
+            <div id="tab-telegram" class="hidden">
+                <div class="card tg-shell">
+                    <div class="tg-header-bar">
+                        <div class="tg-title-group">
+                            <h2>Telegram 媒体下载</h2>
+                            <span id="tg-status-pill" class="tg-status-pill"><span class="tg-dot"></span><span>检测中…</span></span>
+                            <span id="tg-flood-pill" class="tg-status-pill is-warn hidden"></span>
+                        </div>
+                        <div class="tg-subnav" role="tablist" aria-label="Telegram 功能视图">
+                            <button type="button" class="tg-subnav-btn active" data-tg-subview="browse">浏览与下载</button>
+                            <button type="button" class="tg-subnav-btn" data-tg-subview="tasks">下载队列 <span id="tg-tasks-badge" class="tg-badge-count is-empty">0</span></button>
+                            <button type="button" class="tg-subnav-btn" data-tg-subview="files">已下载文件</button>
+                            <button type="button" class="tg-subnav-btn" data-tg-subview="settings">设置与代理</button>
+                            <button type="button" class="btn btn-secondary hidden" id="tg-reconnect-btn">重新连接</button>
+                            <button type="button" class="btn btn-danger hidden" id="tg-logout-btn">退出 Telegram</button>
+                        </div>
+                    </div>
+
+                    <!-- Auth Panel -->
+                    <section id="tg-auth-panel" class="tg-auth-card hidden">
+                        <h3>连接 Telegram 账号</h3>
+                        <p>使用官方 MTProto 客户端登录。支持复用已迁移会话、两步验证以及登录前代理配置。</p>
+                        <div id="tg-auth-error" class="tg-inline-alert hidden" role="alert"></div>
+
+                        <div id="tg-auth-step-phone">
+                            <div class="tg-form-grid">
+                                <div class="tg-field">
+                                    <label for="tg-login-api-id">API ID</label>
+                                    <input type="text" id="tg-login-api-id" placeholder="例如 12345678">
+                                </div>
+                                <div class="tg-field">
+                                    <label for="tg-login-api-hash">API Hash</label>
+                                    <input type="password" id="tg-login-api-hash" placeholder="32 位 API Hash">
+                                    <small id="tg-login-hash-hint">从 my.telegram.org 获取</small>
+                                </div>
+                                <div class="tg-field tg-span-2">
+                                    <label for="tg-login-phone">手机号（含国际区号）</label>
+                                    <input type="text" id="tg-login-phone" placeholder="例如 +8613800138000">
+                                </div>
+                            </div>
+                            <div class="tg-actions-row">
+                                <button type="button" class="btn" id="tg-send-code-btn">发送验证码</button>
+                                <button type="button" class="btn btn-success hidden" id="tg-login-reuse-btn">直接连接已有会话</button>
+                                <button type="button" class="btn btn-secondary" id="tg-auth-proxy-btn">网络代理设置</button>
+                            </div>
+                        </div>
+
+                        <div id="tg-auth-step-code" class="hidden">
+                            <div class="tg-field">
+                                <label for="tg-login-code">登录验证码</label>
+                                <input type="text" id="tg-login-code" placeholder="请输入 Telegram 收到的验证码">
+                            </div>
+                            <div class="tg-actions-row">
+                                <button type="button" class="btn" id="tg-verify-code-btn">验证并登录</button>
+                                <button type="button" class="btn btn-secondary" id="tg-auth-back-btn">返回重填</button>
+                            </div>
+                        </div>
+
+                        <div id="tg-auth-step-password" class="hidden">
+                            <div class="tg-field">
+                                <label for="tg-login-password">两步验证密码 (2FA)</label>
+                                <input type="password" id="tg-login-password" placeholder="请输入账号两步验证密码">
+                            </div>
+                            <div class="tg-actions-row">
+                                <button type="button" class="btn" id="tg-verify-pwd-btn">提交密码</button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Workspace (shown when authorized or in settings) -->
+                    <div id="tg-workspace" class="hidden">
+                        <!-- Sub-view: Browse & Download -->
+                        <div id="tg-pane-browse" data-image-preview="off">
+                            <div class="tg-browse-layout">
+                                <aside class="tg-dialogs-panel" aria-label="频道与对话列表">
+                                    <div class="tg-dialogs-head">
+                                        <strong>我的频道与对话</strong>
+                                        <button type="button" class="btn btn-secondary" id="tg-dialog-refresh-btn" style="padding:3px 9px;min-height:26px;font-size:11px">刷新</button>
+                                    </div>
+                                    <div class="tg-dialogs-search">
+                                        <input type="search" id="tg-dialog-search" placeholder="筛选频道名称 / @用户名 / ID">
+                                        <label class="tg-toggle-item" style="font-size:11.5px;color:var(--muted)">
+                                            <input type="checkbox" id="tg-dialog-archived">
+                                            <span>包含归档对话</span>
+                                        </label>
+                                    </div>
+                                    <div id="tg-dialogs-list" class="tg-dialogs-list">
+                                        <div class="tg-empty-box">点击刷新加载对话列表</div>
+                                    </div>
+                                </aside>
+
+                                <section class="tg-browser-main">
+                                    <div class="tg-channel-bar">
+                                        <input type="text" id="tg-channel-input" placeholder="输入 @username、t.me 链接、数字 ID 或话题链接（如 -100123456_12）">
+                                        <select id="tg-topic-select" class="hidden" aria-label="选择论坛话题"></select>
+                                        <button type="button" class="btn" id="tg-scan-btn">浏览频道</button>
+                                        <button type="button" class="btn btn-secondary" id="tg-refresh-channel-btn" title="拉取频道最新消息">拉取最新</button>
+                                        <button type="button" class="btn btn-secondary hidden" id="tg-load-more-history-btn" title="向前增量加载更早的历史消息">加载更早 (+300)</button>
+                                    </div>
+
+                                    <div id="tg-channel-banner" class="tg-channel-banner hidden">
+                                        <div class="tg-channel-banner-title">
+                                            <strong id="tg-active-channel-title"></strong>
+                                            <span id="tg-active-channel-meta"></span>
+                                        </div>
+                                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                                            <select id="tg-bulk-type-select" aria-label="整频道批量下载类型">
+                                                <option value="6">全部媒体</option>
+                                                <option value="2">仅视频</option>
+                                                <option value="1">仅图片</option>
+                                                <option value="3">仅文档/文件</option>
+                                                <option value="4">仅压缩包</option>
+                                                <option value="5">仅音频/语音</option>
+                                            </select>
+                                            <button type="button" class="btn btn-play" id="tg-bulk-dl-btn">整频道批量下载</button>
+                                        </div>
+                                    </div>
+
+                                    <div id="tg-browser-controls" class="hidden" style="display:flex;flex-direction:column;gap:10px">
+                                        <div id="tg-category-tabs" class="tg-category-tabs"></div>
+                                        <div class="tg-filter-bar">
+                                            <input type="search" id="tg-media-search" placeholder="搜索文件名 / 文案 / 消息 ID">
+                                            <select id="tg-media-status" aria-label="下载状态筛选">
+                                                <option value="all">全部状态</option>
+                                                <option value="pending">仅未下载</option>
+                                                <option value="downloaded">仅已下载</option>
+                                            </select>
+                                            <select id="tg-media-sort" aria-label="媒体排序方式">
+                                                <option value="msg_desc">最新消息↓</option>
+                                                <option value="msg_asc">最早消息↑</option>
+                                                <option value="size_desc">大小：大→小</option>
+                                                <option value="size_asc">大小：小→大</option>
+                                                <option value="name_asc">名称 A→Z</option>
+                                            </select>
+                                            <input type="date" id="tg-media-date-from" title="起始日期" aria-label="起始日期">
+                                            <input type="date" id="tg-media-date-to" title="截止日期" aria-label="截止日期">
+                                            <button type="button" class="btn btn-secondary" id="tg-view-mode-btn">切换列表视图</button>
+                                        </div>
+                                        <div id="tg-selection-bar" class="tg-selection-bar hidden">
+                                            <span id="tg-selected-count">已选 0 项</span>
+                                            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                                <button type="button" class="btn btn-secondary" id="tg-select-page-btn">全选本页</button>
+                                                <button type="button" class="btn btn-secondary" id="tg-clear-sel-btn">清空选择</button>
+                                                <button type="button" class="btn" id="tg-dl-selected-btn" disabled>下载已选</button>
+                                                <button type="button" class="btn btn-success" id="tg-dl-filtered-btn">下载筛选全部</button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div id="tg-media-grid" class="tg-media-grid">
+                                        <div class="tg-empty-box">从左侧选择一个频道/群组，或在上方输入频道链接/用户名开始浏览媒体</div>
+                                    </div>
+
+                                    <div id="tg-media-paginator" class="tg-paginator hidden">
+                                        <button type="button" class="btn btn-secondary" id="tg-media-prev">上一页</button>
+                                        <span id="tg-media-page-info"></span>
+                                        <span style="display:inline-flex;align-items:center;gap:5px">跳至 <input type="number" id="tg-media-page-jump" min="1" style="width:62px;padding:3px 6px;min-height:28px;text-align:center" aria-label="跳转媒体页码"> 页 <button type="button" class="btn btn-secondary" id="tg-media-jump-btn" style="padding:3px 10px;min-height:28px">跳转</button></span>
+                                        <button type="button" class="btn btn-secondary" id="tg-media-next">下一页</button>
+                                    </div>
+                                </section>
+                            </div>
+                        </div>
+
+                        <!-- Sub-view: Download Tasks -->
+                        <div id="tg-pane-tasks" class="hidden">
+                            <div class="tg-actions-row" style="margin-top:0;margin-bottom:12px;justify-content:space-between">
+                                <strong style="font-size:14px">进行中与已暂停的任务</strong>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                    <button type="button" class="btn btn-secondary" id="tg-tasks-drain-all" title="各任务已开始的文件下载完后暂停，不再领取新文件">全部温和暂停</button>
+                                    <button type="button" class="btn btn-secondary" id="tg-tasks-pause-all">全部立即暂停</button>
+                                    <button type="button" class="btn btn-success" id="tg-tasks-resume-all">全部继续</button>
+                                    <button type="button" class="btn btn-secondary" id="tg-tasks-refresh">刷新</button>
+                                </div>
+                            </div>
+                            <div id="tg-active-tasks" class="tg-task-list"></div>
+
+                            <div class="tg-actions-row" style="margin-top:20px;margin-bottom:10px;justify-content:space-between">
+                                <strong style="font-size:14px">已完成记录</strong>
+                                <button type="button" class="btn btn-secondary" id="tg-clear-history-btn">清空历史</button>
+                            </div>
+                            <div id="tg-history-tasks" class="tg-task-list"></div>
+                        </div>
+
+                        <!-- Sub-view: Downloaded Files Manager -->
+                        <div id="tg-pane-files" class="hidden">
+                            <div class="tg-filter-bar" style="margin-bottom:10px">
+                                <input type="search" id="tg-fm-search" placeholder="搜索文件名 / 路径 / 频道 / 消息 ID">
+                                <select id="tg-fm-channel" aria-label="按频道筛选"><option value="all">全部频道</option></select>
+                                <select id="tg-fm-category" aria-label="按类型筛选">
+                                    <option value="all">全部类型</option>
+                                    <option value="media">媒体</option>
+                                    <option value="photos">图片</option>
+                                    <option value="videos">视频</option>
+                                    <option value="files">文件</option>
+                                    <option value="zips">压缩包</option>
+                                    <option value="music">音频</option>
+                                    <option value="gifs">GIF</option>
+                                </select>
+                                <select id="tg-fm-status" aria-label="按本地状态筛选">
+                                    <option value="all">全部状态</option>
+                                    <option value="present">本地存在</option>
+                                    <option value="missing">已缺失/移动</option>
+                                </select>
+                                <select id="tg-fm-favorite" aria-label="按收藏状态筛选">
+                                    <option value="all">全部收藏</option>
+                                    <option value="favorited">★ 仅已收藏</option>
+                                    <option value="unfavorited">☆ 未收藏</option>
+                                </select>
+                                <select id="tg-fm-sort" aria-label="已下载文件排序方式">
+                                    <option value="downloaded_desc">下载时间↓</option>
+                                    <option value="downloaded_asc">下载时间↑</option>
+                                    <option value="fav_desc">收藏优先</option>
+                                    <option value="date_desc">消息时间↓</option>
+                                    <option value="date_asc">消息时间↑</option>
+                                    <option value="size_desc">大小：大→小</option>
+                                    <option value="size_asc">大小：小→大</option>
+                                    <option value="name_asc">名称 A→Z</option>
+                                </select>
+                                <button type="button" class="btn btn-secondary" id="tg-fm-masonry-btn" title="以紧凑瀑布流方式浏览当前筛选下的本地图片与视频">紧凑瀑布流</button>
+                                <button type="button" class="btn btn-play" id="tg-fm-move-favs-btn" title="将已收藏的 Telegram 下载文件移动到指定正式文件夹">📦 移动已收藏</button>
+                                <button type="button" class="btn btn-secondary" id="tg-fm-refresh">刷新</button>
+                            </div>
+
+                            <div class="tg-selection-bar" style="margin-bottom:10px">
+                                <span id="tg-fm-stats">共 0 个文件</span>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                    <button type="button" class="btn btn-secondary" id="tg-fm-select-page">全选本页</button>
+                                    <button type="button" class="btn btn-secondary" id="tg-fm-clear-sel">清空选择</button>
+                                    <button type="button" class="btn btn-success" id="tg-fm-batch-redl">重新下载选中</button>
+                                    <button type="button" class="btn btn-secondary" id="tg-fm-batch-del">移除选中记录</button>
+                                    <button type="button" class="btn btn-danger" id="tg-fm-batch-del-disk">删除记录与文件</button>
+                                    <button type="button" class="btn btn-danger" id="tg-fm-purge-missing" title="一键清空所有本地文件已缺失或被移动的下载记录">清空所有缺失记录</button>
+                                </div>
+                            </div>
+
+                            <div id="tg-fm-grid" class="video-grid"></div>
+
+                            <div class="tg-paginator">
+                                <button type="button" class="btn btn-secondary" id="tg-fm-prev">上一页</button>
+                                <span id="tg-fm-page-info"></span>
+                                <span style="display:inline-flex;align-items:center;gap:5px">跳至 <input type="number" id="tg-fm-page-jump" min="1" style="width:62px;padding:3px 6px;min-height:28px;text-align:center" aria-label="跳转已下载页码"> 页 <button type="button" class="btn btn-secondary" id="tg-fm-jump-btn" style="padding:3px 10px;min-height:28px">跳转</button></span>
+                                <button type="button" class="btn btn-secondary" id="tg-fm-next">下一页</button>
+                            </div>
+                        </div>
+
+                        <!-- Sub-view: Settings & Proxy -->
+                        <div id="tg-pane-settings" class="hidden">
+                            <div class="tg-settings-grid">
+                                <section class="tg-settings-section">
+                                    <h3>下载目录与 RHVideo 监控联动</h3>
+                                    <div class="tg-field">
+                                        <label for="tg-set-download-path">下载根目录 / 路径模板</label>
+                                        <input type="text" id="tg-set-download-path" placeholder="例如 D:\Media\Telegram 或含 {channel}/{category}/{username}/{channel_id}">
+                                        <small>支持占位符：{channel}、{category}、{username}、{channel_id}、{year}、{month}、{day}</small>
+                                    </div>
+                                    <div class="tg-field">
+                                        <label>一键选用已有 RHVideo 监控目录</label>
+                                        <div id="tg-watch-folder-chips" class="tg-watch-chips"></div>
+                                        <small id="tg-watch-match-hint"></small>
+                                    </div>
+                                    <div class="tg-toggle-list">
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-auto-scan"><span>下载路径落在监控目录内时，完成后自动触发 RHVideo 扫描入库</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-auto-resume"><span>服务器重启后自动继续未暂停的下载队列</span></label>
+                                    </div>
+                                </section>
+
+                                <section class="tg-settings-section">
+                                    <h3>并发与限速</h3>
+                                    <div class="tg-form-grid">
+                                        <div class="tg-field">
+                                            <label for="tg-set-download-limit">同时下载文件数 (1–10)</label>
+                                            <input type="number" id="tg-set-download-limit" min="1" max="10" value="2">
+                                        </div>
+                                        <div class="tg-field">
+                                            <label for="tg-set-fetch-limit">单次抓取消息上限</label>
+                                            <input type="number" id="tg-set-fetch-limit" min="50" max="50000" value="2000">
+                                        </div>
+                                        <div class="tg-field tg-span-2">
+                                            <label for="tg-set-max-speed">单文件限速 KB/s（0 表示不限速）</label>
+                                            <input type="number" id="tg-set-max-speed" min="0" max="1024000" value="0">
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section class="tg-settings-section">
+                                    <h3>命名与下载行为</h3>
+                                    <div class="tg-toggle-list">
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-forum-sep"><span>论坛群组按话题自动分目录保存</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-rename-dup"><span>重名文件自动追加序号避免覆盖</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-msg-date"><span>同步文件修改时间为消息发布时间</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-prefix-date"><span>文件名前置发布日期 (YYYY-MM-DD_)</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-prefix-handle"><span>文件名前置频道名 (@channel_)</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-redl-deleted"><span>本地文件被删除或移动后允许重新下载</span></label>
+                                        <label class="tg-toggle-item"><input type="checkbox" id="tg-set-sidecar-txt"><span>将消息文案保存为同名 .txt（下载到监控目录时建议关闭，避免被小说库导入）</span></label>
+                                    </div>
+                                </section>
+
+                                <section class="tg-settings-section">
+                                    <h3>API 凭证与网络代理</h3>
+                                    <div class="tg-form-grid">
+                                        <div class="tg-field">
+                                            <label for="tg-set-api-id">API ID</label>
+                                            <input type="text" id="tg-set-api-id" placeholder="Telegram API ID">
+                                        </div>
+                                        <div class="tg-field">
+                                            <label for="tg-set-api-hash">API Hash</label>
+                                            <input type="password" id="tg-set-api-hash" placeholder="留空不修改">
+                                        </div>
+                                    </div>
+                                    <label class="tg-toggle-item"><input type="checkbox" id="tg-set-proxy-enabled"><span>启用代理（直连或 TUN 模式下请保持关闭）</span></label>
+                                    <div class="tg-form-grid">
+                                        <div class="tg-field">
+                                            <label for="tg-set-proxy-type">代理协议</label>
+                                            <select id="tg-set-proxy-type">
+                                                <option value="SOCKS5">SOCKS5</option>
+                                                <option value="SOCKS4">SOCKS4</option>
+                                                <option value="HTTP">HTTP</option>
+                                            </select>
+                                        </div>
+                                        <div class="tg-field">
+                                            <label for="tg-set-proxy-host">主机地址</label>
+                                            <input type="text" id="tg-set-proxy-host" placeholder="127.0.0.1">
+                                        </div>
+                                        <div class="tg-field">
+                                            <label for="tg-set-proxy-port">端口</label>
+                                            <input type="text" id="tg-set-proxy-port" placeholder="7890">
+                                        </div>
+                                        <div class="tg-field">
+                                            <label for="tg-set-proxy-user">用户名（可选）</label>
+                                            <input type="text" id="tg-set-proxy-user">
+                                        </div>
+                                        <div class="tg-field tg-span-2">
+                                            <label for="tg-set-proxy-pass">密码（可选，留空保留原值）</label>
+                                            <input type="password" id="tg-set-proxy-pass">
+                                        </div>
+                                    </div>
+                                </section>
+                            </div>
+                            <div class="tg-actions-row">
+                                <button type="button" class="btn" id="tg-save-settings-btn">保存设置</button>
+                                <button type="button" class="btn btn-secondary" id="tg-reload-settings-btn">重新读取</button>
+                                <button type="button" class="btn btn-secondary hidden" id="tg-settings-back-login-btn">返回登录</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -376,7 +737,7 @@
                 <div class="settings-section-title bkp-section"><h3>音量均衡</h3><p>按 EBU R128 感知响度自动平衡每个视频的默认播放音量，不修改原文件。</p></div>
                 <div class="bkp-actions" style="margin-bottom:10px">
                     <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;color:#536582;cursor:pointer">
-                        <input type="checkbox" id="audio-normalize-toggle" checked data-rh-change="h109" data-rh-a-h109="[]">
+                        <input type="checkbox" id="audio-normalize-toggle" checked data-rh-change="h111" data-rh-a-h111="[]">
                         <span>自动均衡视频音量（目标 -16 LUFS，增益限制 -12 dB ~ +6 dB）</span>
                     </label>
                 </div>
@@ -395,49 +756,49 @@
     <!-- Novel Reader (小说阅读器) -->
     <div id="novel-reader" class="hidden">
         <div class="nv-topbar">
-            <button class="nv-btn" data-rh-click="h110" data-rh-a-h110="[]" title="返回书架 (Esc)">‹ 书架</button>
+            <button class="nv-btn" data-rh-click="h112" data-rh-a-h112="[]" title="返回书架 (Esc)">‹ 书架</button>
             <span class="nv-book-title" id="nv-book-title"></span>
             <span class="nv-ch-title" id="nv-ch-title"></span>
-            <button class="nv-btn" data-rh-click="h111" data-rh-a-h111="[]" title="喜爱本书"><span id="nv-star"></span></button>
-            <button class="nv-btn" data-rh-click="h112" data-rh-a-h112="[]" title="目录">目录</button>
-            <button class="nv-btn" data-rh-click="h113" data-rh-a-h113="[]" title="阅读设置">Aa</button>
+            <button class="nv-btn" data-rh-click="h113" data-rh-a-h113="[]" title="喜爱本书"><span id="nv-star"></span></button>
+            <button class="nv-btn" data-rh-click="h114" data-rh-a-h114="[]" title="目录">目录</button>
+            <button class="nv-btn" data-rh-click="h115" data-rh-a-h115="[]" title="阅读设置">Aa</button>
         </div>
-        <div class="nv-scroll" id="nv-scroll" data-rh-scroll="h114" data-rh-a-h114="[]">
+        <div class="nv-scroll" id="nv-scroll" data-rh-scroll="h116" data-rh-a-h116="[]">
             <div class="nv-content" id="nv-content">
                 <div class="nv-loading"><span class="spinner"></span> 正在加载...</div>
             </div>
         </div>
         <div class="nv-bottombar">
-            <button class="nv-btn" id="nv-prev-btn" data-rh-click="h115" data-rh-a-h115="[]">上一章</button>
+            <button class="nv-btn" id="nv-prev-btn" data-rh-click="h117" data-rh-a-h117="[]">上一章</button>
             <span id="nv-progress-label" style="opacity:0.7"></span>
-            <button class="nv-btn" id="nv-next-btn" data-rh-click="h116" data-rh-a-h116="[]">下一章</button>
+            <button class="nv-btn" id="nv-next-btn" data-rh-click="h118" data-rh-a-h118="[]">下一章</button>
         </div>
         <div id="novel-toc">
             <div class="toc-head">
                 <b>目录</b>
-                <input type="text" id="nv-toc-search" placeholder="搜索章节" data-rh-input="h117" data-rh-a-h117="[]">
-                <button class="nv-btn" data-rh-click="h118" data-rh-a-h118="[]">✕</button>
+                <input type="text" id="nv-toc-search" placeholder="搜索章节" data-rh-input="h119" data-rh-a-h119="[]">
+                <button class="nv-btn" data-rh-click="h120" data-rh-a-h120="[]">✕</button>
             </div>
             <div class="toc-list" id="nv-toc-list"></div>
         </div>
         <div id="novel-settings" class="hidden">
             <div class="set-row">
                 <label>字号</label>
-                <button class="nv-btn" data-rh-click="h119" data-rh-a-h119="[]">A−</button>
+                <button class="nv-btn" data-rh-click="h121" data-rh-a-h121="[]">A−</button>
                 <span id="nv-fs-label" style="min-width:38px;text-align:center"></span>
-                <button class="nv-btn" data-rh-click="h120" data-rh-a-h120="[]">A+</button>
+                <button class="nv-btn" data-rh-click="h122" data-rh-a-h122="[]">A+</button>
             </div>
             <div class="set-row">
                 <label>行距</label>
-                <button class="nv-btn" data-rh-click="h121" data-rh-a-h121="[]">−</button>
+                <button class="nv-btn" data-rh-click="h123" data-rh-a-h123="[]">−</button>
                 <span id="nv-lh-label" style="min-width:38px;text-align:center"></span>
-                <button class="nv-btn" data-rh-click="h122" data-rh-a-h122="[]">+</button>
+                <button class="nv-btn" data-rh-click="h124" data-rh-a-h124="[]">+</button>
             </div>
             <div class="set-row">
                 <label>主题</label>
-                <span class="nv-swatch" id="nv-theme-day" style="background:#fff;border-color:#ccc" data-rh-click="h123" data-rh-a-h123="[]" title="日间"></span>
-                <span class="nv-swatch" id="nv-theme-sepia" style="background:#f7f0dd" data-rh-click="h124" data-rh-a-h124="[]" title="护眼"></span>
-                <span class="nv-swatch" id="nv-theme-night" style="background:#17181c" data-rh-click="h125" data-rh-a-h125="[]" title="夜间"></span>
+                <span class="nv-swatch" id="nv-theme-day" style="background:#fff;border-color:#ccc" data-rh-click="h125" data-rh-a-h125="[]" title="日间"></span>
+                <span class="nv-swatch" id="nv-theme-sepia" style="background:#f7f0dd" data-rh-click="h126" data-rh-a-h126="[]" title="护眼"></span>
+                <span class="nv-swatch" id="nv-theme-night" style="background:#17181c" data-rh-click="h127" data-rh-a-h127="[]" title="夜间"></span>
             </div>
         </div>
     </div>
@@ -445,21 +806,21 @@
     <!-- Novel Quick Preview (小说速览) -->
     <div id="novel-preview" class="hidden">
         <div class="nvp-topbar">
-            <button class="nv-btn" data-rh-click="h126" data-rh-a-h126="[]" title="返回书架 (Esc)">‹ 书架</button>
+            <button class="nv-btn" data-rh-click="h128" data-rh-a-h128="[]" title="返回书架 (Esc)">‹ 书架</button>
             <div class="nvp-heading">
                 <b id="nvp-book-title"></b>
                 <span id="nvp-book-meta"></span>
             </div>
             <div class="nvp-book-nav" aria-label="切换小说">
-                <button class="nv-btn nvp-nav-btn" id="nvp-book-prev" data-rh-click="h127" data-rh-a-h127="[]" title="上一本">‹</button>
+                <button class="nv-btn nvp-nav-btn" id="nvp-book-prev" data-rh-click="h129" data-rh-a-h129="[]" title="上一本">‹</button>
                 <span class="nvp-book-position" id="nvp-book-position"></span>
-                <button class="nv-btn nvp-nav-btn" id="nvp-book-next" data-rh-click="h128" data-rh-a-h128="[]" title="下一本">›</button>
+                <button class="nv-btn nvp-nav-btn" id="nvp-book-next" data-rh-click="h130" data-rh-a-h130="[]" title="下一本">›</button>
             </div>
             <div class="nvp-mode-group" role="tablist" aria-label="速览模式">
-                <button class="nvp-mode-btn active" id="nvp-mode-list" data-rh-click="h129" data-rh-a-h129="[]">章节列表</button>
-                <button class="nvp-mode-btn" id="nvp-mode-flow" data-rh-click="h130" data-rh-a-h130="[]">连续试读</button>
+                <button class="nvp-mode-btn active" id="nvp-mode-list" data-rh-click="h131" data-rh-a-h131="[]">章节列表</button>
+                <button class="nvp-mode-btn" id="nvp-mode-flow" data-rh-click="h132" data-rh-a-h132="[]">连续试读</button>
             </div>
-            <input class="nvp-search" id="nvp-search" type="search" placeholder="搜索章节或摘录" data-rh-input="h131" data-rh-a-h131="[]" aria-label="搜索章节或摘录">
+            <input class="nvp-search" id="nvp-search" type="search" placeholder="搜索章节或摘录" data-rh-input="h133" data-rh-a-h133="[]" aria-label="搜索章节或摘录">
         </div>
         <div class="nvp-body">
             <section class="nvp-view" id="nvp-list-view">
@@ -477,9 +838,9 @@
                         <div class="nvp-flow-excerpt" id="nvp-flow-excerpt"></div>
                         <div class="nvp-flow-note" id="nvp-flow-note"></div>
                         <div class="nvp-flow-actions">
-                            <button id="nvp-flow-prev" data-rh-click="h132" data-rh-a-h132="[]">‹ 上一章</button>
-                            <button class="primary" data-rh-click="h133" data-rh-a-h133="[]">打开本章</button>
-                            <button id="nvp-flow-next" data-rh-click="h134" data-rh-a-h134="[]">下一章 ›</button>
+                            <button id="nvp-flow-prev" data-rh-click="h134" data-rh-a-h134="[]">‹ 上一章</button>
+                            <button class="primary" data-rh-click="h135" data-rh-a-h135="[]">打开本章</button>
+                            <button id="nvp-flow-next" data-rh-click="h136" data-rh-a-h136="[]">下一章 ›</button>
                         </div>
                     </div>
                 </div>
@@ -488,29 +849,29 @@
     </div>
 
     <!-- Watch Folders Modal -->
-    <div class="modal-overlay" id="watch-modal" data-rh-click="h135" data-rh-a-h135="[]">
+    <div class="modal-overlay" id="watch-modal" data-rh-click="h137" data-rh-a-h137="[]">
         <div class="modal">
             <h3>自动监控文件夹</h3>
             <p class="text-sm">程序每 60 秒扫描一次所选文件夹（含子文件夹），同时处理三类媒体：视频自动压缩+截图，图片自动 MD5 去重+转 WebP，小说（.txt）自动识别编码+切分章节。源文件只读，不会被修改、移动或复制。</p>
             <div class="form-group">
                 <label>添加监控目录</label>
-                <input type="text" id="watch-path" placeholder="输入路径: D:\Media" data-rh-keydown="h136" data-rh-a-h136="[]">
+                <input type="text" id="watch-path" placeholder="输入路径: D:\Media" data-rh-keydown="h138" data-rh-a-h138="[]">
             </div>
             <div class="modal-actions" style="margin-bottom:12px">
-                <button class="btn btn-secondary" data-rh-click="h137" data-rh-a-h137="[]">关闭</button>
-                <button class="btn" data-rh-click="h138" data-rh-a-h138="[]" id="watch-add-btn">添加并立即扫描</button>
+                <button class="btn btn-secondary" data-rh-click="h139" data-rh-a-h139="[]">关闭</button>
+                <button class="btn" data-rh-click="h140" data-rh-a-h140="[]" id="watch-add-btn">添加并立即扫描</button>
             </div>
             <div id="watch-list" class="watch-list"></div>
         </div>
     </div>
 
     <!-- Info Modal -->
-    <div class="modal-overlay" id="info-modal" data-rh-click="h139" data-rh-a-h139="[]">
+    <div class="modal-overlay" id="info-modal" data-rh-click="h141" data-rh-a-h141="[]">
         <div class="modal">
             <h3>视频信息</h3>
             <div id="info-content" style="font-size:0.85em;line-height:1.8;color:#555"></div>
             <div class="modal-actions" style="margin-top:16px">
-                <button class="btn btn-secondary" data-rh-click="h140" data-rh-a-h140="[]">关闭</button>
+                <button class="btn btn-secondary" data-rh-click="h142" data-rh-a-h142="[]">关闭</button>
             </div>
         </div>
     </div>
@@ -521,31 +882,31 @@
             <h3 id="stage-delete-title">删除源文件并暂存</h3>
             <p id="stage-delete-msg"></p>
             <div class="modal-actions">
-                <button class="btn btn-secondary" data-rh-click="h141" data-rh-a-h141="[]">取消</button>
-                <button class="btn btn-danger" id="stage-delete-confirm-btn" data-rh-click="h142" data-rh-a-h142="[]">继续</button>
+                <button class="btn btn-secondary" data-rh-click="h143" data-rh-a-h143="[]">取消</button>
+                <button class="btn btn-danger" id="stage-delete-confirm-btn" data-rh-click="h144" data-rh-a-h144="[]">继续</button>
             </div>
         </div>
     </div>
 
     <!-- Trash / recovery modal -->
-    <div class="modal-overlay" id="trash-modal" data-rh-click="h143" data-rh-a-h143="[]">
+    <div class="modal-overlay" id="trash-modal" data-rh-click="h145" data-rh-a-h145="[]">
         <div class="modal" style="max-width:680px">
             <h3>暂存区</h3>
             <p class="text-sm">删除源文件后会在这里保留 30 天，期间可以恢复；暂存项不能提前永久删除。</p>
             <div id="trash-list" style="max-height:55vh;overflow-y:auto"></div>
             <div class="modal-actions">
-                <button class="btn btn-secondary" data-rh-click="h144" data-rh-a-h144="[]">关闭</button>
+                <button class="btn btn-secondary" data-rh-click="h146" data-rh-a-h146="[]">关闭</button>
             </div>
         </div>
     </div>
 
     <!-- Trash preview modal -->
-    <div class="modal-overlay" id="trash-preview-modal" data-rh-click="h145" data-rh-a-h145="[]">
+    <div class="modal-overlay" id="trash-preview-modal" data-rh-click="h147" data-rh-a-h147="[]">
         <div class="modal" style="max-width:900px;width:min(900px,calc(100vw - 32px))">
             <h3 id="trash-preview-title">预览</h3>
             <div id="trash-preview-content" class="trash-preview-modal-content"></div>
             <div class="modal-actions">
-                <button class="btn btn-secondary" data-rh-click="h146" data-rh-a-h146="[]">关闭</button>
+                <button class="btn btn-secondary" data-rh-click="h148" data-rh-a-h148="[]">关闭</button>
             </div>
         </div>
     </div>
@@ -556,37 +917,37 @@
                          <h3>清理本地已删除文件</h3>
             <div id="cleanup-body" style="font-size:0.85em;line-height:1.7;color:#555;max-height:50vh;overflow-y:auto"></div>
             <div class="modal-actions" style="margin-top:16px">
-                <button class="btn btn-secondary" id="cleanup-cancel-btn" data-rh-click="h147" data-rh-a-h147="[]">取消</button>
-                <button class="btn btn-danger" id="cleanup-confirm-btn" data-rh-click="h148" data-rh-a-h148="[]" disabled>继续</button>
+                <button class="btn btn-secondary" id="cleanup-cancel-btn" data-rh-click="h149" data-rh-a-h149="[]">取消</button>
+                <button class="btn btn-danger" id="cleanup-confirm-btn" data-rh-click="h150" data-rh-a-h150="[]" disabled>继续</button>
             </div>
         </div>
     </div>
 
     <!-- Grid tag manager -->
     <div id="grid-tag-drawer" class="grid-tag-drawer" aria-hidden="true">
-        <div class="grid-tag-drawer-backdrop" data-rh-click="h149" data-rh-a-h149="[]"></div>
+        <div class="grid-tag-drawer-backdrop" data-rh-click="h151" data-rh-a-h151="[]"></div>
         <aside class="grid-tag-panel" role="dialog" aria-modal="true" aria-labelledby="grid-tag-panel-title">
             <div class="grid-tag-panel-head">
                 <h3 id="grid-tag-panel-title">标签组合筛选</h3>
                 <span id="grid-tag-panel-count" class="text-sm"></span>
-                <button class="grid-tag-close" data-rh-click="h150" data-rh-a-h150="[]" title="关闭标签管理" aria-label="关闭标签管理">&times;</button>
+                <button class="grid-tag-close" data-rh-click="h152" data-rh-a-h152="[]" title="关闭标签管理" aria-label="关闭标签管理">&times;</button>
             </div>
             <div class="grid-tag-panel-tools">
                 <div class="media-tag-mode" role="group" aria-label="包含标签的组合方式">
-                    <button type="button" data-tag-mode="and" aria-pressed="true" data-rh-click="h151" data-rh-a-h151="[]">全部满足 <span>AND</span></button>
-                    <button type="button" data-tag-mode="or" aria-pressed="false" data-rh-click="h152" data-rh-a-h152="[]">任一满足 <span>OR</span></button>
+                    <button type="button" data-tag-mode="and" aria-pressed="true" data-rh-click="h153" data-rh-a-h153="[]">全部满足 <span>AND</span></button>
+                    <button type="button" data-tag-mode="or" aria-pressed="false" data-rh-click="h154" data-rh-a-h154="[]">任一满足 <span>OR</span></button>
                 </div>
                 <p id="media-tag-help" class="media-tag-help"></p>
-                <div class="media-rule-root"><button type="button" id="media-rule-root-select" data-rh-click="h153" data-rh-a-h153="[]">向主条件添加标签</button><button type="button" data-rh-click="h154" data-rh-a-h154="[]">＋ 添加分组</button></div>
-                <div id="media-tag-selected" class="media-tag-chips" data-rh-click="h155" data-rh-a-h155="[]"></div>
-                <div id="media-tag-rule-tree" class="media-rule-tree" data-rh-click="h156" data-rh-a-h156="[]" data-rh-change="h157" data-rh-a-h157="[]"></div>
+                <div class="media-rule-root"><button type="button" id="media-rule-root-select" data-rh-click="h155" data-rh-a-h155="[]">向主条件添加标签</button><button type="button" data-rh-click="h156" data-rh-a-h156="[]">＋ 添加分组</button></div>
+                <div id="media-tag-selected" class="media-tag-chips" data-rh-click="h157" data-rh-a-h157="[]"></div>
+                <div id="media-tag-rule-tree" class="media-rule-tree" data-rh-click="h158" data-rh-a-h158="[]" data-rh-change="h159" data-rh-a-h159="[]"></div>
                 <div id="media-tag-expression" class="media-rule-expression" aria-label="完整标签表达式"></div>
                 <p id="media-tag-target" class="media-tag-target"></p>
                 <p id="media-tag-result" class="media-tag-result" role="status" aria-live="polite"></p>
-                <input id="grid-tag-search" class="grid-tag-search" type="search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h158" data-rh-a-h158="[]">
+                <input id="grid-tag-search" class="grid-tag-search" type="search" placeholder="搜索 · 汉字 / 拼音 / 首字母" data-rh-input="h160" data-rh-a-h160="[]">
                 <div class="grid-tag-sort-row">
                     <span>排序</span>
-                    <select id="grid-tag-sort" class="grid-tag-sort" data-rh-change="h159" data-rh-a-h159="[]">
+                    <select id="grid-tag-sort" class="grid-tag-sort" data-rh-change="h161" data-rh-a-h161="[]">
                         <option value="count-desc">使用最多</option>
                         <option value="name-asc">名称 A-Z</option>
                         <option value="name-desc">名称 Z-A</option>
@@ -595,22 +956,22 @@
                 </div>
             </div>
             <div id="grid-tag-list" class="grid-tag-list"></div>
-            <div class="media-tag-footer"><button class="btn btn-secondary" data-rh-click="h160" data-rh-a-h160="[]">清除筛选</button><button class="btn" data-rh-click="h161" data-rh-a-h161="[]">完成</button></div>
+            <div class="media-tag-footer"><button class="btn btn-secondary" data-rh-click="h162" data-rh-a-h162="[]">清除筛选</button><button class="btn" data-rh-click="h163" data-rh-a-h163="[]">完成</button></div>
         </aside>
     </div>
 
     <!-- Saved grid order dialog -->
-    <div class="modal-overlay" id="grid-order-save-modal" data-rh-click="h162" data-rh-a-h162="[]">
+    <div class="modal-overlay" id="grid-order-save-modal" data-rh-click="h164" data-rh-a-h164="[]">
         <div class="modal" style="max-width:520px">
             <h3>保存截图顺序</h3>
             <p class="text-sm">为当前顺序设置一个名称，之后可从下拉框中选择恢复。</p>
             <div class="form-group">
                 <label for="grid-order-name">顺序名称</label>
-                <input type="text" id="grid-order-name" maxlength="80" placeholder="例如：周末随机" data-rh-keydown="h163" data-rh-a-h163="[]">
+                <input type="text" id="grid-order-name" maxlength="80" placeholder="例如：周末随机" data-rh-keydown="h165" data-rh-a-h165="[]">
             </div>
             <div class="modal-actions">
-                <button class="btn btn-secondary" data-rh-click="h164" data-rh-a-h164="[]">取消</button>
-                <button class="btn" id="grid-order-save-confirm-btn" data-rh-click="h165" data-rh-a-h165="[]">保存</button>
+                <button class="btn btn-secondary" data-rh-click="h166" data-rh-a-h166="[]">取消</button>
+                <button class="btn" id="grid-order-save-confirm-btn" data-rh-click="h167" data-rh-a-h167="[]">保存</button>
             </div>
         </div>
     </div>
@@ -622,12 +983,12 @@
             <div id="replace-body" style="font-size:0.85em;line-height:1.7;color:#555"></div>
             <div id="replace-receipt-warning" class="alert alert-error hidden" role="alert">
                 <p id="replace-receipt-message"></p>
-                <button class="btn btn-secondary" data-rh-click="h166" data-rh-a-h166="[]">查看任务详情</button>
+                <button class="btn btn-secondary" data-rh-click="h168" data-rh-a-h168="[]">查看任务详情</button>
             </div>
             <div class="modal-actions" style="margin-top:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <button class="btn btn-secondary" data-rh-click="h167" data-rh-a-h167="[]">取消</button>
-                <button class="btn" id="replace-estimate-btn" data-rh-click="h168" data-rh-a-h168="[]">预估大小</button>
-                <button class="btn btn-danger" id="replace-confirm-btn" data-rh-click="h169" data-rh-a-h169="[]" disabled>确认替换</button>
+                <button class="btn btn-secondary" data-rh-click="h169" data-rh-a-h169="[]">取消</button>
+                <button class="btn" id="replace-estimate-btn" data-rh-click="h170" data-rh-a-h170="[]">预估大小</button>
+                <button class="btn btn-danger" id="replace-confirm-btn" data-rh-click="h171" data-rh-a-h171="[]" disabled>确认替换</button>
             </div>
         </div>
     </div>
@@ -670,9 +1031,9 @@
     </div>
 
     <!-- Playlist Viewer -->
-    <div id="playlist-viewer" class="media-viewer hidden" data-rh-click="h170" data-rh-a-h170="[]">
-        <button class="media-close" data-rh-click="h171" data-rh-a-h171="[]">&times;</button>
-        <button class="media-nav media-nav-prev" data-rh-click="h172" data-rh-a-h172="[]">&#8249;</button>
+    <div id="playlist-viewer" class="media-viewer hidden" data-rh-click="h172" data-rh-a-h172="[]">
+        <button class="media-close" data-rh-click="h173" data-rh-a-h173="[]">&times;</button>
+        <button class="media-nav media-nav-prev" data-rh-click="h174" data-rh-a-h174="[]">&#8249;</button>
         <div id="playlist-content" style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0">
             <div id="playlist-loading" style="color:#fff;text-align:center">
                 <div class="spinner" style="width:48px;height:48px;border-width:4px;margin:0 auto 16px"></div>
@@ -681,10 +1042,10 @@
             </div>
             <video id="playlist-video" style="display:none;max-width:100%;max-height:100%;object-fit:contain;border-radius:4px" controls autoplay playsinline muted></video>
         </div>
-        <button class="media-nav media-nav-next" data-rh-click="h173" data-rh-a-h173="[]">&#8250;</button>
+        <button class="media-nav media-nav-next" data-rh-click="h175" data-rh-a-h175="[]">&#8250;</button>
         <div class="media-bottom" id="playlist-bottom" style="display:none;flex-wrap:wrap;gap:6px">
             <div class="seq-progress-row seq-progress-anchor" style="order:0">
-                <input type="range" id="playlist-progress-bar" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h174" data-rh-a-h174="[]" data-rh-change="h175" data-rh-a-h175="[]" aria-label="连播进度" title="拖动快速跳转">
+                <input type="range" id="playlist-progress-bar" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h176" data-rh-a-h176="[]" data-rh-change="h177" data-rh-a-h177="[]" aria-label="连播进度" title="拖动快速跳转">
                 <span class="seq-progress-label" id="playlist-progress-label"></span>
             </div>
             <span class="counter" id="playlist-counter">连播中</span>
@@ -692,8 +1053,6 @@
             <div class="actions" style="flex-basis:100%;align-items:center;gap:4px;flex-wrap:wrap">
                 <span id="playlist-favorite-action"></span>
                 <span id="playlist-delete-action"></span>
-                <button id="pl-loop-btn" class="btn-sm" data-rh-click="h176" data-rh-a-h176="[]" title="循环当前段">🔁</button>
-                <button id="pl-speed-btn" class="btn-sm" data-rh-click="h177" data-rh-a-h177="[]" title="播放速度">1x</button>
                 <button class="btn-sm" data-rh-click="h178" data-rh-a-h178="[]" title="减5秒" style="padding:4px 6px;font-size:0.7em;min-width:22px">−</button>
                 <input type="range" id="playlist-seg-dur" min="1" max="300" value="3" step="1" style="width:90px;height:4px;accent-color:#fff" title="每段秒数" data-rh-input="h179" data-rh-a-h179="[]">
                 <button class="btn-sm" data-rh-click="h180" data-rh-a-h180="[]" title="加5秒" style="padding:4px 6px;font-size:0.7em;min-width:22px">+</button>
@@ -722,29 +1081,26 @@
             <span class="counter" id="media-counter"></span>
             <span class="title" id="media-title"></span>
             <div class="actions" id="media-actions"></div>
-            <div class="actions" id="media-controls" style="display:none">
-                <button id="mv-loop-btn" class="btn-sm" data-rh-click="h190" data-rh-a-h190="[]" title="循环播放">🔁</button>
-                <button id="mv-speed-btn" class="btn-sm" data-rh-click="h191" data-rh-a-h191="[]" title="播放速度">1x</button>
-                <button id="mv-rot-btn" class="btn-sm" data-rh-click="h192" data-rh-a-h192="[]" title="旋转视频" style="display:none">↻</button>
-            </div>
         </div>
     </div>
 
     <!-- Grid Viewer -->
     <div id="grid-viewer" class="grid-viewer hidden">
-        <button class="media-close" data-rh-click="h193" data-rh-a-h193="[]">&times;</button>
-        <button class="media-nav media-nav-prev" id="grid-nav-prev" data-rh-click="h194" data-rh-a-h194="[]">&#8249;</button>
         <div id="grid-content"></div>
-        <button class="media-nav media-nav-next" id="grid-nav-next" data-rh-click="h195" data-rh-a-h195="[]">&#8250;</button>
-        <div class="grid-bottom">
-            <div class="seq-progress-row seq-progress-anchor" style="order:0">
-                <input type="range" id="grid-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h196" data-rh-a-h196="[]" data-rh-change="h197" data-rh-a-h197="[]" aria-label="网格播放进度" title="拖动快速跳转">
-                <span class="seq-progress-label" id="grid-progress-label"></span>
+        <div class="grid-bottom" role="group" aria-label="网格播放控制">
+            <div class="grid-group-nav">
+                <button type="button" class="grid-icon" id="grid-nav-prev" title="上一组" aria-label="上一组" data-rh-click="h190" data-rh-a-h190="[]">&#8249;</button>
+                <span id="grid-progress-label" aria-live="polite"></span>
+                <button type="button" class="grid-icon" id="grid-nav-next" title="下一组" aria-label="下一组" data-rh-click="h191" data-rh-a-h191="[]">&#8250;</button>
             </div>
-            <span class="counter" id="grid-counter"></span>
+            <div class="seq-progress-row">
+                <input type="range" id="grid-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h192" data-rh-a-h192="[]" data-rh-change="h193" data-rh-a-h193="[]" aria-label="网格播放进度" title="拖动快速跳转">
+                <span class="counter" id="grid-counter"></span>
+            </div>
             <span class="title" id="grid-title"></span>
             <span id="grid-favorite-actions" class="actions"></span>
-            <button id="gv-play-all-btn" class="btn-sm" data-rh-click="h198" data-rh-a-h198="[]">⏯ 全部播放</button>
+            <button id="gv-play-all-btn" class="btn-sm" data-rh-click="h194" data-rh-a-h194="[]">⏯ 全部播放</button>
+            <button type="button" id="grid-close" class="grid-icon" aria-label="关闭网格播放" title="关闭网格播放 (Esc)" data-rh-click="h195" data-rh-a-h195="[]">&times;</button>
         </div>
     </div>
 
@@ -752,12 +1108,13 @@
     <div id="pic-strip-viewer" class="pic-strip-viewer hidden" data-image-preview="off">
         <div class="pic-strip-topbar">
             <span class="title" id="pic-strip-title">连续浏览</span>
-            <span id="pic-strip-count"></span>
+            <span id="pic-strip-count" role="status"></span>
+            <button type="button" class="btn-sm hidden" id="pic-strip-retry-load" data-rh-click="h196" data-rh-a-h196="[]">重试加载</button>
             <span id="pic-strip-selected" class="pic-strip-selected" aria-live="polite">未选择图片</span>
-            <button type="button" class="btn-sm" id="pic-strip-select-btn" data-rh-click="h199" data-rh-a-h199="[]" aria-pressed="false">选择</button>
+            <button type="button" class="btn-sm" id="pic-strip-select-btn" data-rh-click="h197" data-rh-a-h197="[]" aria-pressed="false">选择</button>
             <div id="pic-strip-density-control" class="pic-strip-density hidden">
                 <label for="pic-strip-density">密度</label>
-                <select id="pic-strip-density" data-rh-change="h200" data-rh-a-h200="[]">
+                <select id="pic-strip-density" data-rh-change="h198" data-rh-a-h198="[]">
                     <option value="roomy">较疏</option>
                     <option value="standard" selected>标准</option>
                     <option value="dense">紧密</option>
@@ -765,17 +1122,17 @@
             </div>
             <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:0.8em">
                 速度
-                <input type="range" id="pic-strip-speed" min="0.5" max="10" step="0.1" value="2" data-rh-input="h201" data-rh-a-h201="[]" style="width:110px;accent-color:#5274e8">
+                <input type="range" id="pic-strip-speed" min="0.5" max="10" step="0.1" value="2" data-rh-input="h199" data-rh-a-h199="[]" style="width:110px;accent-color:#5274e8">
                 <span id="pic-strip-speed-label">x2.0</span>
             </label>
-            <button class="btn-sm" id="pic-strip-auto-btn" data-rh-click="h202" data-rh-a-h202="[]">▶ 自动滚动</button>
-            <button class="btn-sm" id="pic-strip-layout-btn" data-rh-click="h203" data-rh-a-h203="[]" data-picture-strip-only>两列</button>
-            <button class="btn-sm" id="pic-strip-vmode-btn" data-rh-click="h204" data-rh-a-h204="[]" data-picture-strip-only>竖卷</button>
-            <button class="btn-sm" id="pic-strip-masonry-btn" data-rh-click="h205" data-rh-a-h205="[]" aria-pressed="false" data-picture-strip-only>紧凑瀑布流</button>
-            <button class="btn-sm" data-rh-click="h206" data-rh-a-h206="[]" data-pic-strip-order>🎲 随机打乱</button>
-            <button class="btn-sm" data-rh-click="h207" data-rh-a-h207="[]" data-pic-strip-order>↩ 恢复顺序</button>
-            <button class="btn-sm" id="pic-strip-delete-btn" data-rh-click="h208" data-rh-a-h208="[]" title="请先选择图片（Delete）" aria-keyshortcuts="Delete" data-picture-strip-only disabled>标记删除</button>
-            <button class="btn-sm" data-rh-click="h209" data-rh-a-h209="[]">✕ 退出</button>
+            <button class="btn-sm" id="pic-strip-auto-btn" data-rh-click="h200" data-rh-a-h200="[]">▶ 自动滚动</button>
+            <button class="btn-sm" id="pic-strip-layout-btn" data-rh-click="h201" data-rh-a-h201="[]" data-picture-strip-only>两列</button>
+            <button class="btn-sm" id="pic-strip-vmode-btn" data-rh-click="h202" data-rh-a-h202="[]" data-picture-strip-only>竖卷</button>
+            <button class="btn-sm" id="pic-strip-masonry-btn" data-rh-click="h203" data-rh-a-h203="[]" aria-pressed="false" data-picture-strip-only>紧凑瀑布流</button>
+            <button class="btn-sm" data-rh-click="h204" data-rh-a-h204="[]" data-pic-strip-order>🎲 随机打乱</button>
+            <button class="btn-sm" data-rh-click="h205" data-rh-a-h205="[]" data-pic-strip-order>↩ 恢复顺序</button>
+            <button class="btn-sm" id="pic-strip-delete-btn" data-rh-click="h206" data-rh-a-h206="[]" title="请先选择图片（Delete）" aria-keyshortcuts="Delete" data-picture-strip-only disabled>标记删除</button>
+            <button class="btn-sm" data-rh-click="h207" data-rh-a-h207="[]">✕ 退出</button>
         </div>
         <div class="pic-strip-body">
             <div id="pic-strip-content" class="pic-strip-content">
@@ -787,16 +1144,20 @@
                 <div class="pic-strip-player-heading">
                     <strong id="pic-strip-player-title"></strong>
                     <div class="pic-strip-zoom" role="group" aria-label="视频缩放">
-                        <button type="button" id="pic-strip-zoom-out" data-rh-click="h210" data-rh-a-h210="[]" aria-label="缩小视频" title="缩小">−</button>
+                        <button type="button" id="pic-strip-zoom-out" data-rh-click="h208" data-rh-a-h208="[]" aria-label="缩小视频" title="缩小">−</button>
                         <output id="pic-strip-zoom-value" aria-label="视频缩放比例">100%</output>
-                        <button type="button" id="pic-strip-zoom-in" data-rh-click="h211" data-rh-a-h211="[]" aria-label="放大视频" title="放大">+</button>
-                        <button type="button" id="pic-strip-zoom-reset" data-rh-click="h212" data-rh-a-h212="[]" aria-label="还原视频缩放" title="还原到适应窗口">还原</button>
+                        <button type="button" id="pic-strip-zoom-in" data-rh-click="h209" data-rh-a-h209="[]" aria-label="放大视频" title="放大">+</button>
+                        <button type="button" id="pic-strip-zoom-reset" data-rh-click="h210" data-rh-a-h210="[]" aria-label="还原视频缩放" title="还原到适应窗口">还原</button>
                     </div>
-                    <button type="button" class="btn-sm" data-rh-click="h213" data-rh-a-h213="[]" aria-label="上一个视频" title="上一个视频 · 滚轮向上或向右滑">‹</button>
-                    <button type="button" class="btn-sm" data-rh-click="h214" data-rh-a-h214="[]" aria-label="下一个视频" title="下一个视频 · 滚轮向下或向左滑">›</button>
-                    <button type="button" class="btn-sm" data-rh-click="h215" data-rh-a-h215="[]" aria-label="关闭播放器">×</button>
+                    <button type="button" class="btn-sm" data-rh-click="h211" data-rh-a-h211="[]" aria-label="上一个视频" title="上一个视频 · 滚轮向上或向右滑">‹</button>
+                    <button type="button" class="btn-sm" data-rh-click="h212" data-rh-a-h212="[]" aria-label="下一个视频" title="下一个视频 · 滚轮向下或向左滑">›</button>
+                    <button type="button" class="btn-sm" data-rh-click="h213" data-rh-a-h213="[]" aria-label="关闭播放器">×</button>
                 </div>
                 <div id="pic-strip-player-media" class="pic-strip-player-media"></div>
+                <div class="media-bottom pic-strip-player-bottom">
+                    <span class="title" id="pic-strip-player-bottom-title"></span>
+                    <div class="actions"><span id="pic-strip-player-fav" class="pic-strip-player-fav"></span></div>
+                </div>
                 <div id="pic-strip-player-status" class="pic-strip-player-status hidden" role="status"></div>
             </aside>
         </div>
@@ -809,7 +1170,7 @@
             <span class="title" id="timeline-title">时间轴</span>
             <span id="timeline-time-label"></span>
             <span id="timeline-favorite-action"></span>
-            <button class="btn-sm" data-rh-click="h216" data-rh-a-h216="[]">✕ 退出</button>
+            <button class="btn-sm" data-rh-click="h214" data-rh-a-h214="[]">✕ 退出</button>
         </div>
         <div class="timeline-video-wrap">
             <video id="timeline-video" controls playsinline></video>
@@ -824,24 +1185,25 @@
             <span id="favshow-favorite-action"></span>
             <span id="favshow-counter"></span>
             <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:0.8em">图片秒
-                <input type="number" id="favshow-img-secs" min="1" max="60" step="1" value="5" data-rh-change="h217" data-rh-a-h217="[]" style="width:48px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">
+                <input type="number" id="favshow-img-secs" min="1" max="60" step="1" value="5" data-rh-change="h215" data-rh-a-h215="[]" style="width:48px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">
             </label>
             <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:0.8em">视频秒
-                <input type="number" id="favshow-vid-secs" min="1" max="300" step="1" value="15" data-rh-change="h218" data-rh-a-h218="[]" style="width:52px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">
+                <input type="number" id="favshow-vid-secs" min="1" max="300" step="1" value="15" data-rh-change="h216" data-rh-a-h216="[]" style="width:52px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">
             </label>
             <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:0.8em" title="过渡时上一张淡出、下一张同时淡入（重叠交叉过渡）">过渡
-                <input type="number" id="favshow-fade-ms" min="100" max="5000" step="100" value="800" data-rh-change="h219" data-rh-a-h219="[]" style="width:60px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">ms
+                <input type="number" id="favshow-fade-ms" min="100" max="5000" step="100" value="800" data-rh-change="h217" data-rh-a-h217="[]" style="width:60px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center">ms
             </label>
-            <button class="btn-sm" id="favshow-toggle-btn" data-rh-click="h220" data-rh-a-h220="[]">⏸ 暂停</button>
-            <button class="btn-sm" data-rh-click="h221" data-rh-a-h221="[]">下一个</button>
-            <button class="btn-sm" data-rh-click="h222" data-rh-a-h222="[]">✕ 退出</button>
+            <button class="btn-sm" id="favshow-toggle-btn" data-rh-click="h218" data-rh-a-h218="[]">⏸ 暂停</button>
+            <button type="button" class="btn-sm hidden" id="favshow-rotate-btn" data-rh-click="h219" data-rh-a-h219="[]" aria-pressed="false" title="旋转视频" aria-label="旋转视频">↻</button>
+            <button class="btn-sm" data-rh-click="h220" data-rh-a-h220="[]">下一个</button>
+            <button class="btn-sm" data-rh-click="h221" data-rh-a-h221="[]">✕ 退出</button>
         </div>
         <div id="favshow-stage">
             <div class="favshow-layer" id="favshow-layer-a"></div>
             <div class="favshow-layer" id="favshow-layer-b"></div>
         </div>
         <div class="seq-progress-row">
-            <input type="range" id="favshow-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h223" data-rh-a-h223="[]" data-rh-change="h224" data-rh-a-h224="[]" aria-label="放映进度" title="拖动快速跳转">
+            <input type="range" id="favshow-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h222" data-rh-a-h222="[]" data-rh-change="h223" data-rh-a-h223="[]" aria-label="放映进度" title="拖动快速跳转">
             <span class="seq-progress-label" id="favshow-progress-label"></span>
         </div>
     </div>
@@ -853,24 +1215,24 @@
             <span id="kenburns-favorite-action"></span>
             <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:0.8em">
                 停留
-                <button type="button" class="kenburns-nudge" title="-0.1s" data-rh-pointerdown="h225" data-rh-a-h225="[]" data-rh-pointerup="h226" data-rh-a-h226="[]" data-rh-pointerleave="h227" data-rh-a-h227="[]" data-rh-pointercancel="h228" data-rh-a-h228="[]" data-rh-contextmenu="h229" data-rh-a-h229="[]">−</button>
-                <input type="range" id="kenburns-duration" min="0.1" max="30" step="0.1" value="6" data-rh-input="h230" data-rh-a-h230="[]">
-                <button type="button" class="kenburns-nudge" title="+0.1s" data-rh-pointerdown="h231" data-rh-a-h231="[]" data-rh-pointerup="h232" data-rh-a-h232="[]" data-rh-pointerleave="h233" data-rh-a-h233="[]" data-rh-pointercancel="h234" data-rh-a-h234="[]" data-rh-contextmenu="h235" data-rh-a-h235="[]">＋</button>
+                <button type="button" class="kenburns-nudge" title="-0.1s" data-rh-pointerdown="h224" data-rh-a-h224="[]" data-rh-pointerup="h225" data-rh-a-h225="[]" data-rh-pointerleave="h226" data-rh-a-h226="[]" data-rh-pointercancel="h227" data-rh-a-h227="[]" data-rh-contextmenu="h228" data-rh-a-h228="[]">−</button>
+                <input type="range" id="kenburns-duration" min="0.1" max="30" step="0.1" value="6" data-rh-input="h229" data-rh-a-h229="[]">
+                <button type="button" class="kenburns-nudge" title="+0.1s" data-rh-pointerdown="h230" data-rh-a-h230="[]" data-rh-pointerup="h231" data-rh-a-h231="[]" data-rh-pointerleave="h232" data-rh-a-h232="[]" data-rh-pointercancel="h233" data-rh-a-h233="[]" data-rh-contextmenu="h234" data-rh-a-h234="[]">＋</button>
                 <span id="kenburns-duration-label">6s</span>
             </label>
             <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:0.8em;cursor:pointer" title="过渡时上一张淡出、下一张同时淡入，两张图短暂重叠（交叉过渡）">
-                <input type="checkbox" id="kenburns-overlap" checked data-rh-change="h236" data-rh-a-h236="[]" style="margin:0">重叠显示
+                <input type="checkbox" id="kenburns-overlap" checked data-rh-change="h235" data-rh-a-h235="[]" style="margin:0">重叠显示
             </label>
             <label id="kenburns-fade-cfg" style="display:flex;align-items:center;gap:4px;margin:0;font-size:0.8em" title="重叠过渡时长 = 停留 × 比例，再限制在 [下限, 上限] 内，且不超过停留时长。停留低于下限时整段停留都是重叠过渡。">
                 <span>重叠</span>
-                <input type="number" id="kenburns-fade-min" min="0.1" max="30" step="0.1" value="1" style="width:50px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h237" data-rh-a-h237="[]">–
-                <input type="number" id="kenburns-fade-max" min="0.1" max="60" step="0.1" value="2.5" style="width:50px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h238" data-rh-a-h238="[]">s
-                <input type="number" id="kenburns-fade-ratio" min="5" max="90" step="5" value="30" style="width:44px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h239" data-rh-a-h239="[]">%
+                <input type="number" id="kenburns-fade-min" min="0.1" max="30" step="0.1" value="1" style="width:50px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h236" data-rh-a-h236="[]">–
+                <input type="number" id="kenburns-fade-max" min="0.1" max="60" step="0.1" value="2.5" style="width:50px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h237" data-rh-a-h237="[]">s
+                <input type="number" id="kenburns-fade-ratio" min="5" max="90" step="5" value="30" style="width:44px;padding:1px 4px;border:1px solid #ddd;border-radius:4px;text-align:center" data-rh-change="h238" data-rh-a-h238="[]">%
             </label>
-            <button class="btn-sm" id="kenburns-toggle-btn" data-rh-click="h240" data-rh-a-h240="[]">⏸ 暂停</button>
-            <button class="btn-sm" data-rh-click="h241" data-rh-a-h241="[]">下一张</button>
-            <button class="btn-sm" data-rh-click="h242" data-rh-a-h242="[]">🎲 随机</button>
-            <button class="btn-sm" data-rh-click="h243" data-rh-a-h243="[]">✕ 退出</button>
+            <button class="btn-sm" id="kenburns-toggle-btn" data-rh-click="h239" data-rh-a-h239="[]">⏸ 暂停</button>
+            <button class="btn-sm" data-rh-click="h240" data-rh-a-h240="[]">下一张</button>
+            <button class="btn-sm" data-rh-click="h241" data-rh-a-h241="[]">🎲 随机</button>
+            <button class="btn-sm" data-rh-click="h242" data-rh-a-h242="[]">✕ 退出</button>
         </div>
         <div id="kenburns-stage">
             <img id="kenburns-img-a" class="kenburns-layer" alt="">
@@ -878,26 +1240,54 @@
             <img id="kenburns-img-c" class="kenburns-layer" alt="">
         </div>
         <div class="seq-progress-row">
-            <input type="range" id="kenburns-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h244" data-rh-a-h244="[]" data-rh-change="h245" data-rh-a-h245="[]" aria-label="放映进度" title="拖动快速跳转">
+            <input type="range" id="kenburns-progress" class="seq-progress-bar" min="0" max="1000" value="0" step="1" data-rh-input="h243" data-rh-a-h243="[]" data-rh-change="h244" data-rh-a-h244="[]" aria-label="放映进度" title="拖动快速跳转">
             <span class="seq-progress-label" id="kenburns-progress-label"></span>
         </div>
     </div>
 
     <dialog id="app-context-menu" class="app-context-menu hidden" role="menu" aria-label="右键菜单"></dialog>
 
-    <dialog id="dup-review-dialog" aria-labelledby="dup-review-title"><header><h3 id="dup-review-title">复核结果</h3><button type="button" data-dup-review-close aria-label="关闭复核结果">×</button></header><button type="button" id="dup-restore-batch" class="btn btn-secondary hidden">恢复本批暂存文件</button><div id="dup-review-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-review-prev">上一页</button><span id="dup-review-page"></span><button type="button" class="btn btn-secondary" id="dup-review-next">下一页</button></div></dialog>
+    <dialog id="dup-review-dialog" aria-labelledby="dup-review-title"><header><h3 id="dup-review-title">复核结果</h3><button type="button" data-dup-review-close aria-label="关闭复核结果">×</button></header><button type="button" id="dup-restore-batch" class="btn btn-secondary hidden">撤销本批整理</button><div id="dup-review-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-review-prev">上一页</button><span id="dup-review-page"></span><button type="button" class="btn btn-secondary" id="dup-review-next">下一页</button></div></dialog>
+    <dialog id="dup-versions-dialog" aria-labelledby="dup-versions-title">
+        <header><h3 id="dup-versions-title">全部版本</h3><button type="button" id="dup-versions-close" aria-label="关闭版本列表">×</button></header>
+        <p id="dup-versions-note" role="status"></p>
+        <div id="dup-versions-items"></div>
+        <footer><button type="button" id="dup-versions-unfold" class="btn btn-secondary">取消本组合并</button></footer>
+    </dialog>
     <dialog id="dup-rules-dialog" aria-labelledby="dup-rules-title">
-        <header><div><span class="dup-eyebrow">KEEP WITH CONFIDENCE</span><h3 id="dup-rules-title">批量整理疑似重复</h3></div><button type="button" id="dup-rules-close" aria-label="关闭批量整理">×</button></header>
-        <nav class="dup-rule-tabs" aria-label="批量整理功能"><button type="button" data-rule-tab="rules" aria-pressed="true">保留规则</button><button type="button" data-rule-tab="plan">方案预览</button><button type="button" data-rule-tab="ignored">已忽略</button><button type="button" data-rule-tab="restores">批次恢复</button></nav>
+        <header><div><span class="dup-eyebrow">KEEP WITH CONFIDENCE</span><h3 id="dup-rules-title">批量整理疑似重复</h3></div><button type="button" id="dup-rules-close" aria-label="关闭批量整理"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3L13 13M13 3L3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></header>
+        <nav class="dup-rule-tabs" aria-label="批量整理功能"><button type="button" data-rule-tab="rules" aria-pressed="true">保留规则</button><button type="button" data-rule-tab="plan">方案与结果</button><button type="button" data-rule-tab="ignored">已忽略</button><button type="button" data-rule-tab="restores">批次恢复</button></nav>
         <p id="dup-rules-error" role="status"></p>
-        <section id="dup-rule-pane-rules"><p class="dup-rule-note">方案覆盖所选类型的全部分组，包含未加载的页面。生成方案不会移动文件；视频须通过时长和片中 7 处画面的复核。时间排序按文件修改时间，缺失时使用入库时间；分组大小按组内总大小。</p>
-            <div class="dup-rule-fields"><label class="dup-rule-wide">优先保留目录 <small>一行一个绝对路径，越靠上越优先；包含子目录。同一最高优先目录的多项全部保留。</small><textarea id="dup-rule-priority" rows="4" placeholder="D:\整理完成&#10;D:\待整理"></textarea></label><label>保护目录 <small>命中后始终保留，包含子目录。</small><textarea id="dup-rule-protected" rows="3" placeholder="D:\珍藏"></textarea></label><label>允许清理的目录 <small>可选；填写后，范围外的文件全部保留。</small><textarea id="dup-rule-removal" rows="3" placeholder="D:\下载临时"></textarea></label></div>
-            <div class="dup-rule-protections"><span>✓ 收藏始终保护</span><span>✓ 保留手动选择</span><span>✓ 不确定的组跳过</span><span>✓ 30 天暂存恢复</span></div>
-            <footer class="dup-rule-footer"><label>处理范围 <select id="dup-rule-kind"><option value="all">全部疑似重复</option><option value="picture">仅图片</option><option value="video">仅视频</option></select></label><button type="button" class="btn btn-secondary" id="dup-rule-save">保存规则</button><button type="button" class="btn" id="dup-rule-generate">生成保留方案</button></footer>
+        <section id="dup-rule-pane-rules">
+            <div class="dup-scope"><label>处理范围 <select id="dup-rule-kind"><option value="all">视频和图片</option><option value="picture">仅图片</option><option value="video">仅视频</option></select></label><small>覆盖全部分组，包括尚未加载的页面</small></div>
+            <div id="dup-smart" class="hidden">
+                <div class="dup-modes" role="group" aria-label="视频整理方式">
+                    <button type="button" data-organize-mode="in_place" aria-pressed="true"><strong>原地保留</strong><span>优先保留原路径与文件名</span></button>
+                    <button type="button" data-organize-mode="archive" aria-pressed="false"><strong>统一归档</strong><span>将最佳版本移到指定目录</span></button>
+                    <button type="button" data-organize-mode="collapse" aria-pressed="false"><strong>仅合并展示</strong><span>所有文件保留，浏览时折叠</span></button>
+                </div>
+                <label id="dup-archive-field" class="dup-archive-field hidden">归档到现有目录<input id="dup-archive-path" type="text" placeholder="D:\影片归档" maxlength="1024" autocomplete="off"><small>保留文件名，遇到同名文件会跳过整组。</small></label>
+                <div class="dup-checks">
+                    <label id="dup-quality-field" class="hidden"><input id="dup-quality" type="checkbox"><span>画质优选 · 组内分别核对<small>只比较音画互相匹配的版本。保留宽高、帧率不低且码率高出至少 20% 的版本，其他版本原地保留。跨编码仅保留未经本站替换的 H.265、暂存已替换的 H.264。</small><small>自动复核缺失的语言或色彩标记，静音时补采声音。可识别单张内嵌封面，保留多音轨、字幕和其他附件。</small></span></label>
+                    <label id="dup-upgrade-field"><input id="dup-upgrade" type="checkbox" checked><span>优先目录允许高清升级<small>沿用原名和本账号的收藏记录，旧版放入回收站。保护目录和清理范围外的文件不动。</small></span></label>
+                    <label><input id="dup-exact" type="checkbox"><span>仅整理完全重复的文件<small>只处理逐字节相同的副本，跳过不同码率或分辨率的版本。</small></span></label>
+                    <label><input id="dup-auto-index" type="checkbox"><span>自动检测新入库视频<small>仅更新候选分组，仍需手动确认整理。</small></span></label>
+                </div>
+            </div>
+            <p class="dup-rule-note" id="dup-strategy-note">生成方案不会移动文件。目录一行一个，包含子目录。</p>
+            <div class="dup-rule-fields"><label class="dup-rule-wide">优先保留目录 <small id="dup-priority-hint">一行一个绝对路径，越靠上越优先。</small><textarea id="dup-rule-priority" rows="2" placeholder="D:\整理完成&#10;D:\待整理"></textarea></label><label id="dup-protected-field">保护目录 <small>始终保留，包含子目录。</small><textarea id="dup-rule-protected" rows="2" placeholder="D:\珍藏"></textarea></label><label id="dup-removal-field">允许清理的目录 <small>填入后，仅允许移动这些目录内的原片。</small><textarea id="dup-rule-removal" rows="2" placeholder="D:\下载临时"></textarea></label></div>
+            <div class="dup-rule-protections"><span>✓ 收藏随保留项转移</span><span>✓ 保留手动选择</span><span>✓ 差异组跳过</span><span>✓ 30 天内可撤销</span></div>
+            <footer class="dup-rule-footer"><button type="button" class="btn btn-secondary" id="dup-rule-save">保存规则</button><button type="button" class="btn" id="dup-rule-generate">生成整理方案</button></footer>
         </section>
-        <section id="dup-rule-pane-plan" class="hidden"><div class="dup-plan-tools"><select id="dup-plan-history" aria-label="选择历史方案"></select><select id="dup-plan-filter" aria-label="方案条目筛选"><option value="all">全部条目</option><option value="ready">推荐处理</option><option value="skipped">已跳过</option></select></div><div id="dup-plan-summary" class="dup-plan-summary"></div><div id="dup-plan-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-plan-prev">上一页</button><span id="dup-plan-page"></span><button type="button" class="btn btn-secondary" id="dup-plan-next">下一页</button></div><footer class="dup-rule-footer"><button type="button" class="btn btn-secondary" id="dup-plan-cancel">取消方案</button><button type="button" class="btn" id="dup-plan-confirm">确认整理</button></footer></section>
+        <section id="dup-rule-pane-plan" class="hidden"><div class="dup-plan-tools"><select id="dup-plan-history" aria-label="选择历史方案"></select><select id="dup-plan-filter" aria-label="方案条目筛选"><option value="all">全部条目</option><option value="ready">推荐处理</option><option value="exact">完全重复</option><option value="same">同一影片</option><option value="skipped">已跳过</option></select></div><div id="dup-plan-summary" class="dup-plan-summary"></div><div id="dup-plan-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-plan-prev">上一页</button><span id="dup-plan-page"></span><button type="button" class="btn btn-secondary" id="dup-plan-next">下一页</button></div><footer class="dup-rule-footer"><button type="button" class="btn btn-secondary" id="dup-plan-cancel">取消方案</button><button type="button" class="btn" id="dup-plan-confirm">确认整理</button></footer></section>
         <section id="dup-rule-pane-ignored" class="hidden"><p class="dup-rule-note">已确认不同的组在文件与检测内容未变化时不再出现。可以随时取消忽略。</p><div id="dup-ignore-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-ignore-prev">上一页</button><span id="dup-ignore-page"></span><button type="button" class="btn btn-secondary" id="dup-ignore-next">下一页</button></div></section>
-        <section id="dup-rule-pane-restores" class="hidden"><p class="dup-rule-note">在最近复核任务的批量结果中点击“恢复本批暂存文件”。仅恢复该次处理移入暂存区的文件，不覆盖原路径已有文件。</p><div id="dup-restore-history"></div><div id="dup-restore-result"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-restore-prev">上一页</button><span id="dup-restore-page"></span><button type="button" class="btn btn-secondary" id="dup-restore-next">下一页</button></div></section>
+        <section id="dup-rule-pane-restores" class="hidden"><p class="dup-rule-note">可在批量结果中撤销本批整理。文件按原路径恢复，遇到同名文件会保留两份并提示。仅合并展示的版本会重新展开。</p><div id="dup-reversible"></div>
+            <div id="dup-undo-nav" class="dup-paginator hidden">
+                <button type="button" class="btn btn-secondary" id="dup-undo-prev">上一页批次</button>
+                <span id="dup-undo-page"></span>
+                <button type="button" class="btn btn-secondary" id="dup-undo-next">下一页批次</button>
+            </div>
+            <div id="dup-legacy-undo"></div><div id="dup-restore-history"></div><div id="dup-restore-result"></div><div id="dup-restore-nav" class="dup-paginator hidden"><button type="button" class="btn btn-secondary" id="dup-restore-prev">上一页</button><span id="dup-restore-page"></span><button type="button" class="btn btn-secondary" id="dup-restore-next">下一页</button></div></section>
     </dialog>
     <dialog id="dup-choices-dialog" aria-labelledby="dup-choices-title"><header><div><span class="dup-eyebrow">SAVED CHOICES</span><h3 id="dup-choices-title">已保存的选择</h3><p>跨页、筛选和刷新后保留；统一确认后由后台继续处理。</p></div><button type="button" id="dup-choices-close" aria-label="关闭已保存的选择">×</button></header><div id="dup-choices-items"></div><div class="dup-paginator"><button type="button" class="btn btn-secondary" id="dup-choices-prev">上一页</button><span id="dup-choices-page"></span><button type="button" class="btn btn-secondary" id="dup-choices-next">下一页</button></div></dialog>
     <dialog id="favorite-export-dialog" aria-labelledby="favorite-export-title">
@@ -912,19 +1302,55 @@
             <h3 class="fe-section">最近的导出</h3><div id="favorite-export-jobs"></div><p id="favorite-export-error" role="status"></p>
         </div>
     </dialog>
-    <script src="/static/automation-api.js?v=20261025-operation-api-1"></script>
+    <dialog id="tg-move-favs-dialog" class="tg-dialog" aria-labelledby="tg-move-favs-title">
+        <div class="tg-dialog-head">
+            <h3 id="tg-move-favs-title">📦 移动已收藏的 Telegram 文件</h3>
+            <button type="button" class="tg-dialog-close" id="tg-move-favs-close" aria-label="关闭">&times;</button>
+        </div>
+        <div class="tg-dialog-body">
+            <div class="tg-field">
+                <label for="tg-move-favs-scope">移动范围</label>
+                <select id="tg-move-favs-scope">
+                    <option value="all">全部频道的已收藏文件</option>
+                    <option value="current">仅当前筛选频道的已收藏文件</option>
+                </select>
+            </div>
+            <div id="tg-move-favs-summary" class="tg-move-summary">正在统计已收藏文件…</div>
+            <div class="tg-field">
+                <label for="tg-move-favs-target">目标文件夹路径（绝对路径，不存在会自动创建）</label>
+                <input type="text" id="tg-move-favs-target" placeholder="例如 D:\Media\正式收藏">
+            </div>
+            <div class="tg-field">
+                <label>快速选用 RHVideo 监控目录</label>
+                <div id="tg-move-favs-wf-chips" class="tg-watch-chips"></div>
+            </div>
+            <div class="tg-toggle-list">
+                <label class="tg-toggle-item"><input type="checkbox" id="tg-move-favs-by-channel" checked><span>按频道名自动建立子文件夹</span></label>
+                <label class="tg-toggle-item"><input type="checkbox" id="tg-move-favs-clear-fav" checked><span>移动后取消收藏标记（已移走的文件不再重复移动，仍保留已完成记录防重下）</span></label>
+                <label class="tg-toggle-item"><input type="checkbox" id="tg-move-favs-watch-scan" checked><span>若目标目录在监控目录内，移动完成后自动触发 RHVideo 扫描入库</span></label>
+            </div>
+            <div id="tg-move-favs-result" class="tg-inline-alert hidden"></div>
+        </div>
+        <div class="tg-dialog-foot">
+            <button type="button" class="btn btn-secondary" id="tg-move-favs-cancel">取消</button>
+            <button type="button" class="btn btn-success" id="tg-move-favs-confirm">开始移动</button>
+        </div>
+    </dialog>
+    <script src="/static/automation-api.js?v=tg-autoplay-3"></script>
     <script src="/static/bindings.js"></script>
     <script src="/static/platform.js"></script>
     <script src="/static/search-client.js?v=20261017"></script>
     <script src="/static/tag-filter.js?v=20261019-nested-tags-1"></script>
-    <script src="/static/image-preview.js?v=20261112-browse-actions-1"></script>
+    <script src="/static/image-preview.js?v=tg-masonry-1"></script>
     <script src="/static/task-center.js?v=20261029-prioritize-1"></script>
     <script src="/static/storage-savings.js?v=20261025-savings-copy-2"></script>
     <script src="/static/settings.js?v=20261102-multiple-keepers-1"></script>
     <script src="/static/favorite-exports.js?v=20261028-1"></script>
     <script src="/static/config-backups.js?v=20261028-1"></script>
-    <script src="/static/duplicates.js?v=20261115-video-timeline-1"></script>
-    <script src="/static/duplicate-rules.js?v=20261112-browse-actions-1"></script>
-    <script src="/static/app-entry.js?v=20261220-masonry-video-1"></script>
+    <script src="/static/duplicates.js?v=duplicate-favorites-1"></script>
+    <script src="/static/duplicate-rules.js?v=quality-first-1"></script>
+    <script src="/static/video-controls.js?v=touch-seek-1"></script>
+    <script src="/static/telegram.js?v=prefs-sort-1"></script>
+    <script src="/static/app-entry.js?v=prefs-sort-2-grid-tracks-2"></script>
 </body>
 </html>

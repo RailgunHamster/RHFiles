@@ -1,14 +1,12 @@
-import {rhvideoReferenceDocument,rhvideoReferenceContext} from '../testing/rhvideo-reference.mjs';
+import {rhvideoFrontendReference,rhvideoReferenceDocument,rhvideoReferenceContext} from '../testing/rhvideo-reference.mjs';
 // A behavioral oracle, not a list of API names: execute the upstream functions
 // unmodified and compare their output with our native-player planning model.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{parse}=require('acorn'),{grid:G}=require('../../src/js/rhvideo-model.js');
-const source=path.join(process.env.RHVIDEO_SOURCE||path.resolve('../RHVideo'),'static/index.html');
+const source=rhvideoFrontendReference;
 const plain=v=>JSON.parse(JSON.stringify(v));
 function oracle(){
   const wanted=new Set(['getVideoAspectRatio','calcGridLayout','scoreGroup','buildGroups','startGridPlay','resolveVideoUrl','restoreGridPlayGroup','gridVideoCell','gridVideoState','gridCaptureVideoState','gridBindVideoControls']),functions=[];
@@ -29,7 +27,45 @@ test('grid planning uses only deduplicated gallery videos in gallery order',()=>
   assert.equal(plan.at(-1).gridEnd,true);assert(plan.every(v=>v.gridRect.length===4));
 });
 
-test('differential: real RHVideo group scoring, sizes and aspect-ratio layouts',{skip:!fs.existsSync(source)},()=>{
+// The queue stores gap-free proportions. CSS resolves gaps and minimum
+// control widths at render time (covered in the real WebView grid test).
+// Parse only the supported CSS grammar. Never split minmax() on whitespace
+// or silently turn unknown tracks into equal columns.
+function normalizedColumns(columns){
+  const track=/(?:minmax\(\s*min\(\s*102px\s*,\s*31%\s*\)\s*,\s*([\d.]+(?:e[+-]?\d+)?)fr\s*\)|(1)fr)(?:\s+|$)/iy;
+  const factors=[];
+  while(track.lastIndex<columns.length){
+    const m=track.exec(columns);
+    assert(m,'unsupported grid tracks: '+columns);
+    const weight=Number(m[1]??m[2]);
+    assert(Number.isFinite(weight)&&weight>=1,'incomplete fractional grid: '+columns);
+    factors.push(weight);
+  }
+  assert(factors.length>=1&&factors.length<=3);
+  const sum=factors.reduce((a,b)=>a+b,0);
+  return factors.map(weight=>weight/sum);
+}
+
+test('grid columns preserve proportions, reject missing tracks and leave no fractional slack',()=>{
+  const tracks='minmax(min(102px, 31%), 2fr) minmax(min(102px, 31%), 1fr)';
+  assert.deepEqual(normalizedColumns(tracks),[2/3,1/3]);
+  for(const bad of ['',tracks+' auto',tracks.replace('2fr','0.4fr'),tracks.replace('31%','50%')])
+    assert.throws(()=>normalizedColumns(bad));
+  for(const ars of [[.4,.4],[1,1,1],[.001,5],[.4,1.6,.4]]){
+    const rects=G.rects(ars);
+    for(const y of new Set(rects.map(r=>r[1]))){
+      const row=rects.filter(r=>r[1]===y).sort((a,b)=>a[0]-b[0]);
+      let edge=0;
+      for(const [x,,width] of row){
+        assert(width>0&&Math.abs(x-edge)<1e-12);
+        edge=x+width;
+      }
+      assert(Math.abs(edge-1)<1e-12);
+    }
+  }
+});
+
+test('differential: real RHVideo group scoring, sizes and aspect-ratio layouts',()=>{
   const ctx=oracle(),ratios=[16/9,9/16,1,2.4,.4,1.1];
   // Vary both length and order; explicitly include mixed-aspect and tie cases.
   for(let count=1;count<=64;count++)for(let seed=0;seed<8;seed++){
@@ -42,17 +78,21 @@ test('differential: real RHVideo group scoring, sizes and aspect-ratio layouts',
       ctx.entries=group;
       assert(Math.abs(G.score(group.map(v=>v.aspectRatio))-vm.runInContext('scoreGroup(entries,0,entries.length)',ctx))<1e-12);
       const layout=plain(vm.runInContext('calcGridLayout(entries.map(v=>v.aspectRatio))',ctx)),rects=G.rects(group.map(v=>v.aspectRatio));
-      const widths=layout.columns.split(' ').map(v=>v.endsWith('%')?parseFloat(v)/100:1/layout.columns.split(' ').length),height=1/layout.rows.split(' ').length;
+      const widths=normalizedColumns(layout.columns),height=1/layout.rows.split(' ').length;
+      assert.equal(layout.cells.length,rects.length);
+      assert.equal(widths.length,Math.max(...layout.cells.map(cell=>Number.isInteger(cell.c)?cell.c:0)));
       layout.cells.forEach((cell,i)=>{
+        assert(Number.isInteger(cell.c)||(cell.c==='1/3'&&widths.length===2));
         const column=typeof cell.c==='number'?cell.c:1,x=widths.slice(0,column-1).reduce((a,b)=>a+b,0),width=typeof cell.c==='number'?widths[column-1]:widths.reduce((a,b)=>a+b,0);
         const expected=[x,(cell.r-1)*height,width,height];
-        expected.forEach((value,j)=>assert(Math.abs(rects[i][j]-value)<=.00101,`layout ${JSON.stringify(group)} cell ${i}, coordinate ${j}`));
+        expected.forEach((value,j)=>assert(Math.abs(rects[i][j]-value)<1e-12,
+          'layout '+JSON.stringify({group,cell:i,coordinate:j,actual:rects[i][j],expected:value,columns:layout.columns})));
       });
     }
   }
 });
 
-test('differential: start resets cell state, restores only an exact ordered group, and keeps all cells audible',{skip:!fs.existsSync(source)},async()=>{
+test('differential: start resets cell state, restores only an exact ordered group, and keeps all cells audible',async()=>{
   const ctx=oracle(),videos=Array.from({length:6},(_,i)=>({id:'v'+i,original_filename:'v'+i+'.mp4',folder_label:'sample',original_resolution:i%2?'1080x1920':'1920x1080'}));
   const frames=[{videoId:'v3'},{videoId:'v3'},{pictureId:'p'},{videoId:'v1'},{videoId:'v5'},{videoId:'missing'},{videoId:'v2'}];
   const entries=G.entries(frames,videos),groups=G.groups(entries),saved=groups.at(-1).map(v=>v.id);

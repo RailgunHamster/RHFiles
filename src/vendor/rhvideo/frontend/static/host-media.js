@@ -65,7 +65,7 @@
         if (old) retire(old);
         if (!value) { node.removeAttribute('src'); node.load(); return; }
         const preferred = mode();
-        const interactive = !options.preload && (node.controls || !node.muted);
+        const interactive = !options.preload && (node.controls || node.dataset.rhCustomControls === '1' || !node.muted);
         const native = options.native ?? (nativeAvailable && !options.preload &&
             (preferred === 'native' || (preferred === 'auto' && ((driver.preferNative && interactive) ||
                 !node.canPlayType('video/mp4; codecs="avc1.42E01E"')))));
@@ -226,11 +226,12 @@
         if (top && top !== node && !node.contains(top) && !top.contains(node) && !top.closest('.rh-native-media-controls')) visible = false;
         const x = Math.max(0, r.x), y = Math.max(0, r.y), width = Math.max(1, Math.min(innerWidth, r.right) - x), height = Math.max(1, Math.min(innerHeight, r.bottom) - y);
         if (r.bottom <= 0 || r.right <= 0 || r.y >= innerHeight || r.x >= innerWidth) visible = false;
+        const nativeToolbar = slot.toolbar && node.dataset.rhCustomControls !== '1';
         if (slot.toolbar) {
-            Object.assign(slot.toolbar.style, {left: x + 'px', top: Math.max(y, Math.min(innerHeight - 38, r.bottom - 38)) + 'px', width: width + 'px', display: visible ? 'flex' : 'none'});
+            Object.assign(slot.toolbar.style, {left: x + 'px', top: Math.max(y, Math.min(innerHeight - 38, r.bottom - 38)) + 'px', width: width + 'px', display: visible && nativeToolbar ? 'flex' : 'none'});
         }
         return {key: slot.key, revision: slot.revision, expectedInput: slot.input, x, y, width,
-            height: Math.max(1, height - (slot.toolbar ? 38 : 0)), visible, opacity, viewportWidth: innerWidth,
+            height: Math.max(1, height - (nativeToolbar ? 38 : 0)), visible, opacity, viewportWidth: innerWidth,
             rotation: node.classList.contains('rotated') ? 90 : 0};
     }
     // Geometry is event driven, independent from the playback clock. Multiple
@@ -292,7 +293,10 @@
         });
         const full = document.createElement('button'); full.type = 'button'; full.textContent = '⛶'; full.setAttribute('aria-label', '全屏');
         full.addEventListener('click', () => { void (document.fullscreenElement ? document.exitFullscreen() : slot.node.parentElement.requestFullscreen()).catch(error => failure(slot, error)); });
-        bar.append(play, seek, full); document.body.append(bar); slot.toolbar = bar; slot.playButton = play; slot.seekBar = seek;
+        const rotate = document.createElement('button'); rotate.type = 'button'; rotate.textContent = '↻'; rotate.setAttribute('aria-label', '旋转视频');
+        rotate.setAttribute('aria-pressed', String(window.RHVideoControls?.rotationEnabled(slot.node) || false));
+        rotate.addEventListener('click', () => rotate.setAttribute('aria-pressed', String(window.RHVideoControls.toggleRotation(slot.node))));
+        bar.append(play, seek, rotate, full); document.body.append(bar); slot.toolbar = bar; slot.playButton = play; slot.seekBar = seek;
     }
     function bindNative(slot) {
         function property(name, get, set) {
@@ -317,7 +321,8 @@
         property('volume', s => s.volume, (s, value) => { if (!(value >= 0 && value <= 1)) throw new RangeError('Volume must be 0–1'); s.volume = Number(value); void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
         property('muted', s => s.muted, (s, value) => { s.muted = !!value; void send(s, 'volume', nativeVolume(s)).catch(error => failure(s, error)); event(s.node, 'volumechange'); });
         property('playbackRate', s => s.rate, (s, value) => { if (!(value >= .25 && value <= 4)) throw new RangeError('Rate must be .25–4'); s.rate = Number(value); void send(s, 'rate', value).catch(error => failure(s, error)); event(s.node, 'ratechange'); });
-        for (const name of ['videoWidth','videoHeight']) property(name, s => s.state[name] || 0);
+        property('videoWidth', s => s.state.sourceWidth || s.state.videoWidth || 0);
+        property('videoHeight', s => s.state.sourceHeight || s.state.videoHeight || 0);
         function method(name, value) {
             slot.properties.push(name);
             Object.defineProperty(slot.node, name, {configurable:true, value});

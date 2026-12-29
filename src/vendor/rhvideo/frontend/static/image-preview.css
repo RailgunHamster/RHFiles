@@ -19,6 +19,7 @@ img[src], [data-image-preview].is-loaded { cursor: zoom-in; }
 .image-preview-caption kbd { padding: 2px 5px; border: 1px solid #ffffff40; border-radius: 4px; font: inherit; }
 .image-preview-status { position: absolute; inset: 0; display: none; place-items: center; color: #c1cce0; font-size: 13px; pointer-events: none; }
 #image-preview.is-loading .image-preview-status, #image-preview.is-error .image-preview-status { display: grid; }
+#image-preview.is-navigating .image-preview-status, #image-preview.is-navigation-error .image-preview-status { display: grid; inset: auto 0 64px; padding: 10px; background: #172033dc; }
 @media (max-width: 700px) {
     .image-preview-caption { align-items: start; flex-direction: column; gap: 7px; padding-left: 18px; padding-right: 18px; }
     .image-preview-title { max-width: 100%; }

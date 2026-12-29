@@ -329,6 +329,7 @@
         let novelRenderFilter = '';
         let storageLoadBusy = false;
         let storagePollTimer = null;
+        let telegramStoragePollTimer = null, telegramStorageBusy = false, telegramStorageRequest = 0;
         let watchUsagePollTimer = null;
         let watchUsageBusy = false, watchUsageRequest = 0, watchUsageController = null;
         let watchUsageData = null;
@@ -398,6 +399,7 @@
             document.getElementById("app").classList.remove("hidden");
             loadPageVolumePreference();
              loadRotationPref();
+             loadVideoSortPreference();
             const savedPicPage = parseInt(RHVideoHost.storage.getItem('rhvideo_picpage_' + token) || '', 10);
             if (savedPicPage >= 1) picPage = savedPicPage;
             if (RHVideoHost.storage.getItem('rhvideo_mixpics_' + token) === 'true') {
@@ -423,8 +425,10 @@
             RHFavoriteExports.reset();
             RHSettings.reset();
             RHStorageSavings.reset();
+            window.RHTelegram?.reset();
             resetPreviewDeleteQueue();
             RHImagePreview.close();
+            if (picStripSource === 'telegram') closePicStrip();
             cancelPicStripHover();
             clearPicStripSelection();
             restorePicStripActive();
@@ -432,6 +436,11 @@
             picStripVideoPositions.clear();
             RHTaskCenter.close();
             clearTimeout(storagePollTimer);
+            clearTimeout(telegramStoragePollTimer);
+            telegramStorageRequest++;
+            telegramStorageBusy = false;
+            document.getElementById('telegram-storage-status').textContent = '';
+            renderTelegramStorage(null);
             clearTimeout(watchUsagePollTimer);
             watchUsageController?.abort(); watchUsageRequest++; watchUsageBusy = false;
             watchUsageData = null; watchUsageExpanded.clear(); watchUsageViews.clear();
@@ -647,7 +656,7 @@
                 if (video) {
                     if (items.length) items.push(null);
                     items.push(
-                        { label: video.paused ? '播放' : '暂停', action: () => video.paused ? video.play() : video.pause() },
+                        { label: RHVideoControls.playbackRequested(video) ? '暂停' : '播放', action: () => RHVideoControls.togglePlayback(video) },
                         { label: video.muted ? '取消静音' : '静音', action: () => { video.muted = !video.muted; } }
                     );
                 }
@@ -772,7 +781,7 @@
         // ============ Tabs ============
         function switchTab(tab) {
             const previousTab = document.querySelector('[id^="tab-btn-"].active')?.id;
-            ['list','grid','pictures','novels','favorites','duplicates','storage'].forEach(id => {
+            ['list','grid','pictures','novels','favorites','duplicates','storage','telegram'].forEach(id => {
                 const el = document.getElementById('tab-'+id);
                 const btn = document.getElementById('tab-btn-'+id);
                 if (el) el.classList.toggle('hidden', tab !== id);
@@ -780,9 +789,10 @@
             });
             if (tab === 'favorites' && !favItems.length) loadFavorites();
             if (tab === 'duplicates') RHDuplicates.show(); else RHDuplicates.hide();
+            if (tab === 'telegram') window.RHTelegram?.show(); else window.RHTelegram?.hide();
             if (tab === 'novels' && !novelsLoaded) loadNovels();
-            if (tab === 'storage') { loadStorageUsage(); loadWatchFolderUsage(); RHStorageSavings.load(); }
-            else { clearTimeout(storagePollTimer); clearTimeout(watchUsagePollTimer); RHStorageSavings.stop(); }
+            if (tab === 'storage') { loadTelegramStorage(); loadStorageUsage(); loadWatchFolderUsage(); RHStorageSavings.load(); }
+            else { clearTimeout(storagePollTimer); clearTimeout(telegramStoragePollTimer); clearTimeout(watchUsagePollTimer); RHStorageSavings.stop(); }
             if (tab === 'list') {
                 if (!allVideos.length) loadVideos();
                 else filterVideos(false);
@@ -1154,11 +1164,12 @@
             const title = favEsc(media.title || '');
             const info = favEsc(media.info || '');
             const star = media.videoId ? starBtnHtml('video', media.videoId) : starBtnHtml('picture', media.pictureId);
-            return `<div class="screenshot-item" ${browseMediaAttrs(media, !!media.videoId)} data-rh-click="h311" data-rh-a-h311="${RHVideoBindings.encode([null,index,null,null,null,null,null,null,null])}">
-                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h312" data-rh-a-h312="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null])}">
+            return `<div class="screenshot-item" ${browseMediaAttrs(media, !!media.videoId)} data-rh-click="h311" data-rh-a-h311="${RHVideoBindings.encode([null,index,null,null,null,null,null,null,null,null])}">
+                <img src="${favEsc(media.url)}" loading="lazy" decoding="async" alt="${title}" data-rh-error="h312" data-rh-a-h312="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null])}">
                 ${media.canFavorite === false ? '' : star}
                 ${media.videoId ? '<div class="play-icon"></div>' : ''}
                 <div class="overlay"><div class="fname" title="${title}">${title}</div><div class="time">${info}</div></div>
+                ${versionsButton(media.videoId,media.otherVersions)}
             </div>`;
         }
 
@@ -1218,7 +1229,7 @@
                     for (const shot of shots) {
                         totalShots++;
                         const info = formatTime(shot.time_seconds) + ' / ' + formatTime(video.duration);
-                        nextMedia.push({ url: shot.url, title, info, videoId: video.video_id, resolution: video.resolution });
+                        nextMedia.push({ url: shot.url, title, info, videoId: video.video_id, resolution: video.resolution, otherVersions: video.other_versions });
                     }
                 }
                 if (mixPics) {
@@ -1805,27 +1816,36 @@
 
         // ============ Media Viewer ============
         let mediaItems = [], mediaIndex = 0, mediaStack = [], mediaIsGridSession = false;
-        function openMediaViewer(items, idx) {
+        let mediaPageSource = null, mediaPageRequest = null;
+        function cancelMediaPageRequest() {
+            mediaPageRequest?.abort();
+            mediaPageRequest = null;
+        }
+        function openMediaViewer(items, idx, pageSource = null) {
+            cancelMediaPageRequest();
+            mediaPageSource = pageSource;
             mediaItems = items; mediaIndex = idx;
             mediaIsGridSession = items === gridMedia;
-            renderMediaItem();
             const viewer = document.getElementById('media-viewer');
             viewer.classList.remove('hidden');
-            viewer.addEventListener('touchstart', mediaTouchStart);
-            viewer.addEventListener('touchend', mediaTouchEnd);
+            renderMediaItem();
             viewer.addEventListener('keydown', mediaKeyHandler);
             viewer.addEventListener('wheel', mediaWheelHandler, { passive: false });
             document.addEventListener('keydown', mediaKeyHandler);
         }
         function pushMediaViewer(items, idx) {
-            mediaStack.push({ items: mediaItems, index: mediaIndex });
+            cancelMediaPageRequest();
+            mediaStack.push({ items: mediaItems, index: mediaIndex, pageSource: mediaPageSource });
+            mediaPageSource = null;
             mediaItems = items; mediaIndex = idx;
             mediaIsGridSession = items === gridMedia;
             renderMediaItem();
         }
         function popMediaViewer() {
             if (!mediaStack.length) return;
+            cancelMediaPageRequest();
             const prev = mediaStack.pop();
+            mediaPageSource = prev.pageSource || null;
             mediaItems = prev.items; mediaIndex = prev.index;
             mediaIsGridSession = mediaItems === gridMedia;
             renderMediaItem();
@@ -1833,6 +1853,8 @@
         function closeMediaViewer(e) {
             if (e) {
                 const target = e.target;
+                if (target?.closest?.('.rh-vc-bar')) return;
+                if (mediaItems[mediaIndex]?.type === 'video' && isTouchTap(e)) return;
                 const hitBackdrop = target === e.currentTarget
                     || target.id === 'media-content'
                     || target.classList.contains('media-close')
@@ -1848,22 +1870,20 @@
             const fromStrip = viewer.classList.contains('over-pic-strip');
             viewer.classList.add('hidden');
             viewer.classList.remove('over-pic-strip');
+            window.RHVideoControls?.detach(document.querySelector('#media-content video'));
             document.getElementById('media-content').innerHTML = '';
              document.getElementById('media-content').classList.remove('media-video-active', 'media-sequence-active');
             flushFavoritesRefresh();
-            viewer.removeEventListener('touchstart', mediaTouchStart);
-            viewer.removeEventListener('touchend', mediaTouchEnd);
             viewer.removeEventListener('keydown', mediaKeyHandler);
             viewer.removeEventListener('wheel', mediaWheelHandler);
             document.removeEventListener('keydown', mediaKeyHandler);
+            cancelMediaPageRequest();
+            mediaPageSource = null;
             mediaItems = []; mediaIndex = 0; mediaStack = []; mediaIsGridSession = false;
-            document.getElementById('media-controls').style.display = 'none';
             if (fromStrip) picStripScreenshotOpener?.focus({ preventScroll: true });
             else startPreviewDeleteExecution();
             picStripScreenshotOpener = null;
 
-            document.getElementById('mv-rot-btn').style.display = 'none';
-            if (_rotResizeBound) { window.removeEventListener('resize', _rotResizeBound); _rotResizeBound = null; }
             saveMediaState();
         }
         function saveMediaState() {
@@ -1883,6 +1903,8 @@
                 const state = JSON.parse(raw);
                 if (state.mediaStack && state.mediaStack.length) {
                     mediaItems = []; mediaIndex = 0; mediaStack = []; mediaIsGridSession = false;
+                    cancelMediaPageRequest();
+                    mediaPageSource = null;
                     // Find first matching screenshot for the saved index
                     const savedIdx = state.mediaStack[0].index;
                     if (savedIdx < gridMedia.length) {
@@ -2240,7 +2262,46 @@
             } catch (e) {}
         }
 
+        async function navigateMediaPage(delta) {
+            if (mediaPageRequest) return;
+            const source = mediaPageSource;
+            const request = new AbortController();
+            mediaPageRequest = request;
+            updateMediaCounter();
+            const pageCount = source.pages;
+            const direction = Math.sign(delta);
+            try {
+                // Skip pages containing only unsupported or missing files.
+                for (let offset = 1; offset < pageCount; offset++) {
+                    const page = (source.page - 1 + direction * offset + pageCount) % pageCount + 1;
+                    const result = await source.loadPage(page, request.signal);
+                    if (request.signal.aborted) return;
+                    if (!result.items.length) continue;
+                    source.page = page;
+                    source.pages = result.pages;
+                    mediaItems = result.items;
+                    mediaIndex = direction > 0 ? 0 : mediaItems.length - 1;
+                    renderMediaItem();
+                    return;
+                }
+                mediaIndex = direction > 0 ? 0 : mediaItems.length - 1;
+                renderMediaItem();
+            } catch (error) {
+                if (!request.signal.aborted) notify('加载相邻文件失败：' + error.message, 'error');
+            } finally {
+                if (mediaPageRequest === request) {
+                    mediaPageRequest = null;
+                    updateMediaCounter();
+                }
+            }
+        }
         function navMedia(delta) {
+            if (!mediaItems.length) return;
+            const nextIndex = mediaIndex + delta;
+            if (mediaPageSource?.pages > 1 && (nextIndex < 0 || nextIndex >= mediaItems.length)) {
+                return navigateMediaPage(delta);
+            }
+            cancelMediaPageRequest();
             if (mediaItems.length <= 1 && mediaStack.length) {
                 popMediaViewer();
                 mediaIndex = (mediaIndex + delta + mediaItems.length) % mediaItems.length;
@@ -2285,69 +2346,80 @@
                 if (!raw) return;
                 const pos = JSON.parse(raw);
                 const idx = findBrowseIndex(pos);
+                cancelMediaPageRequest();
+                mediaPageSource = null;
                 mediaItems = gridMedia; mediaIndex = idx; mediaStack = []; mediaIsGridSession = true;
                 renderMediaItem();
                 gridPage = pos.page || 1;
                 renderGridPage();
                 const viewer = document.getElementById('media-viewer');
                 viewer.classList.remove('hidden');
-                viewer.addEventListener('touchstart', mediaTouchStart);
-                viewer.addEventListener('touchend', mediaTouchEnd);
                 viewer.addEventListener('keydown', mediaKeyHandler);
                 viewer.addEventListener('wheel', mediaWheelHandler, { passive: false });
                 document.addEventListener('keydown', mediaKeyHandler);
                 document.getElementById('resume-btn').style.display = 'none';
             } catch(e) {}
         }
+        function updateMediaCounter() {
+            const page = mediaPageSource;
+            document.getElementById('media-counter').textContent =
+                `${mediaIndex + 1} / ${mediaItems.length}` +
+                (page ? ` · 第 ${page.page}/${page.pages} 页` : '') +
+                (mediaPageRequest ? ' · 正在加载相邻页…' : '');
+        }
         function renderMediaItem() {
             const item = mediaItems[mediaIndex];
             const container = document.getElementById('media-content');
-            document.getElementById('media-counter').textContent = `${mediaIndex + 1} / ${mediaItems.length}`;
+            updateMediaCounter();
             document.getElementById('media-title').textContent = item.title || '';
             const actions = document.getElementById('media-actions');
-            const controls = document.getElementById('media-controls');
+            window.RHVideoControls?.detach(container.querySelector('video'));
              updateMediaProgressVisibility();
             if (item.type === 'video') {
-                container.innerHTML = `<video controls playsinline></video>`;
+                container.innerHTML = `<video playsinline autoplay preload="auto"></video>`;
                 const viewerVideo = container.querySelector("video");
+                let showStatus = () => {};
+                if (item.tgChannelId != null && !RHVideoHost.native) {
+                    const status = document.createElement('div');
+                    status.className = 'media-video-status';
+                    status.setAttribute('role', 'status');
+                    status.textContent = '正在加载视频…';
+                    container.append(status);
+                    const hideStatus = () => status.classList.add('hidden');
+                    showStatus = message => {
+                        status.textContent = message;
+                        status.classList.toggle('hidden', !message);
+                    };
+                    viewerVideo.addEventListener('playing', hideStatus);
+                    viewerVideo.addEventListener('waiting', () => showStatus('正在缓冲视频…'));
+                    viewerVideo.addEventListener('error', () => showStatus('视频加载失败'));
+                }
                 if (viewerVideo?.dataset) {
                     if (item.videoId) viewerVideo.dataset.rhvideoVideoId = String(item.videoId);
                     if (typeof resolveVideoLoudnessGain === 'function') viewerVideo.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(viewerVideo, item.videoId));
                 }
-                RHVideoHost.setVideoSource(viewerVideo, item.url);
+                RHVideoHost.setVideoSource(viewerVideo, item.url, { resume: true });
                 pageVolumeBind(viewerVideo, 1, item.videoId);
+                viewerVideo.loop = mediaLoopOn;
+                viewerVideo.playbackRate = mediaSpeed;
+                window.RHVideoControls?.attach(viewerVideo, {
+                    host: container,
+                    downloadUrl: item.url,
+                    downloadName: item.title || '',
+                    onSpeedChange: sp => { mediaSpeed = sp; },
+                    onLoopChange: on => { mediaLoopOn = on; },
+                    rotation: mediaRotated,
+                    onRotationChange: setRotationPref,
+                });
                 actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item) + (mediaStack.length ? `<button class="btn-sm" data-rh-click="h310" data-rh-a-h310="[]">← 返回截图</button>` : '');
-                controls.style.display = 'flex';
-                document.getElementById('mv-rot-btn').style.display = 'none';
-                setTimeout(() => {
-                    const video = container.querySelector('video');
-                    if (video) {
-                        pageVolumeBind(video);
-             video.loop = mediaLoopOn;
-                        video.playbackRate = mediaSpeed;
-                        video.addEventListener('loadedmetadata', () => {
-                            if (mediaRotated && shouldRotate(video)) {
-                                applyVideoRotate(video, true);
-                            }
-                            updateMediaRotBtn();
-                        });
-                        if (video.videoWidth) {
-                            if (mediaRotated && shouldRotate(video)) {
-                                applyVideoRotate(video, true);
-                            }
-                            updateMediaRotBtn();
-                        } else {
-                            document.getElementById('mv-rot-btn').style.display = 'inline-block';
-                            document.getElementById('mv-rot-btn').style.background = mediaRotated ? 'rgba(102,126,234,0.5)' : '';
-                            document.getElementById('mv-rot-btn').innerHTML = mediaRotated ? '↺' : '↻';
-                             if (video.paused) video.play().catch(() => {});
-                        }
-                    }
-                }, 50);
-            setTimeout(() => {
-                 const currentVideo = container.querySelector('video');
-                 if (currentVideo && currentVideo.paused) currentVideo.play().catch(() => {});
-             }, 60);
+                RHVideoControls.startAutoplay(viewerVideo, {
+                    onPaused: () => showStatus(''),
+                    onMuted: () => notify('浏览器限制有声自动播放，已静音播放，可在控制栏恢复声音', 'info'),
+                    onError: error => showStatus(error.name === 'NotAllowedError' ? '点击播放器中的播放键继续' : '视频加载失败'),
+                });
+             } else if (item.type === 'audio') {
+                container.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:14px;color:#fff;padding:24px"><span style="font-size:48px">🎵</span><strong style="max-width:80vw;word-break:break-all;text-align:center">${favEsc(item.title || '')}</strong><audio controls autoplay src="${item.url}" style="width:min(520px,85vw)"></audio></div>`;
+                actions.innerHTML = mediaStarBtn(item);
              } else if (item.videoId) {
                 container.innerHTML = `<span data-rh-click="h309" data-rh-a-h309="${RHVideoBindings.encode([item.videoId,null])}" style="cursor:pointer;display:flex;align-items:center;justify-content:center;width:100%;height:100%">
                     <img src="${item.url}" alt="">
@@ -2355,11 +2427,9 @@
                 actions.innerHTML = `${mediaStarBtn(item)}${mediaDeleteBtn(item)}<button class="btn-sm" data-rh-click="h306" data-rh-a-h306="${RHVideoBindings.encode([null,null,item.videoId,null,null])}">▶ 播放</button>
                     <button class="btn-sm" data-rh-click="h307" data-rh-a-h307="${RHVideoBindings.encode([null,null,null,item.videoId,null])}">🕒 时间轴</button>
                     <button class="btn-sm" data-rh-click="h308" data-rh-a-h308="${RHVideoBindings.encode([null,null,null,null,item.videoId])}">📄 列表定位</button>`;
-                controls.style.display = 'none';
             } else {
                 container.innerHTML = `<img src="${item.url}" alt="${item.title||''}">`;
                 actions.innerHTML = mediaStarBtn(item) + mediaDeleteBtn(item);
-                controls.style.display = 'none';
             }
             updateMediaProgressVisibility();
              updateMediaProgress();
@@ -2391,6 +2461,7 @@
             const frac = parseFloat(el.value) / 1000;
             const target = Math.round(frac * (n - 1));
             if (target !== mediaIndex) {
+                cancelMediaPageRequest();
                 mediaIndex = target;
                 renderMediaItem();
                 saveMediaState();
@@ -2399,6 +2470,27 @@
         }
         function mediaKeyHandler(e) {
             if (e.defaultPrevented) return;
+            if (e.key === ' ') {
+                const v = document.querySelector('#media-content video');
+                if (v) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) RHVideoControls.togglePlayback(v).catch(() => {});
+                    return;
+                }
+            }
+            if (e.key === 'Delete' && !e.repeat && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+                && !e.target?.closest?.('input, textarea, select, [contenteditable]')) {
+                const item = mediaItems[mediaIndex];
+                if (item?.tgChannelId != null) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void window.RHTelegram.deleteFile(item.tgChannelId, item.tgMsgId).then(deleted => {
+                        if (deleted && mediaItems[mediaIndex] === item) closeMediaViewer(null);
+                    });
+                    return;
+                }
+            }
             if (e.key === 'ArrowLeft') navMedia(-1);
             else if (e.key === 'ArrowRight') navMedia(1);
             else if (e.key === 'Escape') { closeMediaViewer(null); }
@@ -2409,6 +2501,7 @@
             e.stopPropagation();
         }
         function mediaWheelHandler(e) {
+            if (e.target?.closest?.('.rh-vc-bar, .media-bottom')) return;
             e.preventDefault();
             if (e.deltaY > 0) navMedia(1);
             else navMedia(-1);
@@ -2435,13 +2528,68 @@
                 }
             }, 300);
         }
-        // Touch swipe support
-        let touchStartX = 0;
-        function mediaTouchStart(e) { touchStartX = e.touches[0].clientX; }
-        function mediaTouchEnd(e) {
-            const dx = e.changedTouches[0].clientX - touchStartX;
-            if (Math.abs(dx) > 50) navMedia(dx < 0 ? 1 : -1);
+        // WebKit can label a tap's synthesized click as "mouse". Record the
+        // actual press per viewer, so a real mouse click still works on hybrids.
+        const viewerPointers = new WeakMap();
+        for (const viewer of document.querySelectorAll('#media-viewer, #playlist-viewer, #pic-strip-player-media')) {
+            viewer.addEventListener('pointerdown', event => {
+                if (event.isPrimary) viewerPointers.set(viewer, event.pointerType);
+            }, { capture: true, passive: true });
         }
+        function isTouchTap(event) {
+            const type = viewerPointers.get(event.currentTarget) || event.pointerType;
+            if (type) return type === 'touch';
+            return event.sourceCapabilities?.firesTouchEvents ?? matchMedia('(pointer: coarse)').matches;
+        }
+        const viewerControls = '.rh-vc-bar, .rh-native-media-controls, .media-bottom, .grid-bottom, ' +
+            '.grid-video-controls, .grid-video-cell-actions, .seq-progress-row, input, button, select, label, audio, [role="slider"]';
+        const bindViewerSwipes = (viewerId, navigate, swipeUp) => {
+            const viewer = document.getElementById(viewerId);
+            let start = null;
+            function begin(event) {
+                start = null;
+                if (event.touches?.length !== 1 || event.target?.closest?.(viewerControls)) return;
+                const touch = event.touches[0];
+                start = { id: touch.identifier, x: touch.clientX, y: touch.clientY ?? 0, target: event.target };
+            }
+            // Capture new contacts even when a control consumes the second finger.
+            viewer.addEventListener('touchstart', begin, { capture: true, passive: true });
+            viewer.addEventListener('touchcancel', () => { start = null; }, { capture: true, passive: true });
+            viewer.addEventListener('touchmove', event => {
+                if (!start || !event.cancelable || event.touches.length !== 1) return;
+                const touch = event.touches[0];
+                // A browser fling on a fixed viewer can swallow the next tap.
+                if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) event.preventDefault();
+            }, { passive: false });
+            function end(event) {
+                const from = start;
+                start = null;
+                if (!from || viewer.classList.contains('hidden') || event.target !== from.target ||
+                    event.touches?.length || event.changedTouches?.length !== 1) return;
+                const touch = event.changedTouches[0];
+                if (touch.identifier !== from.id) return;
+                const dx = touch.clientX - from.x, dy = (touch.clientY ?? 0) - from.y;
+                if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                    if (event.cancelable) event.preventDefault?.();
+                    navigate(dx < 0 ? 1 : -1);
+                } else if (swipeUp && dy < -40 && -dy > Math.abs(dx)) {
+                    if (event.cancelable) event.preventDefault?.();
+                    swipeUp();
+                }
+            }
+            viewer.addEventListener('touchend', end, { passive: false });
+            return {begin, end};
+        };
+        const mediaSwipe = bindViewerSwipes('media-viewer', navMedia);
+        const playlistSwipe = bindViewerSwipes('playlist-viewer', playlistNav);
+        const gridSwipe = bindViewerSwipes('grid-viewer', gridPlayNav, toggleGridPlayAll);
+        // Preserve the existing RHVideo.ui.call entry points for scripted gestures.
+        function mediaTouchStart(e) { mediaSwipe.begin(e); }
+        function mediaTouchEnd(e) { mediaSwipe.end(e); }
+        function playlistTouchStart(e) { playlistSwipe.begin(e); }
+        function playlistTouchEnd(e) { playlistSwipe.end(e); }
+        function gridTouchStart(e) { gridSwipe.begin(e); }
+        function gridTouchEnd(e) { gridSwipe.end(e); }
         function formatTime(s) { if (!s||s<0) return '0:00'; return `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`; }
         function fmtClock(s) { if (!s || s < 0) return '0:00'; s = Math.floor(s); if (s >= 3600) return Math.floor(s/3600) + ':' + String(Math.floor((s%3600)/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); }
 
@@ -2940,6 +3088,23 @@
             const p = parseInt(document.getElementById('page-jump').value);
             if (p >= 1) { currentPage = p; renderVideos(filteredVideos || allVideos); }
         }
+        function videoSortKey() {
+            return 'rhvideo_video_sort';
+        }
+        function loadVideoSortPreference() {
+            const select = document.getElementById('sort-select');
+            if (!select) return;
+            let saved = null;
+            try { saved = RHVideoHost.storage.getItem(videoSortKey()); } catch (e) {}
+            if (saved && Array.from(select.options).some(option => option.value === saved)) {
+                select.value = saved;
+            }
+        }
+        function saveVideoSortPreference() {
+            const select = document.getElementById('sort-select');
+            if (!select) return;
+            try { RHVideoHost.storage.setItem(videoSortKey(), select.value); } catch (e) {}
+        }
         function applyVideoSort(list, by) {
             const vids = [...list];
             if (by === 'name') vids.sort((a,b) => (a.original_filename||'').localeCompare((b.original_filename||''),'zh'));
@@ -2953,9 +3118,21 @@
             return vids;
         }
         function sortVideos() {
+            saveVideoSortPreference();
             allVideos = applyVideoSort(allVideos, document.getElementById('sort-select').value);
             filterVideos();
         }
+        function versionsButton(id,count) {
+            if(!id||!Number.isInteger(count)||count<=0)return '';
+            return `<button type="button" class="dup-versions-button" data-video-versions="${favEsc(id)}">另有 ${count} 个版本</button>`;
+        }
+        document.addEventListener('click', event => {
+            const button=event.target.closest?.('[data-video-versions]');
+            if(!button||(videoMultiSelect&&button.closest('.video-card')))return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void RHDuplicateRules.versions(button.dataset.videoVersions);
+        },true);
         function renderVideos(videos) {
             filteredVideos = videos;
             updateFailedRetryButton();
@@ -2983,12 +3160,13 @@
                 return `<div class="video-card" data-video-id="${v.id}">
                     <div class="video-thumbnail" data-image-preview aria-label="视频缩略图">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="m10 9 5 3-5 3V9Z"></path></svg>
-                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h294" data-rh-a-h294="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset(API_BASE+'/videos/'+encodeURIComponent(v.id)+'/thumbnail')}" width="192" height="108" loading="lazy" decoding="async" fetchpriority="low" alt="" data-rh-load="h295" data-rh-a-h295="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}" data-rh-error="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null])}">
                     </div>
                     <div class="video-info">
                         <h3 title="${v.original_filename}">${v.original_filename}</h3>
                         <div class="meta">
                             ${folderHtml}${refBadge}<span class="status-badge status-${v.status}">${v.status}</span>
+                            ${versionsButton(v.id,v.other_versions)}
                             ${v.source_replaced_at ? `<span style="color:#00897b;font-size:0.85em" title="原片已被替换为更小的压缩版本（原 ${((v.source_replaced_from_size||0)/1024/1024).toFixed(0)}MB → 现 ${sizeMB}MB）">&bull; 已替换原片</span>` : ''}
                             ${sizeMB} MB &bull; ${v.original_duration || 0}s &bull; ${v.original_resolution || 'N/A'}
                             ${hasUploadOriginal ? '<span style="color:#e65100;font-size:0.85em">&bull; 含上传原片</span>' : ''}
@@ -2999,13 +3177,12 @@
                     <div class="video-actions">
                         ${videoMultiSelect ? `<input class="video-select-checkbox" type="checkbox" tabindex="-1" aria-hidden="true" ${videoBatchIds.has(v.id) ? 'checked' : ''} style="width:16px;height:16px;flex:0 0 auto">` : ''}
                         ${starBtnHtml('video', v.id)}
-                        <button class="btn btn-success" data-rh-click="h296" data-rh-a-h296="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">播放</button>
-                        <button class="btn btn-secondary" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">超压播放</button>
-                        <button class="btn" data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
-                        <button class="btn" data-rh-click="h299" data-rh-a-h299="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">本地打开</button>
+                        <button class="btn btn-success" data-rh-click="h297" data-rh-a-h297="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em" title="从当前视频开始按列表顺序连播">播放</button>
+                        <button class="btn btn-secondary" data-rh-click="h298" data-rh-a-h298="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em" title="从当前视频开始按列表顺序连播（超压版本）">超压播放</button>
+                        <button class="btn" data-rh-click="h299" data-rh-a-h299="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null,null])}" style="padding:4px 12px;font-size:0.8em">信息</button>
                         <button class="btn" data-rh-click="h300" data-rh-a-h300="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null,null])}" style="padding:4px 12px;font-size:0.8em">打开文件夹</button>
                                                  <button class="btn btn-secondary" data-rh-click="h301" data-rh-a-h301="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id,null,null])}" style="padding:4px 10px;font-size:0.8em" title="把原文件替换成更小的压缩版本（旧原片备份30天）">⇄ 替换原片</button>
-                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h293" data-rh-a-h293="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
+                        ${needsReprocess?`<button class="btn btn-secondary" data-rh-click="h294" data-rh-a-h294="${RHVideoBindings.encode([v.id])}" style="padding:4px 12px;font-size:0.8em">重试</button>`:''}
                                                  <button class="btn btn-danger" data-rh-click="h302" data-rh-a-h302="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,v.id])}" style="padding:2px 8px;font-size:1.1em;line-height:1" title="删除源文件并暂存30天">&times;</button>
                     </div>
                 </div>`;
@@ -3044,7 +3221,7 @@
                 <p>已选 <b>${replaceBatchIds.length}</b> 个视频，合计约 <b>${totalMB.toFixed(1)} MB</b>。确认后整批提交后端，按列表顺序排队，刷新或关闭页面不影响执行：</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h292" data-rh-a-h292="${RHVideoBindings.encode([null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -3053,7 +3230,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h292" data-rh-a-h292="${RHVideoBindings.encode([null,null])}">
+                            data-rh-input="h293" data-rh-a-h293="${RHVideoBindings.encode([null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -3082,7 +3259,7 @@
                 <p>当前原片：<b>${sizeMB} MB</b> · ${favEsc(String(v.original_resolution || 'N/A'))} · ${favEsc(String(v.codec || '?'))}</p>
                 <div style="display:flex;gap:14px;align-items:center;margin:12px 0;flex-wrap:wrap">
                     <label>分辨率上限
-                        <select id="replace-res" data-rh-change="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
+                        <select id="replace-res" data-rh-change="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null,null,null])}" style="padding:3px 6px">
                             <option value="">原分辨率</option>
                             <option value="1920x1080">1080p</option>
                             <option value="1280x720" selected>720p</option>
@@ -3091,7 +3268,7 @@
                     </label>
                     <label style="display:flex;align-items:center;gap:6px">质量 CRF
                         <input type="range" id="replace-crf" min="23" max="36" value="30" style="width:110px"
-                            data-rh-input="h290" data-rh-a-h290="${RHVideoBindings.encode([null,null,null,null])}">
+                            data-rh-input="h291" data-rh-a-h291="${RHVideoBindings.encode([null,null,null,null])}">
                         <span id="replace-crf-label" style="min-width:20px">30</span>
                     </label>
                 </div>
@@ -3274,9 +3451,9 @@
             const title = (v.folder_label ? '['+v.folder_label+'] ' : '') + v.original_filename;
             const item = { type: 'video', url, title, info: (v.original_duration||0)+'s | '+v.original_resolution, videoId: id };
             if (!mediaStack.length) {
-                const gridIdx = gridMedia.findIndex(m => m.videoId === id);
-                if (gridIdx >= 0) {
-                    mediaStack.push({ items: gridMedia, index: gridIdx });
+                const gridIdx = gridMedia.findIndex(m => String(m.videoId) === String(id));
+                if (gridMedia.length) {
+                    mediaStack.push({ items: gridMedia, index: gridIdx >= 0 ? gridIdx : 0 });
                 }
                 openMediaViewer([item], 0);
             } else {
@@ -3299,9 +3476,9 @@
             const title = (v.folder_label ? '['+v.folder_label+'] ' : '') + v.original_filename + ' (超压)';
             const item = { type: 'video', url, title, info: (v.original_duration||0)+'s | '+v.original_resolution, videoId: id };
             if (!mediaStack.length) {
-                const gridIdx = gridMedia.findIndex(m => m.videoId === id);
-                if (gridIdx >= 0) {
-                    mediaStack.push({ items: gridMedia, index: gridIdx });
+                const gridIdx = gridMedia.findIndex(m => String(m.videoId) === String(id));
+                if (gridMedia.length) {
+                    mediaStack.push({ items: gridMedia, index: gridIdx >= 0 ? gridIdx : 0 });
                 }
                 openMediaViewer([item], 0);
             } else {
@@ -3403,7 +3580,7 @@
             const marked = isPreviewDeleteMarked(target.type, target.id);
             const label = compact ? (marked ? '↶' : '×') : (marked ? '取消标记' : '标记删除');
             const title = (marked ? '取消标记删除：' : '标记删除：') + target.name + '（Delete）';
-            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h288" data-rh-a-h288="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
+            return `<button type="button" class="btn-sm preview-delete-button${marked ? ' marked' : ''}" data-preview-delete-type="${favEsc(target.type)}" data-preview-delete-id="${favEsc(target.id)}" data-preview-delete-name="${favEsc(target.name)}" data-preview-delete-compact="${compact ? 'true' : 'false'}" data-rh-click="h289" data-rh-a-h289="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="${favEsc(title)}" aria-keyshortcuts="Delete">${label}</button>`;
         }
 
         function previewDeleteShortcutButton(event) {
@@ -3544,6 +3721,7 @@
                 if (pendingPreviewDeletes.get(key) !== target) continue;
                 run.currentIndex = index;
                 renderPreviewDeleteExecution(run);
+                if (target.type === 'video') await releaseVideoPlayback(target.id);
                 try {
                     const res = await fetch(`${API_BASE}/trash/${target.type}/${encodeURIComponent(target.id)}`, {
                         method: 'POST', headers: { Authorization: `Bearer ${run.token}` }
@@ -3553,6 +3731,7 @@
                     if (!res.ok) throw new Error(data.detail || '暂存删除失败');
                     pendingPreviewDeletes.delete(key);
                     run.completed++;
+                    if (target.type === 'video') removeVideoFromPlaylist(target.id);
                 } catch (error) {
                     if (previewDeleteExecution !== run || token !== run.token) return;
                     run.errors.set(key, `${target.name} ${error.message}`);
@@ -3590,6 +3769,38 @@
         window.addEventListener('rhimagepreviewclosed', () => startPreviewDeleteExecution());
         document.getElementById('dup-rules-dialog').addEventListener('close', () => startPreviewDeleteExecution());
 
+        const recentlyReleasedVideos = new Map();
+        function markVideoReleased(videoId) {
+            recentlyReleasedVideos.set(String(videoId), Date.now() + 15000);
+        }
+        function videoWasJustReleased(videoId) {
+            const key = String(videoId || '');
+            const until = recentlyReleasedVideos.get(key);
+            if (!until) return false;
+            if (Date.now() > until) { recentlyReleasedVideos.delete(key); return false; }
+            return true;
+        }
+        async function releaseVideoPlayback(videoId) {
+            const marker = `/videos/${encodeURIComponent(videoId)}/play`;
+            let released = false;
+            document.querySelectorAll('video').forEach(video => {
+                const sources = [
+                    video.currentSrc,
+                    video.getAttribute('src'),
+                    ...Array.from(video.querySelectorAll('source')).map(source => source.getAttribute('src'))
+                ];
+                if (!sources.some(src => src && src.includes(marker))) return;
+                try { video.pause(); } catch (_) {}
+                if (window.RHVideoHost?.setVideoSource) window.RHVideoHost.setVideoSource(video, '');
+                else { video.removeAttribute('src'); video.load(); }
+                released = true;
+            });
+            // 给请求中止与文件句柄释放留一点时间，服务器随后即可移动源文件。
+            if (released) {
+                markVideoReleased(videoId);
+                await new Promise(resolve => setTimeout(resolve, 120));
+            }
+        }
         function beginStageDelete(type, id, name) {
             pendingStageDelete = { type, id, name: name || '未命名媒体' };
             pendingStageDeleteStep = 1;
@@ -3627,6 +3838,7 @@
             const deleteStartedAt = performance.now();
             rhDebug('api:start', { type: target.type, id: target.id });
             closeStageDeleteModal();
+            if (target.type === 'video') await releaseVideoPlayback(target.id);
             try {
                 const res = await fetch(`${API_BASE}/trash/${target.type}/${encodeURIComponent(target.id)}`, {
                     method: 'POST', headers: { 'Authorization': `Bearer ${token}` }
@@ -3640,6 +3852,7 @@
                 } else if (target.type === 'novel') {
                     loadNovels();
                 } else {
+                    removeVideoFromPlaylist(target.id);
                     loadVideos(); loadGrid(); loadFolders();
                 }
             } catch (e) {
@@ -3659,7 +3872,7 @@
             clearTimeout(storagePollTimer);
             if (token && !document.getElementById('tab-storage').classList.contains('hidden')) storagePollTimer = setTimeout(() => loadStorageUsage(), 1000);
         }
-        function refreshStorageUsage() { loadStorageUsage(true); loadWatchFolderUsage(true); RHStorageSavings.load(); }
+        function refreshStorageUsage() { loadTelegramStorage(true); loadStorageUsage(true); loadWatchFolderUsage(true); RHStorageSavings.load(); }
         function watchUsageTone(key) {
             return ['video', 'image', 'document', 'audio', 'archive', 'temporary'].includes(key) ? key : 'other';
         }
@@ -3804,9 +4017,88 @@
                 if (request === watchUsageRequest) { watchUsageBusy = false; button.disabled = false; watchUsageController = null; }
             }
         }
+        function renderTelegramStorage(usage) {
+            const panel = document.getElementById('telegram-storage-content');
+            if (!panel) return;
+            if (!usage) { panel.replaceChildren(); return; }
+            const records = usage.records;
+            const labels = {
+                downloads: '下载目录', partial: '下载临时文件', thumbs: '缩略图',
+                database: '数据库与配置', other: '其他', video: '视频', image: '图片', audio: '音频'
+            };
+            const count = value => Number(value || 0).toLocaleString();
+            const list = (entries, total, unit) => entries.map(([name, item]) => {
+                const share = total ? Math.min(100, 100 * item.bytes / total) : 0;
+                return `<div class="tg-usage-row">
+                    <span title="${favEsc(name)}">${favEsc(name)}</span>
+                    <small>${count(item.files)} ${unit}</small><strong>${formatStorageBytes(item.bytes)}</strong>
+                    <div class="tg-progress-track"><div class="tg-progress-fill" style="width:${share.toFixed(2)}%"></div></div>
+                </div>`;
+            }).join('');
+            const breakdown = (groups, total, unit) => list(
+                Object.entries(groups).map(([key, item]) => [labels[key] || key, item]), total, unit
+            );
+            panel.innerHTML = `<div class="watch-usage-head">
+                <div><p>程序目录内共 ${count(usage.files)} 个文件。临时文件按预分配后的文件长度统计。</p></div>
+                <strong>${formatStorageBytes(usage.bytes)}</strong>
+            </div>
+            <div class="tg-usage-grid">
+                <div><h4>目录占用</h4>${breakdown(usage.groups, usage.bytes, '个')}</div>
+                ${records ? `<div><h4>已下载 · ${count(records.files)} 条 · ${formatStorageBytes(records.bytes)}</h4>
+                    ${breakdown(records.kinds, records.bytes, '条')}
+                    <p>其中喜爱 ${count(records.favorites.files)} 条 · ${formatStorageBytes(records.favorites.bytes)}</p></div>
+                    <div><h4>频道排行 · 共 ${count(records.channel_count)} 个</h4>
+                    ${list(records.top_channels.map(item => [item.name || '未命名频道', item]), records.bytes, '条') || '<p>暂无下载记录</p>'}</div>`
+                    : '<p>暂无可用的下载索引</p>'}
+            </div>
+            ${records ? '<p class="tg-usage-note">下载记录按完成时的大小统计，包含自定义目录及之后移动的文件。频道按记录大小展示前 10 名，记录大小不重复计入总占用。</p>' : ''}`;
+        }
+
+        async function loadTelegramStorage(force = false) {
+            if (telegramStorageBusy || !token) return;
+            telegramStorageBusy = true;
+            const request = ++telegramStorageRequest;
+            clearTimeout(telegramStoragePollTimer);
+            const status = document.getElementById('telegram-storage-status');
+            const button = document.getElementById('telegram-storage-refresh');
+            if (!document.getElementById('telegram-storage-content').children.length) {
+                status.textContent = '正在加载 Telegram 统计…';
+            }
+            button.disabled = true;
+            try {
+                const res = await fetch(`${API_BASE}/system/telegram-storage-usage${force ? '?force=true' : ''}`, {
+                    headers: { Authorization: `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (request !== telegramStorageRequest || !token) return;
+                if (res.status === 404) {
+                    status.textContent = '独立统计接口需要在后端更新后启用。';
+                    return;
+                }
+                if (!res.ok) throw new Error(data.detail || '读取失败');
+                if (data.usage) renderTelegramStorage(data.usage);
+                status.textContent = data.error
+                    ? `Telegram 统计失败：${data.error}`
+                    : data.scanning
+                        ? 'Telegram 正在后台统计…'
+                        : `统计时间：${data.usage?.generated_at ? new Date(data.usage.generated_at).toLocaleString() : '-'}`;
+                if (!document.getElementById('tab-storage').classList.contains('hidden') && !data.error) {
+                    telegramStoragePollTimer = setTimeout(() => loadTelegramStorage(), data.scanning ? 1000 : 300000);
+                }
+            } catch (error) {
+                if (request === telegramStorageRequest) status.textContent = `Telegram 统计读取失败：${error.message}`;
+            } finally {
+                if (request === telegramStorageRequest) {
+                    telegramStorageBusy = false;
+                    button.disabled = false;
+                }
+            }
+        }
+
         async function loadStorageUsage(force = false) {
             if (storageLoadBusy || !token) return;
             storageLoadBusy = true;
+            const requestToken = token;
             clearTimeout(storagePollTimer);
             const summary = document.getElementById('storage-summary');
             const categories = document.getElementById('storage-categories');
@@ -3815,6 +4107,7 @@
             try {
                 const res = await fetch(`${API_BASE}/system/storage-usage${force ? '?force=true' : ''}`, { headers: { 'Authorization': `Bearer ${token}` } });
                 const data = await res.json();
+                if (requestToken !== token) return;
                 if (!res.ok) throw new Error(data.detail || '读取失败');
                 document.getElementById('storage-root').textContent = (data.root ? `路径：${data.root}` : '') + (data.scanning ? ' · 后台统计中' : '');
                 if (data.status === 'error') throw new Error(data.error || '扫描失败');
@@ -3830,7 +4123,7 @@
                     ['统计时间', data.generated_at ? new Date(data.generated_at).toLocaleString() : '-']
                 ].map(item => `<div class="storage-metric"><span class="label">${item[0]}</span><span class="value">${item[1]}</span></div>`).join('');
                 const total = Number(data.total_bytes || 0);
-                const categoryNames = { videos: '视频产物', pictures: '图片', trash: '暂存区', uploads: '上传原片', '.watch-folder-usage': '目录统计缓存' };
+                const categoryNames = { telegram: 'Telegram', videos: '视频产物', pictures: '图片', trash: '暂存区', uploads: '上传原片', '.watch-folder-usage': '目录统计缓存' };
                 categories.innerHTML = (data.categories || []).map(item => {
                     const displayName = categoryNames[item.name] || item.name;
                     const percentage = total > 0 ? (Number(item.bytes || 0) / total * 100).toFixed(1) : '0.0';
@@ -3839,11 +4132,16 @@
                         <div class="category-meta"><span>${Number(item.files || 0).toLocaleString()} 个文件 · ${percentage}%</span><span>${Number(item.directories || 0).toLocaleString()} 个目录</span></div>
                     </div>`;
                 }).join('') || '<p class="empty">storage 文件夹为空</p>';
-                largest.innerHTML = (data.largest_files || []).map(item => `<div class="storage-file-row">
+                const largestFiles = data.largest_files || [];
+                largest.innerHTML = largestFiles.length ? `<div class="storage-file-row storage-file-heading">
+                    <span class="path">文件路径</span>
+                    <span class="size">大小</span>
+                    <span class="modified" title="源文件最后修改的时间，移动到回收站时会保留此时间">文件修改时间</span>
+                </div>` + largestFiles.map(item => `<div class="storage-file-row">
                     <span class="path" title="${favEsc(item.path)}">${favEsc(item.path)}</span>
                     <span class="size">${formatStorageBytes(item.bytes)}</span>
-                    <span class="modified">${item.modified ? new Date(item.modified).toLocaleString() : '-'}</span>
-                </div>`).join('') || '<p class="empty">暂无文件</p>';
+                    <span class="modified" title="文件修改时间">${item.modified ? new Date(item.modified).toLocaleString() : '-'}</span>
+                </div>`).join('') : '<p class="empty">暂无文件</p>';
                 if (data.scanning) scheduleStoragePoll();
             } catch (e) {
                 summary.innerHTML = `<p class="empty">读取存储占用失败: ${favEsc(e.message)}</p>`;
@@ -3868,7 +4166,7 @@
                     const expires = item.expires_at ? new Date(item.expires_at).toLocaleString() : '未知';
                     const type = item.media_type === 'video' ? '视频' : item.media_type === 'novel' ? '小说' : '图片';
                     const preview = item.preview_url
-                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
+                        ? `<button class="trash-preview-button" data-image-preview data-rh-click="h288" data-rh-a-h288="${RHVideoBindings.encode([item.media_type,item.id,null,null,null,null])}" title="预览${type}">
                              <img src="${favEsc(item.preview_url)}" loading="lazy" alt="${favEsc(item.filename)}">
                              <span class="trash-preview-type">${type}</span>
                            </button>`
@@ -3877,7 +4175,7 @@
                         ${preview}
                         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${favEsc(item.filename)}">${type}：${favEsc(item.filename)}</span>
                         <span class="text-sm" style="white-space:nowrap;color:#888">到期：${expires}</span>
-                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
+                        <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8em" data-rh-click="h287" data-rh-a-h287="${RHVideoBindings.encode([null,null,null,null,null,item.media_type,item.id])}">恢复</button>
                     </div>`;
                 }).join('');
             } catch (e) { list.innerHTML = `<p class="empty">加载失败: ${favEsc(e.message)}</p>`; }
@@ -4156,11 +4454,11 @@
                     const folderHtml = p.folder_label ? `<span class="folder-badge">${favEsc(p.folder_label)}</span>` : '';
                     const isGif = String(p.original_format || '').toLowerCase() === 'gif' || /\.gif$/i.test(String(p.original_filename || ''));
                     const gifBadgeHtml = isGif ? '<span class="gif-badge">GIF</span>' : '';
-                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h283" data-rh-a-h283="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null,null])}">
-                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h284" data-rh-a-h284="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null])}">
+                    return `<div class="screenshot-item" ${browseMediaAttrs({ ...picMedia[mediaIndex], canFavorite: p.can_favorite })} style="cursor:pointer" data-rh-click="h284" data-rh-a-h284="${RHVideoBindings.encode([null,mediaIndex,null,null,null,null,null,null,null,null,null,null])}">
+                        <img src="${RHVideoHost.asset('/storage/'+p.webp_path)}" loading="lazy" alt="${escapedName}" data-rh-error="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,null,null,null])}">
                         ${gifBadgeHtml}
                         ${pictureStarBtnHtml(p)}
-                                                 <button class="pic-stage-delete" data-rh-click="h285" data-rh-a-h285="${RHVideoBindings.encode([null,null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
+                                                 <button class="pic-stage-delete" data-rh-click="h286" data-rh-a-h286="${RHVideoBindings.encode([null,null,null,null,null,null,p.id,null,null,null,null,null])}" title="删除源文件并暂存30天">&times;</button>
                         <div class="overlay">
                             <div class="fname" title="${escapedName}">${folderHtml}${p.original_filename}</div>
                             <div class="time">${p.original_resolution||'?'} &bull; ${(p.original_filesize/1024/1024).toFixed(1)}MB</div>
@@ -4212,6 +4510,7 @@
         let picStripLayout = 'single';   // single | double（横向）
         let picStripMode = 'horizontal';
         let picStripSource = 'pictures';
+        let telegramMasonryPager = null;
         let picStripScreenshotOpener = null;
         let picStripVideoSession = null;
         let picStripPlayerOpener = null;
@@ -4327,7 +4626,8 @@
             const p = cell.p;
             const screenshots = st.source === 'grid';
             const favorites = st.source === 'favorites';
-            const mixed = screenshots || favorites;
+            const telegram = st.source === 'telegram';
+            const mixed = screenshots || favorites || telegram;
             const videos = st.source === 'videos';
             const node = document.createElement('div');
             node.className = 'pic-strip-vitem';
@@ -4355,7 +4655,11 @@
                 node.style.width = cell.w + 'px';
                 image.dataset.fullSrc = full;
                 image.loading = 'lazy';
-                if (pictureId != null) {
+                if (telegram) image.fetchPriority = 'low';
+                if (p.thumbUrl) {
+                    image.addEventListener('error', () => { image.src = full; }, { once: true });
+                    image.src = p.thumbUrl;
+                } else if (pictureId != null) {
                     image.addEventListener('error', () => { image.src = full; }, { once: true });
                     image.src = RHVideoHost.asset(`${API_BASE}/pictures/${encodeURIComponent(pictureId)}/thumbnail`);
                 } else {
@@ -4470,7 +4774,7 @@
             picStripLoopOffsets[row.id] = mainW;   // 循环点 = 主体内容宽度（不含尾巴）
             psUpdateRowWindow(st, true);
         }
-        function psBuildVerticalLayout() {
+        function psBuildVerticalLayout(append = false) {
             const vcontent = picStripVContent();
             const W = vcontent.clientWidth || window.innerWidth;
             const masonry = picStripMode === 'masonry';
@@ -4478,29 +4782,40 @@
             const widths = PIC_STRIP_MASONRY_WIDTHS[picStripDensity];
             const columns = masonry ? Math.max(2, Math.round(W / widths[W <= 600 ? 0 : 1])) : 1;
             const width = Math.max(1, (W - gap * (columns + 1)) / columns);
-            const bottoms = Array(columns).fill(gap);
-            const cells = [];
-            let maxCellHeight = 0;
-            for (const p of picStripItems) {
+            const previous = append ? psRowStates.get(vcontent.id) : null;
+            const reuse = previous?.source === picStripSource && previous.masonry === masonry
+                && previous.columnWidth === width && previous.bottoms.length === columns;
+            const bottoms = reuse ? previous.bottoms : Array(columns).fill(gap);
+            const cells = reuse ? previous.cells : [];
+            const vx = reuse ? previous.vx : [];
+            let maxCellHeight = reuse ? previous.maxCellHeight : 0;
+            for (let i = cells.length; i < picStripItems.length; i++) {
+                const p = picStripItems[i];
                 const size = psParseSize(p);
                 const ratio = size ? size.h / size.w : 0.75;
                 const h = width * (masonry ? Math.max(0.58, Math.min(1.65, ratio)) : ratio);
                 // Shortest column first keeps the original order from top to bottom.
                 const column = bottoms.indexOf(Math.min(...bottoms));
                 cells.push({ p, x: bottoms[column], left: gap + column * (width + gap), w: width, h });
+                vx.push(bottoms[column]);
                 bottoms[column] += h + gap;
                 maxCellHeight = Math.max(maxCellHeight, h);
             }
             const total = Math.max(...bottoms);
-            const vx = new Float64Array(cells.length);
-            for (let i = 0; i < cells.length; i++) vx[i] = cells[i].x;
+            if (reuse) {
+                previous.mainW = total;
+                previous.maxCellHeight = masonry ? maxCellHeight : 0;
+                previous.layer.style.height = Math.max(total, 1) + 'px';
+                psUpdateVWindow(previous, true);
+                return;
+            }
             const layer = document.createElement('div');
             layer.className = 'pic-strip-vtrack';
             layer.style.height = Math.max(total, 1) + 'px';
             vcontent.replaceChildren(layer);
 
             const st = { row: vcontent, vertical: true, masonry, source: picStripSource, maxCellHeight: masonry ? maxCellHeight : 0,
-                         cells: cells, vcells: cells, vx: vx,
+                         cells: cells, vcells: cells, vx: vx, bottoms, columnWidth: width,
                          layer: layer, mainW: total, rendered: new Map(), from: -1, to: -1 };
             psRowStates.set(vcontent.id, st);
             psUpdateVWindow(st, true);
@@ -4581,7 +4896,7 @@
             if (item.hasAttribute('data-play-index')) updatePicStripVideoTile(item);
         }
         function togglePicStripSelectionMode(force = !picStripSelectMode) {
-            if (picStripSource === 'videos' || force === picStripSelectMode) return;
+            if (picStripSource === 'videos' || picStripSource === 'telegram' || force === picStripSelectMode) return;
             if (force) cancelPicStripHover();
             if (force && picStripAutoOn) togglePicStripAuto(false);
             picStripSelectMode = force;
@@ -4675,21 +4990,37 @@
             const tile = target.closest('#pic-strip-content [data-strip-selection]');
             if (tile) {
                 const index = tile.dataset.gridIndex ?? tile.dataset.playIndex;
+                const entry = index != null ? picStripItems[Number(index)] : null;
+                if (entry?.tgChannelId != null && entry?.tgMsgId != null) {
+                    return telegramContextTarget(entry);
+                }
                 const media = index == null
                     ? { type: 'picture', id: tile.dataset.stripPictureId, name: tile.dataset.stripName || tile.querySelector('img')?.alt }
-                    : mediaDeleteTarget(picStripItems[Number(index)]);
+                    : mediaDeleteTarget(entry);
                 return media && { ...media, linked: picStripSource === 'grid', canFavorite: tile.dataset.stripFavorite !== 'off' };
             }
             if (target.closest('#image-preview > img')) {
                 const context = RHImagePreview.browseContext();
+                if (context?.item?.tgChannelId != null && context?.item?.tgMsgId != null) {
+                    return telegramContextTarget(context.item);
+                }
                 return context?.item ? mediaDeleteTarget(context.item) : context?.source ? browseContextTarget(context.source) : null;
             }
             if (target.closest('#media-content')) {
                 const item = mediaItems[mediaIndex];
+                if (item?.tgChannelId != null && item?.tgMsgId != null) {
+                    return telegramContextTarget(item);
+                }
                 const media = mediaDeleteTarget(item);
                 return media && { ...media, linked: item.type !== 'video' && !!item.videoId, canFavorite: item.canFavorite !== false };
             }
-            if (target.closest('#pic-strip-player-media') && picStripVideoSession) return mediaDeleteTarget(picStripVideoSession.entry);
+            if (target.closest('#pic-strip-player-media') && picStripVideoSession) {
+                const entry = picStripVideoSession.entry;
+                if (entry?.tgChannelId != null && entry?.tgMsgId != null) {
+                    return telegramContextTarget(entry);
+                }
+                return mediaDeleteTarget(entry);
+            }
             if (target.closest('#timeline-video, #timeline-strip') && timelineVideoId) {
                 return { ...previewDeleteLookup('video', timelineVideoId), linked: !target.closest('#timeline-video') };
             }
@@ -4707,12 +5038,35 @@
             }
             return null;
         }
+        function telegramContextTarget(entry) {
+            return { type: 'telegram', id: `${entry.tgChannelId}:${entry.tgMsgId}`,
+                tgChannelId: entry.tgChannelId, tgMsgId: entry.tgMsgId,
+                tgFavorited: Boolean(entry.tgFavorited), tgPath: entry.tgPath,
+                tgKind: entry.type || (entry.videoId ? 'video' : 'image'),
+                name: entry.title || '', canFavorite: true };
+        }
         function browseContextMenuItems(target, media = browseContextTarget(target)) {
             if (!media?.id) return [];
+            if (media.type === 'telegram' && media.tgChannelId != null && media.tgMsgId != null) {
+                const favorite = window.RHTelegram?.isFileFavorited
+                    ? window.RHTelegram.isFileFavorited(media.tgChannelId, media.tgMsgId, Boolean(media.tgFavorited))
+                    : Boolean(media.tgFavorited);
+                const actions = [{ label: favorite ? '取消收藏' : '收藏', action: () => toggleTelegramBrowseFavorite(media, favorite) }];
+                if (picStripSource === 'telegram' && !document.getElementById('pic-strip-viewer').classList.contains('hidden')) {
+                    actions.push({ label: '删除本地文件…', danger: true, action: () => deleteTelegramMasonryFile(media) });
+                }
+                if (media.tgPath) {
+                    const label = { video: '复制视频地址', image: '复制图片地址' }[media.tgKind] || '复制文件地址';
+                    actions.push({ label, action: async () => { await copyContextText(media.tgPath); notify('已复制文件路径', 'success'); } });
+                }
+                return actions;
+            }
             const { type, id, name } = media;
             const favorite = favSetFor(type).has(String(id));
             const marked = isPreviewDeleteMarked(type, id);
             const items = [];
+            if (type==='video' && allVideos.some(v=>v.id===id&&v.other_versions>0))
+                items.push({label:'查看其他版本', action:()=>RHDuplicateRules.versions(id)});
             if (media.canFavorite !== false) items.push({ label: favorite ? '取消收藏' : '收藏', action: () => toggleFavorite(type, id, !favorite) });
             const suffix = type === 'video' ? (media.linked ? '对应视频' : '视频') : '';
             items.push({ label: marked ? `取消删除标记${suffix ? `（${suffix}）` : ''}` : `标记删除${suffix}`, action: () => togglePreviewDelete(type, id, name) });
@@ -4723,10 +5077,27 @@
             if (!source || picStripSelectMode) return;
             if (picStripAutoOn) togglePicStripAuto(false);
             if (index == null) { RHImagePreview.open(source); return; }
+            if (picStripSource === 'telegram' && telegramMasonryPager) {
+                let current = picStripItems[index];
+                RHImagePreview.open(source, {
+                    length: 1, index: 0, itemAt: () => current,
+                    async next(delta, signal) {
+                        const next = await nextTelegramMasonryEntry(current, delta, () => !signal.aborted);
+                        if (telegramMasonryPager?.error && !signal.aborted) throw new Error(telegramMasonryPager.error);
+                        if (!next || signal.aborted) return null;
+                        current = next;
+                        return next;
+                    },
+                });
+                return;
+            }
             const items = picStripItems;
-            const pictures = picStripSource === 'favorites' ? items.filter(entry => entry.pictureId) : items;
+            const pictures = (picStripSource === 'favorites' || picStripSource === 'telegram') ? items.filter(entry => !entry.videoId) : items;
             RHImagePreview.open(source, { length: pictures.length, index: pictures.indexOf(items[index]), itemAt: position => {
                 const picture = pictures[position];
+                if (picStripSource === 'telegram') {
+                    return picture;
+                }
                 return picture.pictureId ? { url: picture.url, title: picture.title, pictureId: picture.pictureId }
                     : { url: RHVideoHost.asset('/storage/' + picture.webp_path), title: psItemLabel(picture), pictureId: picture.id };
             } });
@@ -4770,13 +5141,16 @@
             if (!current || current.floating) return;
             const { video, zoom } = current;
             const scale = zoom / 100;
+            const turned = video.classList.contains('rotated');
+            video.style.removeProperty('--rh-rotate-width');
+            video.style.removeProperty('--rh-rotate-height');
             if (RHVideoHost.media || !CSS.supports('object-view-box', 'inset(1%)')) {
                 video.style.transform = scale === 1 ? '' : `scale(${scale})`;
                 return;
             }
             // Crop the frame inside the visible video element so native controls stay reachable.
-            const width = picStripPlayerMedia.clientWidth;
-            const height = picStripPlayerMedia.clientHeight;
+            const width = turned ? picStripPlayerMedia.clientHeight : picStripPlayerMedia.clientWidth;
+            const height = turned ? picStripPlayerMedia.clientWidth : picStripPlayerMedia.clientHeight;
             if (!width || !height) return;
             const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
             const frameWidth = Math.min(width, height * ratio) * scale;
@@ -4785,6 +5159,10 @@
             const cropY = Math.max(0, 1 - height / frameHeight) * 50;
             video.style.width = Math.min(width, frameWidth) + 'px';
             video.style.height = Math.min(height, frameHeight) + 'px';
+            if (turned) {
+                video.style.setProperty('--rh-rotate-width', video.style.width);
+                video.style.setProperty('--rh-rotate-height', video.style.height);
+            }
             video.style.objectViewBox = cropX || cropY ? `inset(${cropY}% ${cropX}%)` : '';
         }
         new ResizeObserver(fitPicStripVideo).observe(picStripPlayerMedia);
@@ -4809,9 +5187,12 @@
                 else if (Number.isFinite(video.currentTime) && video.currentTime > 0) picStripVideoPositions.set(id, video.currentTime);
             }
             picStripVideoSession = null;
+            window.RHVideoControls?.detach(video);
             video.pause();
             RHVideoHost.setVideoSource(video, '');
             video.remove();
+            const favWrap = document.getElementById('pic-strip-player-fav');
+            if (favWrap) favWrap.innerHTML = '';
         }
         function setPicStripFullscreen(panel, fullscreen) {
             if (panel.classList.contains('is-fullscreen') === fullscreen) return;
@@ -4871,7 +5252,10 @@
                 const sameTile = current.entry === entry;
                 current.entry = entry;
                 if (!current.video.paused && !current.video.ended) {
-                    if (sameTile && !floating) current.video.pause();
+                    if (sameTile && !floating) {
+                        RHVideoControls.cancelAutoplay(current.video, true);
+                        current.video.pause();
+                    }
                     syncPicStripVideoTiles();
                     return;
                 }
@@ -4882,10 +5266,11 @@
                 current = { id, entry, video, floating, zoom: 100 };
                 picStripVideoSession = current;
                 if (!floating) zoomPicStripVideo(0);
-                video.controls = !floating;
+                video.controls = false;
                 video.muted = floating;
                 video.playsInline = true;
-                video.preload = 'metadata';
+                video.autoplay = true;
+                video.preload = floating ? 'metadata' : 'auto';
                 video.poster = entry.url;
                 video.setAttribute('aria-label', entry.title);
                 const fitVideo = () => {
@@ -4900,35 +5285,72 @@
                 }, { once: true });
                 for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, syncPicStripVideoTiles);
                 video.addEventListener('playing', () => { if (picStripVideoSession === current) picStripPlaybackStatus(''); });
-                video.addEventListener('error', () => { if (picStripVideoSession === current) picStripPlaybackStatus('视频暂时无法播放'); });
+                video.addEventListener('waiting', () => {
+                    if (picStripVideoSession === current && !video.paused) picStripPlaybackStatus('正在缓冲视频…');
+                });
+                video.addEventListener('error', () => {
+                    if (picStripVideoSession === current) picStripPlaybackStatus(video.error?.code === 4
+                        ? '视频格式不受支持或无法读取' : '视频暂时无法播放');
+                });
                 picStripPlayerMedia.append(video);
                 video.dataset.rhvideoVideoId = id;
                 video.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(video, id));
-                RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${encodeURIComponent(id)}/play?quality=lowest`);
+                const playSrc = entry.playUrl || `${API_BASE}/videos/${encodeURIComponent(id)}/play?quality=lowest`;
+                RHVideoHost.setVideoSource(video, playSrc, { resume: true });
                 pageVolumeBind(video, 1, id);
+                if (!floating) {
+                    window.RHVideoControls?.attach(video, {
+                        host: picStripPlayerMedia,
+                        downloadUrl: playSrc,
+                        downloadName: entry.title || '',
+                        canClickToggle: () => !picStripSwiped,
+                        rotation: mediaRotated,
+                        onRotationChange: setRotationPref,
+                        onRotationLayout: fitPicStripVideo,
+                    });
+                }
             }
             const title = document.getElementById('pic-strip-player-title');
             title.textContent = entry.title;
             title.title = entry.title;
-            picStripPlaybackStatus('');
+            const bottomTitle = document.getElementById('pic-strip-player-bottom-title');
+            bottomTitle.textContent = entry.title;
+            bottomTitle.title = entry.title;
+            const favWrap = document.getElementById('pic-strip-player-fav');
+            if (favWrap) {
+                favWrap.innerHTML = floating ? '' : mediaStarBtn(entry);
+            }
+            picStripPlaybackStatus(current.video.readyState < 2 ? '正在加载视频…' : '');
             panel.classList.toggle('is-floating', floating);
             panel.classList.remove('hidden');
             setPicStripFullscreen(panel, !floating);
             if (floating) positionPicStripPreview(panel, point);
-            const started = current.video.play();
             if (!floating && !wasFullscreen) picStripVideoWheel = null;
             syncPicStripVideoTiles();
-            try { await started; }
-            catch (error) {
-                if (picStripVideoSession === current && error.name !== 'AbortError') {
-                    picStripPlaybackStatus(!floating && error.name === 'NotAllowedError' ? '点击播放器中的播放键继续' : '视频暂时无法播放');
+            RHVideoControls.startAutoplay(current.video, {
+                onPaused: () => picStripPlaybackStatus(''),
+                onMuted: () => notify('浏览器限制有声自动播放，已静音播放，可在控制栏恢复声音', 'info'),
+                onError: error => {
+                    if (picStripVideoSession !== current) return;
+                    picStripPlaybackStatus(error.name === 'NotAllowedError' ? '点击播放器中的播放键继续' : '视频暂时无法播放');
                     syncPicStripVideoTiles();
-                }
-            }
+                },
+            });
         }
         function navPicStripVideo(direction) {
             const current = picStripVideoSession;
             if (!current || current.floating || picStripSelectMode || !direction) return;
+            if (picStripSource === 'telegram' && telegramMasonryPager) {
+                if (current.navigating) return;
+                current.navigating = true;
+                picStripPlaybackStatus('正在查找相邻视频…');
+                const active = () => picStripVideoSession === current;
+                return nextTelegramMasonryEntry(current.entry, direction, active).then(next => {
+                    if (!active()) return;
+                    if (next) return playPicStripVideo(picStripItems.indexOf(next));
+                    picStripPlaybackStatus(telegramMasonryPager?.error ? '加载相邻视频失败，请重试' : '');
+                }).finally(() => { current.navigating = false; });
+            }
             const length = picStripItems.length;
             const step = direction < 0 ? -1 : 1;
             const currentIndex = picStripItems.indexOf(current.entry);
@@ -4940,6 +5362,7 @@
             }
         }
         document.getElementById('pic-strip-player').addEventListener('wheel', event => {
+            if (event.target?.closest?.('.rh-vc-bar, .pic-strip-player-heading')) return;
             const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
             if (event.ctrlKey || !delta || !picStripVideoSession || picStripVideoSession.floating) return;
             event.preventDefault();
@@ -4957,9 +5380,9 @@
             const current = picStripVideoSession;
             if (!current || current.floating) return;
             current.swipe = null;
-            if (!event.isPrimary || event.button !== 0) return;
-            // Browser video controls live in a closed shadow tree. Reserve the seek bar area.
-            if (event.target === current.video) {
+            if (!event.isPrimary || event.button !== 0 || event.target.closest(viewerControls)) return;
+            // Reserve the seek bar area if native controls are ever active.
+            if (event.target === current.video && current.video.controls) {
                 const rect = current.video.getBoundingClientRect();
                 if (rect.bottom - event.clientY < Math.min(54, rect.height * 0.35)) return;
             }
@@ -4986,6 +5409,7 @@
             navPicStripVideo(dx < 0 ? 1 : -1);
         }, true);
         picStripPlayerMedia.addEventListener('click', event => {
+            if (event.target?.closest?.('.rh-vc-bar')) return;
             if (picStripSwiped) {
                 picStripSwiped = false;
                 event.preventDefault();
@@ -4995,7 +5419,7 @@
             if (picStripVideoSession && !picStripVideoSession.floating) {
                 const hitOutside = event.target === picStripPlayerMedia
                     || (event.target.tagName === 'VIDEO' && isPointOutsideMediaElement(event.target, event.clientX, event.clientY));
-                if (hitOutside) {
+                if (hitOutside && !isTouchTap(event)) {
                     event.preventDefault();
                     event.stopPropagation();
                     closePicStripPlayer();
@@ -5091,7 +5515,7 @@
         }
         function picStripScrollSig() {
             if (picStripSource === 'grid') return [gridLoadedScope, picStripDensity, picStripOrderSigValue].join('|');
-            if (picStripSource === 'videos' || picStripSource === 'favorites') return [picStripDensity, picStripOrderSigValue].join('|');
+            if (picStripSource === 'videos' || picStripSource === 'favorites' || picStripSource === 'telegram') return [picStripDensity, picStripOrderSigValue].join('|');
             const layout = picStripMode === 'masonry' ? picStripDensity : picStripLayout;
             return [RHTagFilter.key(mediaTagFilter), document.getElementById('pic-search')?.value || '', picStripMode[0], layout, picStripOrderSigValue].join('|');
         }
@@ -5234,17 +5658,17 @@
                 renderPicStripMinimap();
             }
 
-            document.getElementById('pic-strip-count').textContent = picStripItems.length + (picStripSource === 'videos' ? ' 个' : ' 张');
+            updatePicStripCount();
             document.getElementById('pic-strip-layout-btn').textContent = picStripLayout === 'double' ? '单列' : '两列';
             document.getElementById('pic-strip-vmode-btn').textContent = picStripMode === 'vertical' ? '横向' : '竖卷';
             document.getElementById('pic-strip-masonry-btn').setAttribute('aria-pressed', String(picStripMode === 'masonry'));
             document.getElementById('pic-strip-density-control').classList.toggle('hidden', picStripMode !== 'masonry');
             document.getElementById('pic-strip-density').value = picStripDensity;
             document.querySelectorAll('[data-picture-strip-only]').forEach(el => el.classList.toggle('hidden', picStripSource !== 'pictures'));
-            document.querySelectorAll('[data-pic-strip-order]').forEach(el => el.classList.toggle('hidden', ['videos', 'favorites'].includes(picStripSource)));
-            document.getElementById('pic-strip-select-btn').classList.toggle('hidden', picStripSource === 'videos');
-            document.getElementById('pic-strip-selected').classList.toggle('hidden', picStripSource === 'videos');
-            const title = { grid: '截图瀑布流', videos: '视频瀑布流', favorites: '喜爱瀑布流' }[picStripSource];
+            document.querySelectorAll('[data-pic-strip-order]').forEach(el => el.classList.toggle('hidden', ['videos', 'favorites', 'telegram'].includes(picStripSource)));
+            document.getElementById('pic-strip-select-btn').classList.toggle('hidden', picStripSource === 'videos' || picStripSource === 'telegram');
+            document.getElementById('pic-strip-selected').classList.toggle('hidden', picStripSource === 'videos' || picStripSource === 'telegram');
+            const title = { grid: '截图瀑布流', videos: '视频瀑布流', favorites: '喜爱瀑布流', telegram: 'Telegram 瀑布流' }[picStripSource];
             document.getElementById('pic-strip-title').textContent = title || (picStripMode === 'masonry' ? '紧凑瀑布流' : '连续浏览');
             restorePicStripActive();
         }
@@ -5335,6 +5759,7 @@
         function onPicStripVScroll() {
             if (picStripAutoOn && performance.now() >= picStripProgrammaticUntil) togglePicStripAuto(false);
             psUpdateWindows();
+            maybeLoadTelegramMasonry();
             clearTimeout(picStripScrollTimer);
             picStripScrollTimer = setTimeout(savePicStripScroll, 150);
         }
@@ -5355,12 +5780,14 @@
             if (picStripIsVertical()) {
                 const vcontent = picStripVContent();
                 const max = vcontent.scrollHeight - vcontent.clientHeight;
-                if (max <= 0) { togglePicStripAuto(false); return; }
+                const more = telegramMasonryPager && !telegramMasonryPager.done && !telegramMasonryPager.error;
+                if (max <= 0 && !more) { togglePicStripAuto(false); return; }
                 let y = vcontent.scrollTop + speed * dt;
-                if (y >= max) { y = max; togglePicStripAuto(false); }
+                if (y >= max) { y = Math.max(0, max); if (!more) togglePicStripAuto(false); }
                 picStripProgrammaticUntil = performance.now() + 80;
                 vcontent.scrollTop = y;
                 psUpdateWindows();
+                maybeLoadTelegramMasonry();
                 picStripAutoRaf = picStripAutoOn ? requestAnimationFrame(picStripAutoTick) : null;
                 return;
             }
@@ -5432,12 +5859,13 @@
             cancelPicStripHover();
             const content = picStripVContent();
             const previous = psRowStates.get(content.id);
-            if (!previous?.masonry || !previous.cells.length) return;
+            if (!previous?.masonry || !previous.cells.length) { maybeLoadTelegramMasonry(); return; }
             const index = Math.min(previous.cells.length - 1, psLowerBound(previous.vx, content.scrollTop));
             const offset = content.scrollTop - previous.vx[index];
             psBuildVerticalLayout();
             content.scrollTop = psRowStates.get(content.id).vx[index] + offset;
             psUpdateWindows();
+            maybeLoadTelegramMasonry();
             savePicStripScroll();
         }
         function updatePicStripSpeedUI() {
@@ -5458,9 +5886,25 @@
                 else if (picStripVideoSession) closePicStripPlayer();
                 else closePicStrip();
             } else if (picStripVideoSession && !picStripVideoSession.floating) {
-                if (!e.target.closest?.('video,input') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                if (e.key === ' ') {
+                    e.preventDefault();
+                    if (!e.repeat) RHVideoControls.togglePlayback(picStripVideoSession.video).catch(() => {});
+                } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
                     e.preventDefault();
                     navPicStripVideo(['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1);
+                } else if (e.key === 'Home' || e.key === 'End') {
+                    e.preventDefault();
+                    const index = e.key === 'Home'
+                        ? picStripItems.findIndex(item => item.videoId)
+                        : picStripItems.findLastIndex(item => item.videoId);
+                    if (index >= 0 && picStripItems[index] !== picStripVideoSession.entry) playPicStripVideo(index);
+                } else if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+                    && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
+                    e.preventDefault();
+                    if (e.repeat) return;
+                    const entry = picStripVideoSession.entry;
+                    if (entry.tgChannelId != null) void deleteTelegramMasonryFile(telegramContextTarget(entry));
+                    else togglePreviewDelete('video', entry.videoId, entry.title);
                 }
             } else if (e.target.closest?.('input,select,button,video')) return;
             else if (e.key === ' ') {
@@ -5502,6 +5946,7 @@
                     });
                 }
                 psUpdateWindows();
+                maybeLoadTelegramMasonry();
             }, 150);
         }
         async function openPicStrip(mode = 'horizontal') {
@@ -5563,7 +6008,161 @@
             picStripOrderSigValue = gridOrderHash(picStripItems);
             showPicStripViewer();
         }
+        function cancelTelegramMasonry() {
+            telegramMasonryPager?.controller.abort();
+            telegramMasonryPager = null;
+        }
+        function updatePicStripCount() {
+            const pager = picStripSource === 'telegram' ? telegramMasonryPager : null;
+            const count = document.getElementById('pic-strip-count');
+            const retry = document.getElementById('pic-strip-retry-load');
+            retry.classList.toggle('hidden', !pager?.error);
+            if (!pager) {
+                count.textContent = picStripItems.length + (['videos', 'telegram'].includes(picStripSource) ? ' 个' : ' 张');
+                count.title = '';
+                return;
+            }
+            count.textContent = '已加载 ' + picStripItems.length + ' 个'
+                + (pager.error ? ' · 加载失败' : pager.pending ? ' · 正在加载…'
+                    : pager.done ? ' · ' + (picStripItems.length ? '已全部加载' : '暂无可预览文件') : '');
+            count.title = pager.error || '';
+        }
+        function loadMoreTelegramMasonry() {
+            const state = telegramMasonryPager;
+            if (!state || state.done) return Promise.resolve(false);
+            if (state.pending) return state.pending;
+            state.error = '';
+            const signal = state.controller.signal;
+            state.pending = (async () => {
+                try {
+                    const page = state.page + 1;
+                    const data = await state.source.loadPage(page, signal);
+                    if (signal.aborted || telegramMasonryPager !== state) return false;
+                    for (const item of data.items) {
+                        const key = `${item.tgChannelId}:${item.tgMsgId}`;
+                        if (state.seen.has(key)) continue;
+                        state.seen.add(key);
+                        picStripItems.push(item);
+                    }
+                    state.page = page;
+                    state.done = page >= data.pages;
+                    psBuildVerticalLayout(true);
+                    restorePicStripActive();
+                    return true;
+                } catch (error) {
+                    if (!signal.aborted && telegramMasonryPager === state) state.error = error.message || '请求失败';
+                    return false;
+                } finally {
+                    if (!signal.aborted && telegramMasonryPager === state) {
+                        state.pending = null;
+                        updatePicStripCount();
+                        requestAnimationFrame(maybeLoadTelegramMasonry);
+                    }
+                }
+            })();
+            updatePicStripCount();
+            return state.pending;
+        }
+        function maybeLoadTelegramMasonry() {
+            const state = telegramMasonryPager;
+            if (!state || state.done || state.pending || state.error || picStripSource !== 'telegram'
+                || document.getElementById('pic-strip-viewer').classList.contains('hidden')) return;
+            const content = picStripVContent();
+            if (content.scrollHeight - content.scrollTop - content.clientHeight <= Math.max(200, content.clientHeight * 0.65)) {
+                void loadMoreTelegramMasonry();
+            }
+        }
+        async function nextTelegramMasonryEntry(entry, direction, active) {
+            const pager = telegramMasonryPager;
+            if (!pager || !direction) return null;
+            const step = Math.sign(direction);
+            const start = picStripItems.indexOf(entry);
+            if (start < 0) return null;
+            const video = Boolean(entry.videoId);
+            let index = start + step;
+            while (active() && telegramMasonryPager === pager) {
+                for (; index >= 0 && index < picStripItems.length; index += step) {
+                    const candidate = picStripItems[index];
+                    if (Boolean(candidate.videoId) === video) return candidate;
+                }
+                if (step > 0 && !pager.done) {
+                    if (!await loadMoreTelegramMasonry()) return null;
+                    continue;
+                }
+                // Wrap only when the entire sequence is known; going backwards
+                // at its beginning must never force loading all remaining pages.
+                if (pager.done) {
+                    for (let i = step > 0 ? 0 : picStripItems.length - 1; i !== start; i += step) {
+                        if (Boolean(picStripItems[i].videoId) === video) return picStripItems[i];
+                    }
+                }
+                return null;
+            }
+            return null;
+        }
+        async function toggleTelegramBrowseFavorite(media, previous) {
+            const pager = telegramMasonryPager;
+            const actual = await window.RHTelegram?.toggleFileFavorite?.(media.tgChannelId, media.tgMsgId, !previous);
+            if (typeof actual !== 'boolean' || actual === previous || !pager || pager !== telegramMasonryPager) return;
+            const filter = pager.source.favoriteStatus;
+            if ((filter === 'favorited' && !actual) || (filter === 'unfavorited' && actual)) {
+                removeTelegramMasonryEntry(media.id);
+            } else if (pager.source.sort === 'fav_desc') {
+                rewindTelegramMasonryPager();
+                updatePicStripCount();
+                maybeLoadTelegramMasonry();
+            }
+        }
+        function rewindTelegramMasonryPager() {
+            const pager = telegramMasonryPager;
+            if (!pager) return;
+            // An item leaving or moving within the filter shifts offsets.
+            // Replay the boundary page and deduplicate already loaded rows.
+            pager.controller.abort();
+            pager.controller = new AbortController();
+            pager.pending = null;
+            pager.error = '';
+            pager.page = Math.max(0, pager.page - 1);
+            pager.done = false;
+        }
+        function removeTelegramMasonryEntry(id) {
+            if (picStripSource !== 'telegram') return;
+            const entry = picStripItems.find(item => `${item.tgChannelId}:${item.tgMsgId}` === id);
+            if (!entry) return;
+            if (picStripVideoSession?.entry === entry) closePicStripPlayer();
+            if (RHImagePreview.browseContext()?.item === entry) RHImagePreview.close();
+            rewindTelegramMasonryPager();
+            picStripItems.splice(picStripItems.indexOf(entry), 1);
+            clearPicStripSelection();
+            psBuildVerticalLayout();
+            restorePicStripActive();
+            updatePicStripCount();
+            maybeLoadTelegramMasonry();
+        }
+        async function deleteTelegramMasonryFile(media) {
+            if (await window.RHTelegram?.deleteFile?.(media.tgChannelId, media.tgMsgId)) {
+                removeTelegramMasonryEntry(media.id);
+            }
+        }
+        function openTelegramMasonry(items, source = null) {
+            if (!source && !items?.length) { notify('当前筛选下没有本地可预览的图片或视频', 'info'); return; }
+            cancelTelegramMasonry();
+            picStripSource = 'telegram';
+            picStripMode = 'masonry';
+            picStripItems = items;
+            if (source) {
+                telegramMasonryPager = { source, page: 0, done: false, pending: null, error: '',
+                    controller: new AbortController(), seen: new Set() };
+            }
+            picStripOrderSigValue = source?.key || gridOrderHash(picStripItems);
+            showPicStripViewer();
+            if (source) {
+                picStripVContent().scrollTop = 0;
+                void loadMoreTelegramMasonry();
+            }
+        }
         function showPicStripViewer() {
+            if (picStripSource !== 'telegram') cancelTelegramMasonry();
             clearPicStripSelection();
             closePicStripPlayer();
             picStripVideoPositions.clear();
@@ -5597,10 +6196,12 @@
             vcontent.addEventListener('scroll', onPicStripVScroll, { passive: true });
             vcontent.addEventListener('wheel', onPicStripVWheel, { passive: false });
             renderPicStrip();
-            restorePicStripScroll();
+            if (!telegramMasonryPager) restorePicStripScroll();
         }
         function closePicStrip() {
             cancelPicStripHover();
+            cancelTelegramMasonry();
+            if (picStripSource === 'telegram') RHImagePreview.close();
             if (document.getElementById('media-viewer').classList.contains('over-pic-strip')) closeMediaViewer();
             closePicStripPlayer();
             picStripVideoPositions.clear();
@@ -5624,6 +6225,7 @@
             picStripRowA().replaceChildren();
             picStripRowB().replaceChildren();
             vcontent.replaceChildren();
+            if (picStripSource === 'telegram') picStripItems = [];
             picStripMode = 'horizontal';
             picStripSource = 'pictures';
             clearPicStripSelection();
@@ -5748,16 +6350,24 @@
                 document.getElementById('timeline-title').textContent = data.filename || '时间轴';
                 document.getElementById('timeline-favorite-action').innerHTML = starBtnHtml('video', videoId);
                 document.getElementById('timeline-strip').innerHTML = timelineFrames.map((f, i) =>
-                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h282" data-rh-a-h282="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
+                    `<div class="timeline-frame" id="timeline-frame-${i}" data-rh-click="h283" data-rh-a-h283="${RHVideoBindings.encode([null,f.time_seconds,f.url,null,null,null])}">
                         <img src="${f.url}" loading="lazy" alt="${formatTime(f.time_seconds)}">
                         <span class="t">${formatTime(f.time_seconds)}</span>
                     </div>`
                 ).join('');
                 const video = document.getElementById('timeline-video');
+                 video.controls = false;
                  video.dataset.rhvideoVideoId = String(videoId);
                  video.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(video, videoId));
                  RHVideoHost.setVideoSource(video, `${API_BASE}/videos/${videoId}/play`);
                  pageVolumeBind(video, 1, videoId);
+                 window.RHVideoControls?.attach(video, {
+                     host: video.parentElement,
+                     downloadUrl: `${API_BASE}/videos/${videoId}/play`,
+                     downloadName: data.filename || '',
+                     rotation: mediaRotated,
+                     onRotationChange: setRotationPref,
+                 });
                  video.play().catch(() => {});
                 video.onloadedmetadata = () => {
                     if (timelinePendingSeek !== null) {
@@ -5803,6 +6413,7 @@
             flushFavoritesRefresh();
             document.removeEventListener('keydown', timelineKeyHandler);
             const video = document.getElementById('timeline-video');
+            window.RHVideoControls?.detach(video);
             video.pause();
             video.onloadedmetadata = null;
             video.ontimeupdate = null;
@@ -6229,7 +6840,6 @@
         let playlistDoPlayEntry = null;
         let playlistDesiredOffset = null; // seconds into the target entry for a scrubber seek
         let playlistProgressDragging = false;
-        let playlistTouchIgnore = false;
         const playlistProgressDragStart = () => { playlistProgressDragging = true; };
         const playlistProgressDragEnd = () => { playlistProgressDragging = false; };
         let playlistSequential = false;   // sequential mode: current list order from the top, full-length, delete-mark friendly
@@ -6245,17 +6855,34 @@
                 .filter(v => v && playable.has(v.status) && v.id != null)
                 .map(v => v.id);
         }
-        function startListSequentialPlay() {
+        function playListVideoSequential(id, isSuper = false) {
+            if (videoMultiSelect) return;
+            let ids = collectListOrderVideoIds();
+            if (!ids.some(vid => String(vid) === String(id))) {
+                ids = [id, ...ids];
+            }
+            if (!ids.length) { notify('当前列表没有可播放的视频', 'error'); return; }
+            return startPlaylist({ sequential: true, super: Boolean(isSuper), videoIds: ids, startVideoId: id });
+        }
+        async function openListMediaBrowse(isSuper = false) {
             if (videoMultiSelect) return;
             const ids = collectListOrderVideoIds();
             if (!ids.length) { notify('当前列表没有可播放的视频', 'error'); return; }
-            return startPlaylist({ sequential: true, videoIds: ids });
+            if (!gridMedia.length || gridRefreshPending) {
+                await loadGrid(false);
+                if (!document.getElementById('media-viewer').classList.contains('hidden')) {
+                    closeMediaViewer(null);
+                }
+            }
+            const firstId = ids[0];
+            if (isSuper) playSuperLocal(firstId);
+            else playVideoLocal(firstId);
+        }
+        function startListSequentialPlay() {
+            return openListMediaBrowse(false);
         }
         function startListSequentialSuperPlay() {
-            if (videoMultiSelect) return;
-            const ids = collectListOrderVideoIds();
-            if (!ids.length) { notify('当前列表没有可播放的视频', 'error'); return; }
-            return startPlaylist({ sequential: true, super: true, videoIds: ids });
+            return openListMediaBrowse(true);
         }
         function playlistKeyHandler(e) {
             if (document.getElementById('playlist-viewer').classList.contains('hidden')) return;
@@ -6285,19 +6912,9 @@
         }
         function playlistWheelHandler(e) {
             if (document.getElementById('playlist-viewer').classList.contains('hidden')) return;
+            if (e.target?.closest?.('.rh-vc-bar, .media-bottom')) return;
             e.preventDefault();
             playlistNav(e.deltaY > 0 ? 1 : -1);
-        }
-        let playlistTouchStartX = 0;
-        function playlistTouchStart(e) {
-            playlistTouchIgnore = !!(e.target && e.target.closest && e.target.closest('input, button, select, label, .seq-progress-row, .media-bottom'));
-            if (playlistTouchIgnore) return;
-            playlistTouchStartX = e.touches[0].clientX;
-        }
-        function playlistTouchEnd(e) {
-            if (playlistTouchIgnore) { playlistTouchIgnore = false; return; }
-            const dx = e.changedTouches[0].clientX - playlistTouchStartX;
-            if (Math.abs(dx) > 50) playlistNav(dx < 0 ? 1 : -1);
         }
         function playlistNav(delta) {
             if (!playlistEntries || !playlistDoPlayEntry) return;
@@ -6324,8 +6941,7 @@
         let prevSegVal = 3;
         function togglePlaylistLoop(force) {
             playlistLoopOn = typeof force === 'boolean' ? force : !playlistLoopOn;
-            const btn = document.getElementById('pl-loop-btn');
-            btn.style.background = playlistLoopOn ? 'rgba(102,126,234,0.5)' : '';
+            window.RHVideoControls?.sync(document.getElementById('playlist-video'));
             if (typeof force !== 'boolean') savePlaylistState();
         }
         function cyclePlaylistSpeed() {
@@ -6333,9 +6949,11 @@
             let idx = speeds.indexOf(playlistSpeed);
             idx = (idx + 1) % speeds.length;
             playlistSpeed = speeds[idx];
-            document.getElementById('pl-speed-btn').textContent = playlistSpeed + 'x';
             const video = document.getElementById('playlist-video');
-            if (video) video.playbackRate = playlistSpeed;
+            if (video) {
+                video.playbackRate = playlistSpeed;
+                window.RHVideoControls?.sync(video);
+            }
             savePlaylistState();
         }
         function $playlistSegOnInput() {
@@ -6361,7 +6979,7 @@
             const lbl = document.getElementById('playlist-seg-label');
             const sl = document.getElementById('playlist-seg-dur');
             const cur = parseInt(sl.value) || 3;
-            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h280" data-rh-a-h280="${RHVideoBindings.encode([null])}" data-rh-blur="h281" data-rh-a-h281="${RHVideoBindings.encode([null])}">`;
+            lbl.innerHTML = `<input type="number" id="seg-dur-input" value="${cur}" min="1" max="300" style="width:52px;padding:2px 4px;background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;font-size:1em;text-align:center" data-rh-keydown="h281" data-rh-a-h281="${RHVideoBindings.encode([null])}" data-rh-blur="h282" data-rh-a-h282="${RHVideoBindings.encode([null])}">`;
             setTimeout(() => document.getElementById('seg-dur-input')?.focus(), 50);
         }
         function commitSegDur() {
@@ -6454,12 +7072,11 @@
         let mediaSpeed = 1;
         function toggleMediaLoop(force) {
             mediaLoopOn = typeof force === 'boolean' ? force : !mediaLoopOn;
-            const btn = document.getElementById('mv-loop-btn');
-            btn.style.background = mediaLoopOn ? 'rgba(102,126,234,0.5)' : '';
             const video = document.querySelector('#media-content video');
             if (video) {
                  pageVolumeBind(video);
                  video.loop = mediaLoopOn;
+                 window.RHVideoControls?.sync(video);
              }
         }
         function cycleMediaSpeed() {
@@ -6467,9 +7084,11 @@
             let idx = speeds.indexOf(mediaSpeed);
             idx = (idx + 1) % speeds.length;
             mediaSpeed = speeds[idx];
-            document.getElementById('mv-speed-btn').textContent = mediaSpeed + 'x';
             const video = document.querySelector('#media-content video');
-            if (video) video.playbackRate = mediaSpeed;
+            if (video) {
+                video.playbackRate = mediaSpeed;
+                window.RHVideoControls?.sync(video);
+            }
         }
         function loadRotationPref() {
             try {
@@ -6481,82 +7100,24 @@
                 RHVideoHost.storage.setItem('rhvideo_rotate_' + (token || ''), String(mediaRotated));
             } catch(e) {}
         }
-        function toggleMediaRotate() {
-            mediaRotated = !mediaRotated;
+        function setRotationPref(enabled) {
+            mediaRotated = Boolean(enabled);
             saveRotationPref();
+        }
+        function toggleMediaRotate() {
             const video = document.querySelector('#media-content video');
-            const btn = document.getElementById('mv-rot-btn');
-            if (mediaRotated) {
-                btn.style.background = 'rgba(102,126,234,0.5)';
-                btn.innerHTML = '↺';
-            } else {
-                btn.style.background = '';
-                btn.innerHTML = '↻';
-            }
-            if (video) {
-                const opt = shouldRotate(video);
-                applyVideoRotate(video, mediaRotated && opt);
-            }
+            if (video) setRotationPref(RHVideoControls.setRotation(video, !RHVideoControls.rotationEnabled(video)));
+            else setRotationPref(!mediaRotated);
         }
         function applyVideoRotate(video, apply) {
-            if (_rotResizeBound) {
-                window.removeEventListener('resize', _rotResizeBound);
-                _rotResizeBound = null;
-            }
-            if (apply) {
-                const container = document.getElementById('media-content');
-                const cw = container.clientWidth;
-                const ch = container.clientHeight;
-                video.style.width = ch + 'px';
-                video.style.height = cw + 'px';
-                video.classList.add('rotated');
-                _rotResizeBound = () => {
-                    if (!video.parentNode) { window.removeEventListener('resize', _rotResizeBound); _rotResizeBound = null; return; }
-                    const c = document.getElementById('media-content');
-                    video.style.width = c.clientHeight + 'px';
-                    video.style.height = c.clientWidth + 'px';
-                };
-                window.addEventListener('resize', _rotResizeBound);
-            } else {
-                video.style.width = '';
-                video.style.height = '';
-                video.classList.remove('rotated');
-            }
+            return RHVideoControls.setRotation(video, apply);
         }
-        let _rotResizeBound = null;
         function shouldRotate(video) {
-            const vw = video.videoWidth || 0;
-            const vh = video.videoHeight || 0;
-            if (!vw || !vh) return false;
-            const container = document.getElementById('media-content');
-            const cr = container.clientWidth / Math.max(container.clientHeight, 1);
-            const vr = vw / vh;
-            const normalScore = Math.min(cr / vr, vr / cr);
-            const rotScore = Math.min(cr / (1/vr), (1/vr) / cr);
-            return rotScore > normalScore * 1.05;
+            return RHVideoControls.shouldRotate(video);
         }
         function updateMediaRotBtn() {
             const video = document.querySelector('#media-content video');
-            const btn = document.getElementById('mv-rot-btn');
-            if (!video) { btn.style.display = 'none'; return; }
-            const vw = video.videoWidth || 0;
-            const vh = video.videoHeight || 0;
-            if (!vw || !vh) {
-                btn.style.display = 'inline-block';
-                btn.style.background = mediaRotated ? 'rgba(102,126,234,0.5)' : '';
-                btn.innerHTML = mediaRotated ? '↺' : '↻';
-                return;
-            }
-            const vr = vw / vh;
-            if (!mediaRotated && vr > 0.9 && vr < 1.1) { btn.style.display = 'none'; return; }
-            const container = document.getElementById('media-content');
-            const cr = container.clientWidth / Math.max(container.clientHeight, 1);
-            const normalS = Math.min(cr / vr, vr / cr);
-            const rotS = Math.min(cr / (1/vr), (1/vr) / cr);
-            if (Math.abs(normalS - rotS) < 0.05 && !mediaRotated) { btn.style.display = 'none'; return; }
-            btn.style.display = 'inline-block';
-            btn.style.background = mediaRotated ? 'rgba(102,126,234,0.5)' : '';
-            btn.innerHTML = mediaRotated ? '↺' : '↻';
+            if (video) RHVideoControls.refreshRotation(video);
         }
         function savePlaylistState() {
             if (!playlistVideoIds || playlistCurrentIdx < 0) return;
@@ -6577,6 +7138,7 @@
         function closePlaylistViewer(event) {
             if (event) {
                 const target = event.target;
+                if (target?.closest?.('.rh-vc-bar') || isTouchTap(event)) return;
                 const hitBackdrop = target === document.getElementById('playlist-viewer')
                     || target.id === 'playlist-content'
                     || (target.id === 'playlist-video' && isPointOutsideMediaElement(target, event.clientX, event.clientY));
@@ -6585,6 +7147,7 @@
             }
             savePlaylistState();
             const video = document.getElementById('playlist-video');
+            window.RHVideoControls?.detach(video);
             video.pause();
             RHVideoHost.setVideoSource(video, '');
             video.onerror = null;
@@ -6601,15 +7164,12 @@
             clearTimeout(playlistSeekTimer); playlistSeekTimer = null;
             playlistCancelInitialSeek = null;
             playlistProgressDragging = false;
-            playlistTouchIgnore = false;
             if (playlistAbortController) { playlistAbortController.abort(); playlistAbortController = null; }
             const preload = document.querySelector('#playlist-content video:not(#playlist-video)');
             if (preload) preload.remove();
             document.removeEventListener('keydown', playlistKeyHandler);
             document.removeEventListener('wheel', playlistWheelHandler, { passive: false });
             const viewer = document.getElementById('playlist-viewer');
-            viewer.removeEventListener('touchstart', playlistTouchStart);
-            viewer.removeEventListener('touchend', playlistTouchEnd);
             const pbarEl = document.getElementById('playlist-progress-bar');
             if (pbarEl) {
                 pbarEl.removeEventListener('pointerdown', playlistProgressDragStart);
@@ -6638,6 +7198,33 @@
             if (pbar) { pbar.value = '0'; }
             const plbl = document.getElementById('playlist-progress-label');
             if (plbl) { plbl.textContent = ''; }
+        }
+
+        function removeVideoFromPlaylist(videoId) {
+            if (!Array.isArray(playlistEntries) || !playlistEntries.length) return;
+            const key = String(videoId);
+            const idOf = entry => String(entry?.video_id ?? entry?.videoId ?? '');
+            const currentIndex = playlistCurrentIdx;
+            const removedBefore = playlistEntries.slice(0, Math.max(0, currentIndex)).filter(entry => idOf(entry) === key).length;
+            const currentDeleted = currentIndex >= 0 && idOf(playlistEntries[currentIndex]) === key;
+            const remaining = playlistEntries.filter(entry => idOf(entry) !== key);
+            if (remaining.length === playlistEntries.length) return;
+            playlistVideoIds = (playlistVideoIds || []).filter(id => String(id) !== key);
+            if (!remaining.length) {
+                closePlaylistViewer(null);
+                return;
+            }
+            playlistEntries = remaining;
+            if (currentDeleted) {
+                playlistCurrentIdx = Math.min(currentIndex, remaining.length - 1);
+                if (typeof playlistDoPlayEntry === 'function') playlistDoPlayEntry(playlistCurrentIdx);
+            } else {
+                playlistCurrentIdx = Math.max(0, currentIndex - removedBefore);
+            }
+            const counter = document.getElementById('playlist-counter');
+            if (counter) counter.textContent = `${playlistCurrentIdx + 1} / ${playlistEntries.length}`;
+            updatePlaylistProgress();
+            savePlaylistState();
         }
 
         // ---- Playlist progress bar ----
@@ -6771,12 +7358,15 @@
                     savedSpeed = state.speed || 1;
                 }
             } catch(e) {}
+            if (opts && opts.startVideoId != null) {
+                const targetIdx = videoIds.findIndex(vid => String(vid) === String(opts.startVideoId));
+                if (targetIdx >= 0) resumeIdx = targetIdx;
+            }
             if (playlistSequential) savedSegDur = 300;
             document.getElementById('playlist-seg-dur').value = savedFullSeg ? 300 : savedSegDur;
             document.getElementById('playlist-seg-label').textContent = savedFullSeg ? '全长' : (savedSegDur >= 60 ? Math.floor(savedSegDur/60)+'m'+(savedSegDur%60?String(savedSegDur%60)+'s':'') : savedSegDur+'s');
             document.getElementById('pl-fullseg').checked = savedFullSeg;
             playlistSpeed = savedSpeed;
-            document.getElementById('pl-speed-btn').textContent = savedSpeed + 'x';
             togglePlaylistLoop(savedLoopOn);
 
             playlistVideoIds = videoIds;
@@ -6788,10 +7378,7 @@
             viewer.classList.remove('hidden');
             document.addEventListener('keydown', playlistKeyHandler);
             document.addEventListener('wheel', playlistWheelHandler, { passive: false });
-            viewer.addEventListener('touchstart', playlistTouchStart);
-            viewer.addEventListener('touchend', playlistTouchEnd);
             playlistProgressDragging = false;
-            playlistTouchIgnore = false;
             const pbarEl = document.getElementById('playlist-progress-bar');
             if (pbarEl) {
                 pbarEl.removeEventListener('pointerdown', playlistProgressDragStart);
@@ -6819,6 +7406,23 @@
             playlistAbortController = new AbortController();
             const video = document.getElementById('playlist-video');
             pageVolumeBind(video, 1);
+            video.playbackRate = playlistSpeed;
+            video.loop = false;
+            window.RHVideoControls?.attach(video, {
+                host: document.getElementById('playlist-content'),
+                rotation: mediaRotated,
+                onRotationChange: setRotationPref,
+                loopTitle: '循环当前段',
+                getLoop: () => playlistLoopOn,
+                onSpeedChange: sp => {
+                    playlistSpeed = sp;
+                    savePlaylistState();
+                },
+                onLoopChange: on => {
+                    togglePlaylistLoop(on);
+                    savePlaylistState();
+                },
+            });
             const preloadVideo = document.createElement('video');
             preloadVideo.preload = 'auto';
              pageVolumeBind(preloadVideo, 1);
@@ -6868,6 +7472,8 @@
 
                 playlistCheckEnd = function() {
                     updatePlaylistProgress();
+                    // A paused seek to the last frame isn't playback finishing.
+                    if (video.paused) return;
                     const endThreshold = entry.start + entry.duration - 0.3;
                     if (video.currentTime >= endThreshold) {
                         if (playlistLoopOn) {
@@ -6883,7 +7489,9 @@
 
                 video.onerror = () => {
                     if (playlistCancelInitialSeek) playlistCancelInitialSeek();
-                    notify('视频加载失败，跳过: ' + (entry.title || ''), 'error');
+                    if (!videoWasJustReleased(entry.video_id || entry.videoId)) {
+                        notify('视频加载失败，跳过: ' + (entry.title || ''), 'error');
+                    }
                     playEntry(idx + 1);
                 };
                 video.onloadedmetadata = () => {
@@ -6895,6 +7503,7 @@
                         initialSeekPending = targetTime > 0.05;
                     }
                     video.playbackRate = playlistSpeed;
+                    window.RHVideoControls?.sync(video);
                     if (initialSeekPending) {
                         video.currentTime = targetTime;
                         playlistSeekTimer = setTimeout(() => {
@@ -7017,9 +7626,16 @@
             var n = ars.length;
             if (n === 0) return { columns: '1fr', rows: '1fr', cells: [] };
             if (n === 1) return { columns: '1fr', rows: '1fr', cells: [{ r: 1, c: 1 }] };
+            // Fractional tracks reserve the gaps and leave room for all three cell actions.
+            function gridColumns(ratios) {
+                // CSS reserves space when the remaining flex factors sum to less
+                // than one. Keep every factor >= 1, even after a track hits its minimum.
+                var unit = Math.min.apply(null, ratios);
+                return ratios.map(a => 'minmax(min(102px, 31%), ' + (a / unit) + 'fr)').join(' ');
+            }
             var totalAR = ars.reduce(function(a, b) { return a + b; }, 0);
             if (n === 2) {
-                var cols = ars.map(function(a) { return (a / totalAR * 100).toFixed(1) + '%'; }).join(' ');
+                var cols = gridColumns(ars);
                 return { columns: cols, rows: '1fr', cells: [{ r: 1, c: 1 }, { r: 1, c: 2 }] };
             }
             if (n === 3) {
@@ -7034,9 +7650,8 @@
                     var best = pairs[0];
                     var i0 = best.i0, i1 = best.i1, i2 = best.i2;
                     var a0 = ars[i0], a1 = ars[i1];
-                    var topAR = a0 + a1;
                     return {
-                        columns: (a0 / topAR * 100).toFixed(1) + '% ' + (a1 / topAR * 100).toFixed(1) + '%',
+                        columns: gridColumns([a0, a1]),
                         rows: '1fr 1fr',
                         cells: (function() {
                             var cells = [];
@@ -7047,9 +7662,7 @@
                         })()
                     };
                 }
-                var columnWidths = ars.map(function(a) {
-                    return (a / totalAR * 100).toFixed(1) + '%';
-                  }).join(' ');
+                var columnWidths = gridColumns(ars);
                 return { columns: columnWidths, rows: '1fr', cells: [{ r: 1, c: 1 }, { r: 1, c: 2 }, { r: 1, c: 3 }] };
             }
             return { columns: '1fr 1fr', rows: '1fr 1fr', cells: [{ r: 1, c: 1 }, { r: 1, c: 2 }, { r: 2, c: 1 }, { r: 2, c: 2 }] };
@@ -7147,6 +7760,7 @@
                     playbackRate: 1,
                     currentTime: 0,
                     paused: false,
+                    rotated: mediaRotated,
                     lastVolume: 1
                 };
             }
@@ -7194,6 +7808,8 @@
                 mute.setAttribute('aria-pressed', String(silent));
             }
             if (speed) speed.value = String(video.playbackRate || 1);
+            const rotate = cell.querySelector('.grid-video-rotate');
+            if (rotate) rotate.setAttribute('aria-pressed', String(RHVideoControls.rotationEnabled(video)));
             var toggle = cell.querySelector('.grid-video-toggle');
             if (toggle) {
                 toggle.textContent = video.paused ? '▶' : '⏸';
@@ -7229,6 +7845,7 @@
             state.playbackRate = video.playbackRate || 1;
             state.currentTime = isFinite(video.currentTime) ? video.currentTime : 0;
             state.paused = video.paused;
+            state.rotated = RHVideoControls.rotationEnabled(video);
             if (state.volume > 0) state.lastVolume = state.volume;
         }
         function gridCaptureVisibleVideoStates() {
@@ -7242,6 +7859,7 @@
             gridApplyVideoVolume(video);
             video.muted = !!state.muted;
             video.playbackRate = state.playbackRate || 1;
+            RHVideoControls.setRotation(video, state.rotated);
             var restorePosition = function() {
                 if (!isCurrentRender()) return;
                 var duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -7374,6 +7992,12 @@
             gridVideoState(video).playbackRate = value;
             gridUpdateVideoControls(video);
         }
+        function gridToggleVideoRotation(button) {
+            const video = gridVideoFromControl(button);
+            if (!video) return;
+            gridVideoState(video).rotated = RHVideoControls.toggleRotation(video);
+            gridUpdateVideoControls(video);
+        }
         async function startGridPlay() {
             if (gridRefreshPending) await loadGrid();
             var seen = {};
@@ -7407,8 +8031,6 @@
             viewer.classList.remove('hidden');
             document.addEventListener('keydown', gridKeyHandler);
             viewer.addEventListener('wheel', gridWheelHandler, { passive: false });
-            viewer.addEventListener('touchstart', gridTouchStart);
-            viewer.addEventListener('touchend', gridTouchEnd);
             renderGridPlayGroup();
         }
         function currentGridGroupIds() {
@@ -7457,16 +8079,16 @@
                 var item = group[k];
                 var safeId = favEsc(item.id);
                 var safeTitle = favEsc(item.title || '');
-                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h269" data-rh-a-h269="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h270" data-rh-a-h270="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h271" data-rh-a-h271="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h272" data-rh-a-h272="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-change="h276" data-rh-a-h276="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h279" data-rh-a-h279="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select></div></div></div></div>`;
+                html += `<div style="grid-row:${cell.r};grid-column:${cell.c}"><div class="grid-video-cell" data-video-id="${safeId}" data-rh-dblclick="h257" data-rh-a-h257="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h258" data-rh-a-h258="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><div class="grid-video-cell-actions" data-rh-mousedown="h259" data-rh-a-h259="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h260" data-rh-a-h260="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h261" data-rh-a-h261="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h262" data-rh-a-h262="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h263" data-rh-a-h263="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h264" data-rh-a-h264="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h265" data-rh-a-h265="${RHVideoBindings.encode([null,null,null,null,null,null,null])}">${starBtnHtml('video', item.id)}${previewDeleteButton('video', item.id, item.title, true)}<button type="button" class="grid-cell-expand-btn" data-rh-click="h266" data-rh-a-h266="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="临时全屏" aria-label="临时全屏">⤢</button></div><div class="grid-video-label" title="${safeTitle}">${safeTitle}</div><video class="grid-play-video" playsinline loop preload="metadata"></video><div class="grid-video-controls" data-rh-mousedown="h267" data-rh-a-h267="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerdown="h268" data-rh-a-h268="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-pointerup="h269" data-rh-a-h269="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchstart="h270" data-rh-a-h270="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-touchend="h271" data-rh-a-h271="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-wheel="h272" data-rh-a-h272="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-click="h273" data-rh-a-h273="${RHVideoBindings.encode([null,null,null,null,null,null,null])}"><button type="button" class="grid-video-toggle" data-rh-click="h274" data-rh-a-h274="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="暂停此视频" aria-label="暂停此视频" aria-pressed="false">⏸</button><input class="grid-video-progress" type="range" min="0" max="0" value="0" step="0.1" data-rh-input="h275" data-rh-a-h275="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" data-rh-change="h276" data-rh-a-h276="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放进度" title="播放进度"><span class="grid-video-time">0:00 / 0:00</span><span class="grid-video-volume-wrap"><button type="button" class="grid-video-mute" data-rh-click="h277" data-rh-a-h277="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="静音" aria-label="静音" aria-pressed="false">🔊</button><input class="grid-video-volume" type="range" min="0" max="1" value="1" step="0.01" data-rh-input="h278" data-rh-a-h278="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="音量" title="音量"></span><select class="grid-video-speed" data-rh-change="h279" data-rh-a-h279="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" aria-label="播放速度" title="播放速度"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select><button type="button" class="grid-video-rotate" data-rh-click="h280" data-rh-a-h280="${RHVideoBindings.encode([null,null,null,null,null,null,null])}" title="旋转视频" aria-label="旋转视频" aria-pressed="false">↻</button></div></div></div></div>`;
             }
             content.innerHTML = html;
              updatePreviewDeleteUi();
              gridRestoreExpandedCell();
             var titles = group.map(function(x) { return x.title; }).join('  |  ');
             document.getElementById('grid-title').textContent = group.length + ' 个: ' + titles;
-                                     document.getElementById('grid-counter').textContent = '第 ' + (gridPlayGroupIdx + 1) + '/' + gridPlayGroups.length + ' 组 (' + gridPlayAllVideos.length + '个)';
-            document.getElementById('grid-nav-prev').style.display = gridPlayGroupIdx > 0 ? '' : 'none';
-            document.getElementById('grid-nav-next').style.display = gridPlayGroupIdx < gridPlayGroups.length - 1 ? '' : 'none';
+            document.getElementById('grid-counter').textContent = '共 ' + gridPlayAllVideos.length + ' 个视频';
+            document.getElementById('grid-nav-prev').disabled = gridPlayGroupIdx === 0;
+            document.getElementById('grid-nav-next').disabled = gridPlayGroupIdx === gridPlayGroups.length - 1;
             content.querySelectorAll('video').forEach(function(v, i) {
                 v.dataset.rhvideoVideoId = String(group[i].id || '');
                 v.dataset.rhvideoLoudnessGain = String(resolveVideoLoudnessGain(v, group[i].id));
@@ -7481,7 +8103,7 @@
             gridPlayRenderToken++;
             var content = document.getElementById('grid-content');
             var videos = content.querySelectorAll('video');
-            videos.forEach(function(v) { v.pause(); RHVideoHost.setVideoSource(v, ''); });
+            videos.forEach(function(v) { RHVideoControls.detach(v); v.pause(); RHVideoHost.setVideoSource(v, ''); });
             content.innerHTML = '';
             gridPlayGroupIdx += delta;
             if (gridPlayGroupIdx < 0) gridPlayGroupIdx = 0;
@@ -7568,28 +8190,6 @@
             gridExpandedVideoId = null;
         }
 
-        var gridTouchStartX = 0;
-        var gridTouchStartY = 0;
-        var gridTouchOnControls = false;
-        function gridTouchStart(e) {
-            var target = e.target;
-            gridTouchOnControls = !!(target && target.closest && target.closest('.grid-video-controls, .grid-video-cell-actions'));
-            gridTouchStartX = e.touches[0].clientX;
-            gridTouchStartY = e.touches[0].clientY;
-        }
-        function gridTouchEnd(e) {
-            if (gridTouchOnControls) {
-                gridTouchOnControls = false;
-                return;
-            }
-            var dx = e.changedTouches[0].clientX - gridTouchStartX;
-            var dy = e.changedTouches[0].clientY - gridTouchStartY;
-            if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) {
-                gridPlayNav(dx < 0 ? 1 : -1);
-            } else if (Math.abs(dy) > 40) {
-                if (dy < 0) toggleGridPlayAll();
-            }
-        }
         function gridKeyHandler(e) {
             if (document.getElementById('grid-viewer').classList.contains('hidden')) return;
             var target = e.target;
@@ -7635,7 +8235,7 @@
             gridPlayRenderToken++;
             var content = document.getElementById('grid-content');
             var videos = content.querySelectorAll('video');
-            videos.forEach(function(v) { v.pause(); RHVideoHost.setVideoSource(v, ''); });
+            videos.forEach(function(v) { RHVideoControls.detach(v); v.pause(); RHVideoHost.setVideoSource(v, ''); });
             content.innerHTML = '';
             gridPlayAllVideos = [];
             gridPlayGroups = [];
@@ -7648,8 +8248,6 @@
             flushFavoritesRefresh();
             document.removeEventListener('keydown', gridKeyHandler);
             viewer.removeEventListener('wheel', gridWheelHandler, { passive: false });
-            viewer.removeEventListener('touchstart', gridTouchStart);
-            viewer.removeEventListener('touchend', gridTouchEnd);
              startPreviewDeleteExecution();
 
         }
@@ -7659,11 +8257,10 @@
             const bar = document.getElementById('grid-progress');
             const lbl = document.getElementById('grid-progress-label');
             if (!bar || !gridPlayGroups.length) return;
-            if (document.activeElement === bar) return;
             const total = gridPlayGroups.length;
-            if (total <= 1) { bar.value = '0'; lbl.textContent = '第 1/1 组 (' + gridPlayAllVideos.length + ' 个视频)'; return; }
-            bar.value = String(Math.round(gridPlayGroupIdx / (total - 1) * 1000) || 0);
-            lbl.textContent = '第 ' + (gridPlayGroupIdx + 1) + '/' + total + ' 组 (' + gridPlayAllVideos.length + ' 个视频)';
+            bar.disabled = total <= 1;
+            bar.value = total <= 1 ? '0' : String(Math.round(gridPlayGroupIdx / (total - 1) * 1000));
+            lbl.textContent = '第 ' + (gridPlayGroupIdx + 1) + '/' + total + ' 组';
         }
         function gridProgressInput(el) {
             const n = gridPlayGroups.length;
@@ -8371,7 +8968,7 @@
         }
 
         function refreshAllStarButtons() {
-            document.querySelectorAll('.fav-star').forEach(b => {
+            document.querySelectorAll('.fav-star[data-fav-type][data-fav-id]').forEach(b => {
                 const set = favSetFor(b.dataset.favType);
                 const on = set.has(String(b.dataset.favId));
                 b.classList.toggle('active', on);
@@ -8379,9 +8976,29 @@
             });
         }
 
+        function tgStarBtnHtml(channelId, msgId, fallback = false) {
+            const cId = String(channelId);
+            const mId = Number(msgId);
+            const key = `${cId}:${mId}`;
+            const on = window.RHTelegram?.isFileFavorited
+                ? window.RHTelegram.isFileFavorited(cId, mId, fallback)
+                : Boolean(fallback);
+            return `<button type="button" class="fav-star${on ? ' active' : ''}" data-tg-fav-key="${favEsc(key)}" data-rh-click="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,null,null])}" title="${on ? '取消收藏' : '收藏'}" aria-pressed="${on}">${on ? '★' : '☆'}</button>`;
+        }
+
+        function toggleTelegramStarButton(button) {
+            const id = button.dataset.tgFavKey;
+            const separator = id.lastIndexOf(':');
+            const tgChannelId = id.slice(0, separator);
+            const tgMsgId = Number(id.slice(separator + 1));
+            const previous = button.getAttribute('aria-pressed') === 'true';
+            return toggleTelegramBrowseFavorite({ id, tgChannelId, tgMsgId }, previous);
+        }
+
         // generic media viewer star: video items target their video, screenshots target their source video (video_id), pictures target their picture id
         function mediaStarBtn(item) {
             if (!item) return '';
+            if (item.tgChannelId != null && item.tgMsgId != null) return tgStarBtnHtml(item.tgChannelId, item.tgMsgId, Boolean(item.tgFavorited));
             if (item.type === 'video' && item.videoId) return starBtnHtml('video', item.videoId);
             if (item.pictureId) return starBtnHtml('picture', item.pictureId);
             if (item.videoId) return starBtnHtml('video', item.videoId);
@@ -8501,7 +9118,7 @@
             grid.innerHTML = favNormItems.slice((favPage - 1) * 48, favPage * 48).map((n, i) => {
                 if (n.mediaType === 'novel') {
                     const hue = novelCoverHue(n.title);
-                    return `<div class="novel-card" data-novel-id="${favEsc(n.id)}" style="width:150px" data-rh-click="h248" data-rh-a-h248="${RHVideoBindings.encode([null,favEsc(n.id),null,null,null,null,null,null,null,null])}">
+                    return `<div class="novel-card" data-novel-id="${favEsc(n.id)}" style="width:150px" data-rh-click="h247" data-rh-a-h247="${RHVideoBindings.encode([null,favEsc(n.id),null,null,null,null,null,null,null,null])}">
                         <div class="novel-cover" style="background:linear-gradient(150deg, hsl(${hue},38%,65%), hsl(${hue+24},35%,46%))">
                             <span class="cover-spine"></span>
                             <div class="cover-char">${favEsc(n.title.slice(0, 4))}</div>
@@ -8510,14 +9127,14 @@
                         <div class="novel-info">
                             <div class="n-title" title="${favEsc(n.title)}">${favEsc(n.title)}</div>
                             <div class="n-meta">小说${n.info ? ' · ' + favEsc(n.info) : ''}</div>
-                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h249" data-rh-a-h249="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
+                            <div class="novel-card-actions"><button class="n-preview-btn" data-rh-click="h248" data-rh-a-h248="${RHVideoBindings.encode([null,null,null,null,null,null,null,null,null,favEsc(n.id)])}" title="快速浏览章节摘录">速览</button></div>
                         </div>
                     </div>`;
                 }
                 const browseIdx = favMedia.findIndex(m => (m.videoId || m.pictureId) === n.id);
                 return `
-                <div class="screenshot-item" ${browseMediaAttrs(favMedia[browseIdx])} data-rh-click="h247" data-rh-a-h247="${RHVideoBindings.encode([null,browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
-                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h246" data-rh-a-h246="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
+                <div class="screenshot-item" ${browseMediaAttrs(favMedia[browseIdx])} data-rh-click="h246" data-rh-a-h246="${RHVideoBindings.encode([null,browseIdx < 0 ? 0 : browseIdx,null,null,null,null,null,null,null])}">
+                    ${n.thumb ? `<img src="${n.thumb}" loading="lazy" alt="${favEsc(n.title)}" data-rh-error="h245" data-rh-a-h245="${RHVideoBindings.encode([null,null])}">` : '<div class="img-error">无预览</div>'}
                     ${starBtnHtml(n.mediaType, n.id)}
                     ${n.mediaType === 'video' ? '<div class="play-icon"></div>' : ''}
                     <div class="overlay">
@@ -8558,7 +9175,12 @@
             document.getElementById('favshow-img-secs').value = String(favClampNum(RHVideoHost.storage.getItem(favShowKey('img')), 1, 60, 5));
             document.getElementById('favshow-vid-secs').value = String(favClampNum(RHVideoHost.storage.getItem(favShowKey('vid')), 1, 300, 15));
             document.getElementById('favshow-fade-ms').value = String(favClampNum(RHVideoHost.storage.getItem(favShowKey('fade')), 100, 5000, 800));
-            for (const L of favshowLayers) { L.innerHTML = ''; L.style.opacity = '0'; }
+            for (const L of favshowLayers) {
+                const previous = L.querySelector('video');
+                if (previous) RHVideoControls.detach(previous);
+                L.innerHTML = '';
+                L.style.opacity = '0';
+            }
             favshowCurLayer = 0;
             const viewer = document.getElementById('favshow-viewer');
             viewer.classList.remove('hidden');
@@ -8658,8 +9280,10 @@
             const cur = favshowLayers[favshowCurLayer];
             const next = favshowLayers[1 - favshowCurLayer];
             favshowCurLayer = 1 - favshowCurLayer;
+            const oldVideo = next.querySelector('video');
+            if (oldVideo) RHVideoControls.detach(oldVideo);
             next.innerHTML = item.mediaType === 'video'
-                ? `<video ${browseMediaAttrs({ videoId: item.id, title: item.title })} autoplay playsinline muted controls></video>`
+                ? `<video ${browseMediaAttrs({ videoId: item.id, title: item.title })} autoplay playsinline muted></video>`
                 : `<img src="${item.url}" ${browseMediaAttrs({ pictureId: item.id, title: item.title })} alt="${favEsc(item.title)}">`;
             if (item.mediaType === "video") RHVideoHost.setVideoSource(next.querySelector("video"), item.url);
             // overlapping crossfade: incoming fades in while outgoing fades out
@@ -8677,7 +9301,7 @@
             clearTimeout(favshowFadeTimer);
             favshowFadeTimer = setTimeout(() => {
                 const v = cur.querySelector('video');
-                if (v) v.pause();
+                if (v) { RHVideoControls.detach(v); v.pause(); }
                 cur.innerHTML = '';
             }, fade + 80);
             clearTimeout(favshowEndTimer);
@@ -8689,10 +9313,14 @@
             if (v) {
                 pageVolumeBind(v, 1);
                 v.muted = true;
+                RHVideoControls.setRotation(v, mediaRotated);
                 v.loop = true; // dwell timer decides when to advance: video always plays its configured seconds
                 v.removeAttribute('controls'); // controls invite seeking that desyncs the timer
                 v.play().catch(() => {});
             }
+            const rotate = document.getElementById('favshow-rotate-btn');
+            rotate.classList.toggle('hidden', !v);
+            rotate.setAttribute('aria-pressed', String(Boolean(v && RHVideoControls.rotationEnabled(v))));
             if (favshowOn) {
                 favshowEndTimer = setTimeout(() => { if (favshowOn) favshowPlay(favshowIdx + 1); }, dwell);
             }
@@ -8722,6 +9350,13 @@
             }
             favshowUpdateProgress();
         }
+        function toggleFavshowRotation() {
+            const video = favshowLayers[favshowCurLayer]?.querySelector('video');
+            if (!video) return;
+            const enabled = RHVideoControls.toggleRotation(video);
+            setRotationPref(enabled);
+            document.getElementById('favshow-rotate-btn').setAttribute('aria-pressed', String(enabled));
+        }
 
         function favshowNext(delta) { favshowPlay(favshowIdx + delta); }
 
@@ -8746,7 +9381,7 @@
             favshowPausedElapsed = 0;
             for (const L of favshowLayers) {
                 const v = L.querySelector('video');
-                if (v) v.pause();
+                if (v) { RHVideoControls.detach(v); v.pause(); }
                 L.innerHTML = '';
                 L.style.opacity = '0';
             }
@@ -8780,18 +9415,24 @@
         function backupPreferenceKeys() {
             const suffix = token || '';
             return {page_volume:pageVolumeKey(),rotate:'rhvideo_rotate_'+suffix,mix_pictures:'rhvideo_mixpics_'+suffix,
-                grid_tag_prefs:gridTagPrefsKey(),media_tag_filter:mediaTagStorageKey(),strip_layout:picStripLayoutKey(),strip_speed:picStripSpeedKey(),
+                video_sort:videoSortKey(),grid_tag_prefs:gridTagPrefsKey(),media_tag_filter:mediaTagStorageKey(),strip_layout:picStripLayoutKey(),strip_speed:picStripSpeedKey(),
                 kenburns_duration:kenburnsDurKey(),kenburns_overlap:kenburnsOvKey(),kenburns_fade_min:kenburnsFminKey(),kenburns_fade_max:kenburnsFmaxKey(),kenburns_fade_ratio:kenburnsFratioKey(),
                 novel_settings:novelSettingsKey(),favshow_image:favShowKey('img'),favshow_video:favShowKey('vid'),favshow_fade:favShowKey('fade')};
         }
         RHConfigBackups.init({base:API_BASE,getToken:()=>token,getPreferences:()=>Object.fromEntries(
             Object.entries(backupPreferenceKeys()).map(([name,key])=>[name,RHVideoHost.storage.getItem(key)]).filter(([,value])=>value!==null)),
             applyPreferences:values=>{for(const [name,key] of Object.entries(backupPreferenceKeys()))if(typeof values[name]==='string')RHVideoHost.storage.setItem(key,values[name]);
-                loadPageVolumePreference();loadMediaTagFilter();loadGridTagPrefs();loadRotationPref();},
+                loadPageVolumePreference();loadMediaTagFilter();loadGridTagPrefs();loadRotationPref();loadVideoSortPreference();},
             onRestored:()=>{loadFavoriteIds();if(!document.getElementById('tab-favorites').classList.contains('hidden'))loadFavorites();}});
         RHDuplicates.init({base:API_BASE,getToken:()=>token,play:item=>playDuplicateVideo(item),
             favorite:async(item,active)=>{const set=favSetFor(item.media_type),id=String(item.id);if(favPending.get(item.key)!==token){if(item.favorite)set.add(id);else set.delete(id);}await toggleFavorite(item.media_type,id,active);return set.has(id);}});
-        RHDuplicateRules.init({base:API_BASE,getToken:()=>token});
+        RHDuplicateRules.init({base:API_BASE,getToken:()=>token,play:playDuplicateVideo,changed(){
+            if(!token)return;
+            gridRefreshPending=true;
+            void loadVideos();void loadFavoriteIds();
+            if (!document.getElementById('tab-grid').classList.contains('hidden')) void loadGrid(false);
+        }});
+        window.RHTelegram?.init({base:API_BASE,getToken:()=>token,notify:(msg,type)=>notify(msg,type),openMedia:(items,idx,pageSource)=>openMediaViewer(items,idx,pageSource),openMasonry:(items,source)=>openTelegramMasonry(items,source)});
         RHSettings.init({base: API_BASE, getToken: () => token, onLoudnessUpdated: () => { void loadVideos(); }});
         RHFavoriteExports.init({base: API_BASE, getToken: () => token, getSelection: async () => {
             // Rebuild the complete filtered catalog, never just the visible 48 cards.

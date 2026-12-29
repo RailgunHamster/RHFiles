@@ -216,8 +216,12 @@
         const el = resolve(target);
         if (!(el instanceof HTMLMediaElement)) fail('INVALID_TARGET', '目标不是音视频播放器');
         if (command === 'play') await el.play();
-        else if (command === 'pause') el.pause();
-        else if (command === 'toggle') { if (el.paused) await el.play(); else el.pause(); }
+        else if (command === 'pause') { window.RHVideoControls?.cancelAutoplay(el, true); el.pause(); }
+        else if (command === 'toggle') {
+            if (window.RHVideoControls) await window.RHVideoControls.togglePlayback(el);
+            else if (el.paused) await el.play();
+            else el.pause();
+        }
         else if (command === 'seek') el.currentTime = Number(value);
         else if (command === 'volume') el.volume = Number(value);
         else if (command === 'muted') el.muted = !!value;

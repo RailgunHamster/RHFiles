@@ -1,0 +1,431 @@
+/* Custom HTML5 Video Player Controls for RHVideo
+ * Desktop (>768px): ultra-slim, full-width single-row bar that stays out of the video's way.
+ * Mobile (<=768px): comfortable wrapped pill layout for touch interaction.
+ * All controls exposed directly on the bar — zero ⋮ overflow menu, zero scroll leak.
+ */
+
+.rh-vc-host {
+    position: relative;
+}
+
+.rh-video-rotation-host {
+    container-type: size;
+}
+
+.rh-video-rotation-host > video.rotated {
+    width: var(--rh-rotate-width, 100cqh) !important;
+    height: var(--rh-rotate-height, 100cqw) !important;
+    max-width: none !important;
+    max-height: none !important;
+    flex: none;
+    object-fit: contain;
+    rotate: 90deg;
+}
+
+.rh-vc-bar {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: var(--rh-vc-bottom, 10px);
+    width: calc(100% - 32px);
+    max-width: 1320px;
+    margin: 0 auto;
+    box-sizing: border-box;
+    z-index: 45;
+    padding: 3px 10px 4px;
+    border-radius: 10px;
+    background: rgba(10, 14, 22, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
+    color: #f1f5f9;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    user-select: none;
+    touch-action: manipulation;
+    overflow: visible;
+    opacity: 0;
+    transform: translateY(4px);
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.rh-vc-bar.is-visible,
+.rh-vc-bar:hover,
+.rh-vc-bar:focus-within,
+.rh-vc-bar.is-dragging {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+/* Reserve space above .media-bottom inside #media-viewer and #playlist-viewer */
+#media-content.media-video-active {
+    --rh-vc-bottom: 58px;
+}
+#media-content.media-video-active.media-sequence-active {
+    --rh-vc-bottom: 90px;
+}
+/* Let the wrapping playlist footer take its actual height. Only the sequence
+   slider above it needs room inside the video surface. */
+#playlist-bottom {
+    position: relative;
+    width: 100%;
+    flex: none;
+}
+#playlist-viewer #playlist-content {
+    --rh-vc-bottom: 32px;
+    padding-bottom: 32px;
+}
+.rh-vc-host:fullscreen {
+    background: #000;
+}
+.rh-vc-host:fullscreen > .rh-vc-bar {
+    bottom: 12px;
+}
+.rh-vc-host:fullscreen video:not(.rotated) {
+    max-width: 100vw !important;
+    max-height: 100vh !important;
+}
+
+/* Slim top progress scrubber */
+.rh-vc-progress-wrap {
+    position: relative;
+    height: 12px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    margin-bottom: 2px;
+    touch-action: none;
+}
+
+.rh-vc-track {
+    position: relative;
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    transition: height 0.12s ease;
+}
+
+.rh-vc-progress-wrap:hover .rh-vc-track,
+.rh-vc-bar.is-dragging .rh-vc-track {
+    height: 5px;
+}
+
+.rh-vc-buffered {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.34);
+    pointer-events: none;
+}
+
+.rh-vc-filled {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #5b82f6, #8b5cf6);
+    pointer-events: none;
+}
+
+.rh-vc-thumb {
+    position: absolute;
+    top: 50%;
+    left: 0%;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+    transform: translate(-50%, -50%) scale(0.7);
+    opacity: 0.9;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+    pointer-events: none;
+}
+
+.rh-vc-progress-wrap:hover .rh-vc-thumb,
+.rh-vc-bar.is-dragging .rh-vc-thumb {
+    transform: translate(-50%, -50%) scale(1.15);
+    opacity: 1;
+}
+
+.rh-vc-hover-time {
+    position: absolute;
+    bottom: 16px;
+    left: 0;
+    transform: translateX(-50%);
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: rgba(8, 11, 18, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s ease;
+}
+
+.rh-vc-hover-time.is-shown {
+    opacity: 1;
+}
+
+/* Desktop single-row slim controls */
+.rh-vc-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+}
+
+.rh-vc-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex-shrink: 0;
+}
+
+.rh-vc-spacer {
+    flex: 1 1 8px;
+    min-width: 4px;
+}
+
+.rh-vc-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 24px;
+    min-width: 26px;
+    padding: 0 5px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: rgba(241, 245, 249, 0.9);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rh-vc-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+}
+
+.rh-vc-btn:focus-visible {
+    outline: 2px solid #93b4ff;
+    outline-offset: 1px;
+}
+
+.rh-vc-btn.is-active {
+    background: rgba(88, 124, 240, 0.36);
+    border-color: rgba(147, 180, 255, 0.55);
+    color: #fff;
+}
+
+.rh-vc-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+    flex-shrink: 0;
+}
+
+.rh-vc-btn-play {
+    min-width: 28px;
+    background: rgba(91, 130, 246, 0.28);
+    color: #fff;
+}
+
+.rh-vc-btn-play:hover {
+    background: rgba(91, 130, 246, 0.52);
+}
+
+.rh-vc-btn-seek {
+    padding: 0 5px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(219, 229, 247, 0.85);
+}
+
+.rh-vc-time {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(241, 245, 249, 0.85);
+    padding: 0 4px;
+    white-space: nowrap;
+}
+
+/* Direct flat speed pills — inline, zero overflow menu */
+.rh-vc-speeds {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 1px 2px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.rh-vc-speed-btn {
+    height: 20px;
+    min-width: 28px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: rgba(226, 232, 240, 0.8);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.rh-vc-speed-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+}
+
+.rh-vc-speed-btn.is-active {
+    background: #5274e8;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* Volume slider */
+.rh-vc-vol-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px 0 2px;
+}
+
+.rh-vc-vol-slider {
+    width: 60px;
+    height: 3px;
+    margin: 0;
+    accent-color: #7c9cf8;
+    cursor: pointer;
+}
+
+/* Compact desktop fallback if window is resized narrow */
+@media (max-width: 880px) and (min-width: 769px) {
+    .rh-vc-row {
+        flex-wrap: wrap;
+    }
+    .rh-vc-group {
+        flex-wrap: wrap;
+    }
+}
+
+/* Mobile touch-friendly layout (kept spacious & clear for fingers) */
+@media (max-width: 768px) {
+    .rh-vc-bar {
+        left: 6px;
+        right: 6px;
+        width: calc(100% - 12px);
+        padding: 8px 10px 9px;
+        border-radius: 12px;
+        background: rgba(12, 16, 26, 0.86);
+        border-color: rgba(255, 255, 255, 0.14);
+    }
+    #media-content.media-video-active {
+        --rh-vc-bottom: 58px;
+    }
+    #media-content.media-video-active.media-sequence-active {
+        --rh-vc-bottom: 88px;
+    }
+    .rh-vc-progress-wrap {
+        height: 18px;
+        margin-bottom: 6px;
+    }
+    .rh-vc-track {
+        height: 5px;
+    }
+    .rh-vc-thumb {
+        width: 13px;
+        height: 13px;
+        transform: translate(-50%, -50%) scale(0.85);
+    }
+    .rh-vc-row {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+    .rh-vc-group {
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+    .rh-vc-btn {
+        height: 30px;
+        min-width: 30px;
+        padding: 0 7px;
+        border-radius: 7px;
+        border-color: rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .rh-vc-btn-play {
+        min-width: 34px;
+        background: rgba(91, 130, 246, 0.34);
+        border-color: rgba(147, 180, 255, 0.45);
+    }
+    .rh-vc-speeds {
+        padding: 2px;
+        gap: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 8px;
+    }
+    .rh-vc-speed-btn {
+        height: 24px;
+        min-width: 28px;
+        padding: 0 4px;
+        border-radius: 6px;
+    }
+    .rh-vc-vol-slider {
+        width: 52px;
+        height: 4px;
+    }
+}
+
+/* Fit the complete control row inside a narrow portrait viewport. */
+@media (max-width: 520px) {
+    .rh-vc-group { width: 100%; }
+    .rh-vc-spacer { display: none; }
+    .rh-vc-time { margin-left: auto; }
+    .rh-vc-speeds { flex-basis: 100%; }
+    .rh-vc-speed-btn, .rh-vc-vol-wrap, .rh-vc-vol-slider { flex: 1; }
+}
+
+/* Keep the seek target easy to hit in both phone orientations. */
+@media (any-pointer: coarse) {
+    .rh-vc-progress-wrap {
+        min-height: 32px;
+        margin: -2px 0 0;
+    }
+    .grid-video-controls input[type="range"] {
+        min-height: 24px;
+    }
+    .rh-vc-vol-slider, .media-viewer .seq-progress-bar, .grid-viewer .seq-progress-bar {
+        min-height: 18px;
+    }
+}
+
+/* On short landscape screens the wrapped controls reach mid-screen. */
+@media (any-pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
+    .media-viewer:has(.rh-vc-bar) .media-nav {
+        top: 25%;
+    }
+}

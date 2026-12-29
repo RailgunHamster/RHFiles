@@ -53,6 +53,8 @@
     }
     function close() {
         if (!dialog?.open) return;
+        sequence?.pending?.abort();
+        dialog.classList.remove('is-navigating', 'is-navigation-error');
         dialog.close();
         image.removeAttribute('src');
         image.alt = '';
@@ -71,8 +73,36 @@
         dialog.classList.remove('is-error'); dialog.classList.add('is-loading');
         image.alt = title; image.src = url;
     }
-    function step(delta) {
-        if (!sequence || sequence.length < 2) return;
+    async function step(delta) {
+        if (!sequence) return;
+        if (sequence.next) {
+            const gallery = sequence;
+            if (gallery.pending) return;
+            const request = new AbortController();
+            gallery.pending = request;
+            dialog.classList.remove('is-navigation-error');
+            dialog.classList.add('is-navigating');
+            dialog.querySelector('.image-preview-status').textContent = '正在查找相邻图片…';
+            try {
+                const item = await gallery.next(delta, request.signal);
+                if (!request.signal.aborted && sequence === gallery && item?.url) {
+                    browseItem = item;
+                    show(item.url, item.title || '图片预览');
+                }
+            } catch (error) {
+                if (!request.signal.aborted && sequence === gallery) {
+                    dialog.classList.add('is-navigation-error');
+                    dialog.querySelector('.image-preview-status').textContent = '加载相邻图片失败，请重试';
+                }
+            } finally {
+                if (sequence === gallery) {
+                    gallery.pending = null;
+                    dialog.classList.remove('is-navigating');
+                }
+            }
+            return;
+        }
+        if (sequence.length < 2) return;
         sequence.index = (sequence.index + delta + sequence.length) % sequence.length;
         const item = sequence.itemAt(sequence.index);
         if (item?.url) {
@@ -88,7 +118,7 @@
         returnFocus = source.closest('button, a, [tabindex]') || document.activeElement;
         const title = source.alt || source.closest('[data-image-preview]')?.dataset.previewTitle
             || source.closest('.tc-item, .video-card, .screenshot-item')?.querySelector('strong, h3, .fname')?.textContent || '图片预览';
-        sequence = gallery?.length > 1 ? { ...gallery } : null;
+        sequence = gallery?.length > 1 || gallery?.next ? { ...gallery } : null;
         browseSource = source;
         browseItem = gallery?.itemAt(gallery.index) || null;
         lastWheel = -Infinity; ignoreClickUntil = 0;
