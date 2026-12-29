@@ -285,7 +285,9 @@
         if(!valid())return;
         const canvas=document.createElement('canvas');
         try{
-          const scale=Math.min(1,(opaque?1024:2048)/Math.max(record.w,record.h));
+          // The small translucent poster travels in one upload. A parked
+          // WebView must never have to complete a PNG encoder callback first.
+          const scale=Math.min(1,(opaque?1024:464)/Math.max(record.w,record.h));
           canvas.width=Math.max(1,Math.round(record.w*scale));
           canvas.height=Math.max(1,Math.round(record.h*scale));
           const ctx=canvas.getContext('2d',{alpha:!opaque});
@@ -303,27 +305,16 @@
             }else image.rhPageFailed=true;
             return;
           }
-          const encode=surface=>surface.toBlob(blob=>{
-            if(!valid())return;
-            if(!blob||blob.size>830000){
-              if(!blob||Math.max(surface.width,surface.height)<=384){image.rhPageFailed=true;return;}
-              const smaller=document.createElement('canvas');
-              smaller.width=Math.max(1,surface.width>>1);smaller.height=Math.max(1,surface.height>>1);
-              smaller.getContext('2d').drawImage(surface,0,0,smaller.width,smaller.height);
-              encode(smaller);
-              return;
-            }
-            const reader=new FileReader();
-            reader.onload=()=>{
-              if(!valid())return;
-              record.next={key:'photo:'+record.id+':fit',data:reader.result};
-              root.RHWorkspace?.invalidate();
-            };
-            reader.readAsDataURL(blob);
-          },'image/png');
-          encode(canvas);
+          const w=canvas.width,h=canvas.height;
+          const data=typeof Uint8Array.prototype.toBase64==='function'
+            ?'rgba8:'+w+'x'+h+','+new Uint8Array(ctx.getImageData(0,0,w,h).data.buffer).toBase64()
+            :canvas.toDataURL('image/png');
+          if(valid()&&data.length>16&&data.length<=1250000){
+            record.next={key:'photo:'+record.id+':fit',data};
+            root.RHWorkspace?.invalidate();
+          }else image.rhPageFailed=true;
         }catch{image.rhPageFailed=true;}
-        finally{if(opaque)canvas.width=canvas.height=0;}
+        finally{canvas.width=canvas.height=0;}
       };
       setTimeout(prepare,0);
     }
@@ -332,8 +323,10 @@
       bitmaps.set(backing.key,()=>backing.data);
       // The APK's 48 MiB LRU protects only keys referenced in the scene.
       // Zero opacity retains the two neighbors without drawing a pixel.
-      if(image.parentElement.dataset.relative!=='0')
+      if(image.parentElement.dataset.relative!=='0'){
+        record.tiles=null;
         draw.push({Photo:[box(0,0,1,1),backing.key,0,box(0,0,1,1),0]});
+      }
     }
     if(!next)return;
     bitmaps.set(next.key,()=>next.data);
@@ -348,7 +341,7 @@
         root.RHWorkspace?.invalidate();
       }}});
   }
-  function photo(draw,bitmaps,image,b,clip,style,opacity,ratio,initial) {
+  function photo(draw,bitmaps,image,b,clip,style,opacity,ratio,initial,prefetch) {
     if(!positive(b))return false;
     const page=image.tagName==='CANVAS';
     if(!page&&initial&&image.rhThumbSize&&(!image.complete||!image.naturalWidth)){
@@ -372,16 +365,15 @@
       draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
       return true;
     }
+    let poster=null;
     if(initial&&(record.backing||record.next)){
       const backing=record.backing||record.next;
       const moving=image.parentElement.dataset.relative!=='0'||Math.abs(image.parentElement.getBoundingClientRect().x-
         image.closest('.media-viewport').getBoundingClientRect().x)>.5;
       const opaque=image.dataset.localPage==='opaque';
-      // A translucent page cannot be drawn twice. Use its lossless fit
-      // texture alone at normal scale, then tile the enlarged original.
-      const fit=moving||!opaque&&(!matrix||Math.hypot(matrix.a,matrix.b)<=1);
-      if(opaque||fit)draw.push({Clip:clip},{Photo:[area,backing.key,turn,box(0,0,1,1),alpha]},'EndClip');
-      if(fit)return true;
+      if(opaque||moving)draw.push({Clip:clip},{Photo:[area,backing.key,turn,box(0,0,1,1),alpha]},'EndClip');
+      if(moving){record.tiles=null;return true;}
+      if(!opaque)poster=backing;
     }
     // Android's remote reader already returns an oriented, resized static bitmap.
     // Submit small ones with their first visible geometry. The native texture can
@@ -400,11 +392,11 @@
     const level=Math.max(0,Math.ceil(-Math.log2(desired)-.34));
     const width=Math.max(1,Math.ceil(w/2**level)),height=Math.max(1,Math.ceil(h/2**level));
     const source=oriented(box(0,0,width,height),(4-turn)%4,(clip.x-area.x)/area.w,(clip.y-area.y)/area.h,clip.w/area.w,clip.h/area.h);
-    const size=640;
+    const size=640,tiles=[];
     const add=(key,dest,uv,...params)=>{
       if(!positive(cut(clip,dest)))return;
       if(!bitmaps.has(key))bitmaps.set(key,()=>pixels(image,record,...params));
-      draw.push({Photo:[dest,key,turn,uv,alpha]});
+      tiles.push({Photo:[dest,key,turn,uv,alpha]});
     };
     draw.push({Clip:clip});
     for(let y=Math.max(0,Math.floor(source.y/size)*size);y<Math.min(source.y+source.h,height);y+=size){
@@ -415,13 +407,29 @@
         add('photo:'+record.id+':'+level+':'+x+':'+y,dest,box(left/tw,top/th,cw/tw,ch/th),width,height,x-left,y-top,tw,th);
       }
     }
-    draw.push('EndClip');
+    if(poster){
+      // Never blend a transparent image twice. Keep the complete poster
+      // visible until every tile of exactly this viewport is on the host.
+      const keys=tiles.map(t=>t.Photo[1]),token=keys.join('|');
+      if(record.tiles?.token!==token)record.tiles={token,missing:new Set(keys)};
+      const batch=record.tiles,waiting=batch.missing.size>0;
+      if(waiting){
+        for(const tile of tiles)tile.Photo[4]=0;
+        for(const key of batch.missing)prefetch.set(key,()=>{
+          if(record.tiles===batch&&batch.missing.delete(key)&&!batch.missing.size)
+            root.RHWorkspace?.invalidate();
+        });
+      }
+      draw.push({Photo:[area,poster.key,turn,box(0,0,1,1),waiting?alpha:0]});
+    }
+    draw.push(...tiles,'EndClip');
     return true;
   }
 
   function snapshot(view,phone=false){
     const draw=[],bitmaps=new Map(),screen=box(0,0,innerWidth,innerHeight);
     let initial=phone?[]:null;
+    const prefetch=new Map();
     const budget=phone?4400000:9600000;
     const ratio=Math.min(devicePixelRatio||1,Math.sqrt(budget/(screen.w*screen.h)));
     const fill=(b,r,bg,edge='')=>{if(positive(b)&&(bg||edge))draw.push({Box:[b,Math.max(0,Math.min(512,r||0)),bg,edge]})};
@@ -572,7 +580,7 @@
               if(!record.still)candidate={image:el,type,record,score};
             }
           }
-          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio,phone?initial:null)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
+          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio,phone?initial:null,prefetch)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
           return;
         }
         if(el.localName==='svg'){
@@ -691,14 +699,14 @@
     for(const layer of view.layers||[view])rootLayer(layer.node,layer.offset||{x:0,y:0},layer.region,layer.background);
     const model={phone,dark:view.dark!==false,active:0,panes:[{epoch:'document-'+view.kind,count:0,layout:'document'}],presentation:{kind:view.kind,draw}};
     chooseAnimation(candidate);
-    return {model,animated,bitmaps,regions,initial,video,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
+    return {model,animated,bitmaps,prefetch,regions,initial,video,animation:presentAnimation(),rows:()=>[],current:()=>false,activate:()=>{},
       image:key=>key.startsWith('glyph:')?glyphImage(key):bitmaps.get(key)?.()};
   }
   function overlay(base,view){
     const layer=snapshot(view,base.model.phone);
     const image=base.image;
     base.model.presentation={...layer.model.presentation,overlay:true};
-    return {...base,video:layer.video,animation:layer.animation,initial:layer.initial,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
+    return {...base,video:layer.video,animation:layer.animation,initial:layer.initial,prefetch:layer.prefetch,regions:layer.regions,animated:layer.animated,bitmaps:layer.bitmaps,
       image:key=>layer.bitmaps.has(key)?layer.image(key):image(key)};
   }
   function forget(image){sources.delete(image);}

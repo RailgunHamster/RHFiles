@@ -416,6 +416,9 @@
         const result=await invoke('workspace_frame',{frame});
         if(!shown)markStartup(false);
         for(const record of submitted)record.submitted=true;
+        if(snapshot.prefetch?.size)for(const entry of bitmaps){
+          if(entry.data)snapshot.prefetch.get(entry.key)?.();
+        }
         animation?.ack();
         lastDuration=Math.round((performance.now()-begin)*10)/10;
         tabDragUs=result.tabDragUs;
@@ -455,7 +458,9 @@
         if(!fileDrag)peek=null;
         else if(spaceHeld)showDragPage();
         pendingPages=scrolls.some(missing);
-        for(const key of result.images||[]){
+        const requestedImages=result.images||[];
+        const warm=needsModel&&snapshot.prefetch?.size?snapshot.prefetch.keys():[];
+        for(const key of [...requestedImages,...warm]){
           if(waiting.has(key)||queue.length>96||images.some(i=>i.key===key))continue;
           waiting.add(key);queue.push({key,snapshot,epoch:pageEpoch});
         }

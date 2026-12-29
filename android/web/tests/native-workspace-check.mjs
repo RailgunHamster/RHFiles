@@ -422,6 +422,36 @@ try{
   await until(()=>page.evaluate(keys=>fixtureGallery.some(d=>d.Text?.[3]==='local3.jpg')&&fixtureGallery.some(d=>d.Photo?.[4]>0&&keys.includes(d.Photo[1])),warm),'settled local page retains a preuploaded full backing');
   await child.locator('body').evaluate(()=>ui.closeSheet());
   await until(async()=>!(await state()).panels.includes('image-gallery'),'local photo restores folder');
+  // A covered WebView may not run canvas encoder callbacks at all. A local
+  // transparent page still needs a resident poster, then a full tile set.
+  await page.evaluate(()=>{
+    window.originalEncode=HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob=()=>{};
+  });
+  try{
+    await child.locator('body').evaluate(()=>{
+      const images=[1,2,3].map(i=>({kind:'image',name:'alpha'+i+'.png',path:'/storage/emulated/0/alpha'+i+'.png',size:100+i}));
+      return androidFeatures.media(images[1],images);
+    });
+    const ready=()=>child.locator('.gallery-track .gallery-page img').evaluateAll(nodes=>
+      nodes.length===3&&nodes.every(i=>i.rhPageReady));
+    const sharp=name=>page.evaluate(name=>{
+      const images=fixtureGallery.filter(d=>d.Photo?.[4]>0);
+      return fixtureGallery.some(d=>d.Text?.[3]===name)&&images.length>1&&
+        images.every(d=>fixtureUploads.has(d.Photo[1])&&!d.Photo[1].endsWith(':fit'))&&
+        fixtureGallery.filter(d=>d.Photo?.[4]===0&&d.Photo[1].endsWith(':fit')).length===3;
+    },name);
+    await until(ready,'transparent local neighbors upload without toBlob callbacks');
+    await until(()=>sharp('alpha2.png'),'transparent poster is replaced by a complete set of tiles');
+    await galleryTap('下一张');
+    await until(()=>sharp('alpha3.png'),'next alpha page settles without blending the poster twice');
+    await galleryTap('上一张');
+    await until(()=>sharp('alpha2.png'),'reverse alpha swipe restores full resolution');
+    await child.locator('body').evaluate(()=>ui.closeSheet());
+    await until(async()=>!(await state()).panels.includes('image-gallery'),'transparent gallery closes');
+  }finally{
+    await page.evaluate(()=>{HTMLCanvasElement.prototype.toBlob=window.originalEncode;delete window.originalEncode;});
+  }
   await child.locator('body').evaluate(()=>{
     const image={kind:'image',name:'sample.png',path:'remote://demo/sample.png',size:70};
     return androidFeatures.media(image,[image]);
