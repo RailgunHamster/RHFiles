@@ -356,12 +356,13 @@ const desktopWorkspaceBrowser = (() => {
         if(!(right?G.rpTabs:G.tabs).some(t=>t.id===id))return;
         if(a.kind==='middle')return closeTab(id,right);
         if(a.kind==='context')return showTabContextMenu(a.x,a.y,id,right);
+        if(a.kind==='detach')return detachWorkspaceTab(id,right,a.x,a.y);
         if(a.kind==='drop'){
           const [dest,which,target]=a.target.split(':');
           if(dest==='tab'&&Number(which)===i&&id!==Number(target)){
             const all=right?G.rpTabs:G.tabs;
             const after=all.findIndex(v=>v.id===id)<all.findIndex(v=>v.id===Number(target));
-            if(reorderTabsByDrop(all,id,Number(target),after)){renderTabs();saveTabState();}
+            if(reorderTabsByDrop(all,id,Number(target),after)){right?renderRightTabs():renderTabs();saveTabState();}
           }
           return;
         }

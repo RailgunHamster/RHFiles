@@ -11,6 +11,7 @@
 .tab.drag-over-before::before { left:-3px; }
 .tab.drag-over-after::before { right:-3px; }
 .tab.dragging { opacity:0.4; }
+.tab-drag-ghost { position:fixed; top:0; left:0; z-index:2147483646; pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; box-sizing:border-box; border-radius:8px; background:var(--card,var(--bg)); color:var(--text); border:1px solid var(--accent); box-shadow:0 4px 14px #0002; padding:7px 12px; font-size:12px; will-change:transform; }
 .tab-reordering .tab,.tab-reordering .tab-close { cursor:grabbing; }
 .tab.file-drag-hover { color:var(--text-1); background:color-mix(in srgb, var(--accent) 12%, var(--bg-card)); }
 .tab.file-drag-hover::after { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--accent); transform-origin:left center; animation:tab-file-drag-switch 480ms linear forwards; }

@@ -196,7 +196,7 @@ pub fn run() {
             if let Some(request) = shell_defaults::request(&args) {
                 if shell_defaults::new_window() {
                     let handle=app.clone();let path=request["path"].as_str().map(str::to_owned);
-                    tauri::async_runtime::spawn(async move {let _=window::open_new_window(handle,path).await;});
+                    tauri::async_runtime::spawn(async move {let _=window::open_new_window(handle,path,None).await;});
                 } else {let _=app.emit_to("main","shell-open-request",request);}
                 return;
             }

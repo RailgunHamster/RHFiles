@@ -162,6 +162,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (error) {
     reportStartupIssue('initial-folder', error);
   }
+  if (saved?.transferToken && typeof BroadcastChannel === 'function') {
+    const bus = new BroadcastChannel('rhfiles-tab-' + saved.transferToken);
+    const path = saved.tabs[0].path;
+    bus.postMessage({label:G.windowLabel,path,loaded:!!initialPathLoaded && getTab().path===path});
+    bus.close();
+  }
   if (!initialPathLoaded) {
     try {
       initialPathLoaded = await withTimeout(

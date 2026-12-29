@@ -338,28 +338,58 @@ pub async fn toggle_pip(app: tauri::AppHandle) -> Result<bool, String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabTransfer {
+    source: String,
+    token: String,
+    x: f64,
+    y: f64,
+    sort_f: String,
+    sort_asc: bool,
+    pinned: bool,
+}
+
 #[tauri::command]
 pub async fn open_new_window(
     app: tauri::AppHandle,
     initial_path: Option<String>,
+    transfer: Option<TabTransfer>,
 ) -> Result<String, String> {
+    use tauri::Manager;
+    let mut position = None;
+    if let Some(t) = &transfer {
+        if !t.x.is_finite() || !t.y.is_finite() || t.token.len() > 64 || initial_path.is_none() {
+            return Err("Invalid tab transfer".into());
+        }
+        let source = app.get_webview_window(&t.source).ok_or("Source window closed")?;
+        let origin = source.inner_position().map_err(|e| e.to_string())?;
+        let scale = source.scale_factor().map_err(|e| e.to_string())?;
+        let x = origin.x as f64 + (t.x - 72.) * scale;
+        let y = origin.y as f64 + (t.y - 20.) * scale;
+        position = Some(tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    }
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis();
+        .as_nanos();
     let label = format!("window-{}", id);
     {
         let conn = get_db()?;
         let state_json = initial_path
             .as_ref()
-            .map(|p| serde_json::json!({"initial_path": p}).to_string())
+            .map(|p| match &transfer {
+                Some(t) => serde_json::json!({"activeTab": 1, "transferToken":t.token,
+                    "tabs":[{"id":1,"path":p,"sortF":t.sort_f,"sortAsc":t.sort_asc,"pinned":t.pinned}]}),
+                None => serde_json::json!({"initial_path": p}),
+            }.to_string())
             .unwrap_or_default();
         conn.execute(
             "INSERT OR REPLACE INTO window_states (window_id, state_json, pos_x, pos_y, width, height, maximized, sort_order) VALUES (?1, ?2, 0, 0, 1200, 800, 0, 0)",
             rusqlite::params![label, state_json],
         ).map_err(|e| e.to_string())?;
     }
-    let _window =
+    let window =
         workspace_builder(tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into())))
             .disable_drag_drop_handler()
             // Tauri's native file-drop handler owns WebView2's drop target on
@@ -369,7 +399,16 @@ pub async fn open_new_window(
             .title("RHFiles")
             .inner_size(1200.0, 800.0)
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                if let Ok(conn) = get_db() {
+                    let _ = conn.execute("DELETE FROM window_states WHERE window_id = ?1", [&label]);
+                }
+                e.to_string()
+            })?;
+    if let Some(pos) = position {
+        let _ = window.set_position(pos);
+        let _ = ensure_window_visible(&window);
+    }
     Ok(label)
 }
 

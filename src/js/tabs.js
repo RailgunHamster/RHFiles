@@ -673,6 +673,50 @@ function _entriesChanged(oldE, newE) {
 }
 
 // --- reorder tabs within the window ---
+// Keep the source alive until the new WebView actually navigates to this path.
+// Creating a Tauri window alone does not mean its initial folder was readable.
+const tabTransfers = new WeakSet();
+async function detachWorkspaceTab(id, right, x, y) {
+  if (!invoke || typeof BroadcastChannel !== 'function') return false;
+  const list = () => right ? G.rpTabs : G.tabs;
+  const tab = list().find(item => item.id === id);
+  if (!tab?.path || tabTransfers.has(tab)) return false;
+  const path = tab.path, token = crypto.randomUUID();
+  const bus = new BroadcastChannel('rhfiles-tab-' + token);
+  tabTransfers.add(tab);
+  let timer;
+  try {
+    const ready = new Promise(resolve => {
+      bus.onmessage = event => resolve(event.data);
+      timer = setTimeout(() => resolve(null), 30000);
+    });
+    const label = await call('open_new_window', {initialPath:path, transfer:{
+      token, source:G.windowLabel, x, y, sortF:tab.sortF || 'name',
+      sortAsc:tab.sortAsc !== false, pinned:tab.pinned === true,
+    }});
+    if (!label) return false;
+    const ack = await ready;
+    if (ack?.label !== label || ack.path !== path || !ack.loaded ||
+        !list().includes(tab) || tab.path !== path || tab.id !== id) return false;
+    // Only the primary pane can navigate to the virtual Home page.
+    if (list().length === 1) addTab(right ? (G.homeDirPath || FS_ROOT) : "home://", right);
+    closeTab(id, right);
+    saveTabState();
+    return true;
+  } catch (error) {
+    if (typeof showNotice === 'function') showNotice(String(error));
+    return false;
+  } finally {
+    clearTimeout(timer);
+    bus.close();
+    tabTransfers.delete(tab);
+  }
+}
+
+function outsideTabWindow(x, y) {
+  return x < 0 || x >= innerWidth || y < 0 || y >= innerHeight;
+}
+
 let _tabReorder = null;
 let _suppressTabReorderClick = false;
 
@@ -697,15 +741,20 @@ function finishTabReorder(event) {
   const drag = _tabReorder;
   if (!drag) return;
   _tabReorder = null;
-  if (!drag.active) return;
+  if (!drag.active && (!event || Math.hypot(event.clientX-drag.startX, event.clientY-drag.startY) < 5)) return;
+  drag.ghost?.remove();
   const target = event ? tabReorderTarget(drag, event.clientX, event.clientY) : null;
   cancelAnimationFrame(drag.frame);
   updateTabReorderIndicator(drag, null);
   drag.source.classList.remove('dragging');
   drag.bar.classList.remove('tab-reordering');
   if (drag.source.hasPointerCapture(drag.pointerId)) drag.source.releasePointerCapture(drag.pointerId);
-  if (!target) return;
   const isRight = drag.source.dataset.pane === 'right';
+  if (event && outsideTabWindow(event.clientX,event.clientY)) {
+    void detachWorkspaceTab(Number(drag.source.dataset.tabId), isRight, event.clientX, event.clientY);
+    return;
+  }
+  if (!target) return;
   const tabs = isRight ? G.rpTabs : G.tabs;
   if (!reorderTabsByDrop(tabs, Number(drag.source.dataset.tabId), Number(target.tab.dataset.tabId), target.after)) return;
   if (isRight) renderRightTabs(); else renderTabs();
@@ -720,6 +769,9 @@ RHFilesUI.listen(window,'pointerdown', event => {
   const source = event.target.closest?.('.tab');
   const bar = source?.parentElement;
   if (bar?.id !== 'tab-bar' && bar?.id !== 'right-tab-bar') return;
+  if (event.isTrusted && event.pointerType === 'mouse') {
+    try { source.setPointerCapture(event.pointerId); } catch {}
+  }
   _tabReorder = {
     source, bar, pointerId:event.pointerId, startX:event.clientX, startY:event.clientY,
     active:false, frame:0, target:null,
@@ -738,8 +790,19 @@ RHFilesUI.listen(window,'pointermove', event => {
     if (Math.hypot(x - drag.startX, y - drag.startY) < 5) return;
     drag.active = true;
     _suppressTabReorderClick = true;
-    if (event.isTrusted) drag.source.setPointerCapture(event.pointerId);
+    if (event.isTrusted && !drag.source.hasPointerCapture(event.pointerId)) {
+      try { drag.source.setPointerCapture(event.pointerId); } catch {}
+    }
     hideTabPreview();
+    const bounds = drag.source.getBoundingClientRect();
+    drag.dx = drag.startX - bounds.left;
+    drag.dy = drag.startY - bounds.top;
+    drag.ghost = document.createElement('div');
+    drag.ghost.className = 'tab-drag-ghost';
+    drag.ghost.setAttribute('aria-hidden','true');
+    drag.ghost.textContent = drag.source.querySelector('.tab-label')?.textContent || drag.source.textContent;
+    drag.ghost.style.width = bounds.width + 'px';
+    document.body.append(drag.ghost);
     drag.source.classList.add('dragging');
     drag.bar.classList.add('tab-reordering');
   }
@@ -748,6 +811,7 @@ RHFilesUI.listen(window,'pointermove', event => {
   if (!drag.frame) {
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
+      drag.ghost.style.transform = 'translate3d('+(drag.x-drag.dx)+'px,'+(drag.y-drag.dy)+'px,0)';
       updateTabReorderIndicator(drag, tabReorderTarget(drag, drag.x, drag.y));
     });
   }

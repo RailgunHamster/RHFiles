@@ -133,6 +133,9 @@ impl Gpu {
         Ok(())
     }
     pub fn present(&mut self, painting: Painting) -> Result<(), String> {
+        self.present_frame(painting, false)
+    }
+    pub(crate) fn present_frame(&mut self, painting: Painting, tabbed: bool) -> Result<(), String> {
         let size = painting.size;
         self.check_extent(size)?;
         let s = self.surface.as_ref().ok_or("No presentation window")?;
@@ -140,6 +143,13 @@ impl Gpu {
             .config
             .as_mut()
             .ok_or("No presentation configuration")?;
+        // Remote Windows desktops can hold a FIFO frame for several refreshes.
+        // Select once on the file workspace's first presentation. Reconfiguring
+        // the swapchain on pointer down/up stalls the very first drag frame.
+        // Frames remain demand-driven. Other surfaces keep their normal policy.
+        if cfg.width == 0 && cfg!(windows) && tabbed {
+            cfg.present_mode = w::PresentMode::AutoNoVsync;
+        }
         if cfg.width != size[0] || cfg.height != size[1] {
             cfg.width = size[0];
             cfg.height = size[1];

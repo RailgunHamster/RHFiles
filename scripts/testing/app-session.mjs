@@ -18,7 +18,7 @@ export async function until(check,label,timeout=15000) {
   while(Date.now()<end){try{const value=await check();if(value)return value;}catch(e){last=e;}await sleep(100);}
   throw Error(`Timed out: ${label}${last?' — '+last.message:''}`);
 }
-export async function launchApp({emulateFocus=false,desktopId='e2e-isolated',profileDirectory=null,args=[],traceOutput=false,nativeDiagnostics=false}={}) {
+export async function launchApp({emulateFocus=false,desktopId='e2e-isolated',profileDirectory=null,args=[],traceOutput=false,nativeDiagnostics=false,documentTimeoutMs=60000}={}) {
   if(process.platform!=='win32')throw Error('Real RHFiles E2E requires Windows and WebView2');
   if(nativeDiagnostics&&process.env.RHFILES_NATIVE_PLAYER_QA!=='1')throw Error('Owned native diagnostics require the explicit QA opt-in');
   const nativeNonce=nativeDiagnostics?randomBytes(16).toString('hex'):null;
@@ -67,7 +67,7 @@ export async function launchApp({emulateFocus=false,desktopId='e2e-isolated',pro
       if(spawnError)throw spawnError;if(child.exitCode!==null)throw Error('Test app exited before startup');
       const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1000)});
       return (await response.json()).find(isLoadedMainTarget);
-    },'isolated main document loads (not the initial blank inspector target)',60000);
+    },'isolated main document loads (not the initial blank inspector target)',documentTimeoutMs);
     fs.writeFileSync(path.join(artifactDir,'startup-target.json'),JSON.stringify({type:target.type,title:target.title,url:target.url},null,2));
     socket=new WebSocket(target.webSocketDebuggerUrl);
     await Promise.race([once(socket,'open'),sleep(5000).then(()=>{throw Error('CDP connection timeout');})]);

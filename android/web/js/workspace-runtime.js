@@ -106,7 +106,7 @@
     let enabled=mode()==='native'&&!recovered, stopped=false, shown=false, blocked=false, inspection=false;
     let surface=null, sequence=0, revision=0, backend='', reason='', last=null, pending=null, running=false,panels=[];
     let dirty=true, needsHide=false, tick=false, requested=0, pendingPages=false, pageEpoch=0;
-    let events=[], images=[], pages=[], scrolls=[], hits=[], frames=0, lastDuration=0;
+    let events=[], images=[], pages=[], scrolls=[], hits=[], frames=0, lastDuration=0, tabDragUs;
     const waiting=new Set(),queue=[];
     let jobs=0;
     const input=document.createElement('div');
@@ -117,7 +117,7 @@
     input.style.cssText='position:fixed;inset:0;z-index:2147483646;touch-action:none;user-select:none;outline:none;overscroll-behavior:contain';
     document.body.appendChild(input);
     const listen=(node,name,handler,options)=>RHFilesUI.listen(node,name,handler,options,'workspace.'+name);
-    const state=()=>({mode:enabled?'native':'web',active:shown,backend,reason,revision,frames,scrolls,sequence,panels,surface,
+    const state=()=>({mode:enabled?'native':'web',active:shown,backend,reason,revision,frames,scrolls,sequence,panels,surface,tabDragUs,
       layout:last?.model.panes.map(p=>({layout:p.layout,count:p.count,selected:p.selected,home:p.home})),frameMs:lastDuration});
     function observe(node) {
       const observer=new MutationObserver(changes=>{
@@ -134,6 +134,7 @@
     // for a further RAF after every reply halves scroll throughput. Let input
     // and inertia reuse that callback, keeping only one frame in flight.
     let lastMotion=0,videoDirty=false,frameTimeout=0;
+    let capturedMouse=null,dragTimer=0,previousHoles;
     // A fresh video frame only updates a texture. Rebuilding the presentation,
     // file rows and document layout for every decoded frame causes input lag.
     function videoFrame(key){
@@ -144,7 +145,15 @@
     function schedule(){
       if(running||stopped)return;
       const motion=shown&&!blocked&&!document.hidden&&(events.length||tick);
-      if(motion && performance.now()-lastMotion>=8){
+      // Don't pay a second vsync after a native frame completes mid-drag.
+      // Keep at most one native submission in flight and one latest sample.
+      const remaining=8-(performance.now()-lastMotion);
+      const dragging=motion&&capturedMouse!==null&&events.at(-1)?.kind==='move';
+      if(dragging&&remaining>0){
+        if(!dragTimer)dragTimer=setTimeout(()=>{dragTimer=0;if(events.length)schedule()},Math.ceil(remaining));
+        return;
+      }
+      if(motion && (remaining<=0||events.at(-1)?.kind==='up'||events.at(-1)?.kind==='cancel')){
         if(requested===-1)return;
         if(requested)cancelAnimationFrame(requested);
         requested=-1;
@@ -172,6 +181,7 @@
       schedule();
     }
     async function hide(release=false){
+      capturedMouse=null;
       root.RHWorkspaceDocuments?.stopAnimation();
       videoDirty=false;
       input.hidden=true;
@@ -223,6 +233,7 @@
       }
     }
     async function flush(now) {
+      if(dragTimer){clearTimeout(dragTimer);dragTimer=0;}
       if(frameTimeout){clearTimeout(frameTimeout);frameTimeout=0;}
       requested=0;if(running||stopped)return;running=true;lastMotion=performance.now();
       let snapshot,inspectRequest;
@@ -307,6 +318,7 @@
         for(const record of submitted)record.submitted=true;
         animation?.ack();
         lastDuration=Math.round((performance.now()-begin)*10)/10;
+        tabDragUs=result.tabDragUs;
         if(!enabled||stopped||document.hidden||adapter.blocked()){
           inspectRequest?.resolve([]);blocked=true;
           await hide(!enabled||stopped||document.hidden);return
@@ -317,11 +329,15 @@
         // control tree in charge of focus, IME, gesture capture and commands.
         const regions=snapshot.regions;
         const overlay=!!presentation?.overlay;
-        input.hidden=!!presentation&&!overlay;
+        const hidden=!!presentation&&!overlay;
+        if(input.hidden!==hidden)input.hidden=hidden;
         // The browser routes only the covered part to the original controls.
         // Split siblings and the file list retain native gestures and selection.
         const holes=regions?.map(({x,y,w,h})=>[x+'px '+y+'px',(x+w)+'px '+y+'px',(x+w)+'px '+(y+h)+'px',x+'px '+(y+h)+'px',x+'px '+y+'px','0 0'].join(',')).join(',');
-        input.style.clipPath=holes?'polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,'+holes+')':'';
+        if(previousHoles!==holes){
+          input.style.clipPath=holes?'polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,'+holes+')':'';
+          previousHoles=holes;
+        }
         shown=true;
         if(snapshot.animated)dirty=true;
         reason='';frames=result.frame;backend=result.backend;revision=result.revision;scrolls=result.scrolls||[];
@@ -364,13 +380,35 @@
       e.stopPropagation();
       if(e.type==='pointerdown'){
         try{input.setPointerCapture(e.pointerId)}catch{}
+        if(e.pointerType==='mouse'&&e.button===0)capturedMouse=e.pointerId;
         input.focus({preventScroll:true});
       }
+      if((e.type==='pointerup'||e.type==='pointercancel')&&capturedMouse===e.pointerId)capturedMouse=null;
       if(adapter.pointer?.(e,send))return;
       send({kind:e.type.slice(7),pointer:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,time:e.timeStamp,
         touch:e.pointerType==='touch'||e.pointerType==='pen',ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey,alt:e.altKey});
     }
     for(const key of ['pointerdown','pointermove','pointerup','pointercancel','pointerleave'])listen(input,key,pointer,{passive:false});
+    // WebView2 can retarget an out-of-client release to the document even
+    // after setPointerCapture. Only continue the same primary mouse gesture.
+    // Normal events on the input layer are already handled above.
+    for(const type of ['pointermove','pointerup','pointercancel'])listen(root,type,e=>{
+      if(!shown||capturedMouse!==e.pointerId||e.target===input||e.pointerType!=='mouse')return;
+      if(type==='pointerup'&&e.button!==0)return;
+      if(type==='pointermove'&&!(e.buttons&1)){
+        capturedMouse=null;
+        send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
+        return;
+      }
+      if(type!=='pointercancel'&&e.clientX>=0&&e.clientY>=0&&e.clientX<innerWidth&&e.clientY<innerHeight)return;
+      pointer(e);
+    },{capture:true,passive:false});
+    listen(input,'lostpointercapture',e=>{
+      if(capturedMouse!==e.pointerId)return;
+      capturedMouse=null;
+      adapter.pointer?.({type:'pointercancel',pointerId:e.pointerId,pointerType:'mouse'},send);
+      send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
+    });
     for(const key of ['click','contextmenu','dblclick','auxclick'])listen(input,key,e=>{e.preventDefault();e.stopPropagation()});
     listen(input,'wheel',e=>{
       if(!shown||e.ctrlKey)return;
@@ -386,7 +424,7 @@
     },true);
     listen(root,'resize',invalidate);
     listen(root,'storage',e=>{if(e.key==='rhfiles.workspace.generation')invalidate();});
-    listen(root,'blur',()=>{if(shown)send({kind:'blur',time:performance.now()})});
+    listen(root,'blur',()=>{capturedMouse=null;if(shown)send({kind:'blur',time:performance.now()})});
     listen(root,'pagehide',()=>{markStartup(false);stopped=true;void hide(true)});
     listen(root,'pageshow',e=>{if(e.persisted){stopped=false;invalidate()}});
     listen(document,'visibilitychange',()=>{

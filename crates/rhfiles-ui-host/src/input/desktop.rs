@@ -173,6 +173,70 @@ impl Engine {
                 .is_some_and(|page| page.items.iter().any(|row| row.index == idx && row.folder))
     }
 
+    // The insertion marker and mouse-up use exactly the same visible targets.
+    // The close button is part of its parent tab for drops, never for presses.
+    pub(super) fn tab_destination(&self, c: &Capture, e: &Input) -> Option<(&str, Bounds, bool)> {
+        let tabs = &self.model.panes.get(c.pane)?.tabs;
+        let from = tabs.iter().position(|t| t.id == c.hit)?;
+        let hit = self.hit(e.x, e.y)?;
+        let to = tabs
+            .iter()
+            .position(|t| t.id == hit.id || (!t.aux.is_empty() && t.aux == hit.id))?;
+        if from == to || tabs[from].aux.is_empty() != tabs[to].aux.is_empty() {
+            return None;
+        }
+        let target = self.hits.iter().find(|h| h.id == tabs[to].id)?;
+        Some((&target.id, target.rect, from < to))
+    }
+
+    fn tab_feedback(&self, s: &mut Scene, c: &Capture, e: &Input) {
+        let Some(tab) = self
+            .model
+            .panes
+            .get(c.pane)
+            .and_then(|p| p.tabs.iter().find(|t| t.id == c.hit))
+        else {
+            return;
+        };
+        let Some(origin) = self.hits.iter().find(|h| h.id == c.hit).map(|h| h.rect) else {
+            return;
+        };
+        let outside = !self.screen.has(e.x, e.y);
+        let w = origin.w.min(320.).min(self.screen.w);
+        let h = origin.h.min(self.screen.h);
+        let x = (e.x - (c.start.x - origin.x).clamp(0., w)).clamp(0., (self.screen.w - w).max(0.));
+        // Keep the preview below the pointer, leaving the target and insertion
+        // line visible. Paint the line first so it can never cut through text.
+        let y = (e.y + h * 0.5 + 3.).clamp(0., (self.screen.h - h).max(0.));
+        let card = rect(x, y, w, h);
+        s.round(origin, 8., "marqueeFill", "accent");
+        if let Some((_, b, after)) = self.tab_destination(c, e) {
+            let x = if after { b.right() + 1. } else { b.x - 4. };
+            s.round(rect(x, b.y, 3., b.h), 1.5, "accent", "");
+        }
+        s.round(card.inner(1., 3., w, h), 8., "soft", "border");
+        s.round(card, 8., "card", "accent");
+        // Draw the grip and the tear-off indicator even on machines without symbol fonts.
+        if outside {
+            s.round(card.inner(6., h / 2. - 4., 11., 9.), 2., "card", "accent");
+            s.round(card.inner(10., h / 2. - 7., 11., 9.), 2., "card", "accent");
+        } else {
+            for dx in [10., 15.] {
+                for dy in [-6., -1., 4.] {
+                    s.round(card.inner(dx, h / 2. + dy, 2.5, 2.5), 1.25, "accent", "");
+                }
+            }
+        }
+        s.text(
+            card.inner(26., 0., (w - 34.).max(0.), h),
+            &tab.title,
+            12.,
+            "text",
+            rhfiles_ui_kit::TAB_PATH,
+            false,
+        );
+    }
+
     pub(crate) fn desktop_feedback(&self) -> Scene {
         let mut s = Scene::new();
         if self.model.phone {
@@ -186,6 +250,8 @@ impl Engine {
                     s.round(b.intersect(view), 2., "marqueeFill", "accent");
                     s.end_clip();
                 }
+            } else if c.dragging_tab() {
+                self.tab_feedback(&mut s, c, e);
             } else if c.dragging_files() {
                 let Some((title, icon)) = &c.drag_label else {
                     continue;

@@ -116,6 +116,7 @@ impl Session {
             let v = locked.as_mut().unwrap();
             let scale = frame.scale;
             let images = std::mem::take(&mut frame.images);
+            let begin = std::time::Instant::now();
             let mut output = v.engine.update(frame)?;
             v.painter.ingest(images);
             let paint = v
@@ -125,7 +126,16 @@ impl Session {
             if self.retired.load(Ordering::Acquire) {
                 return Err("Window was closed".into());
             }
-            v.gpu.present(paint)?;
+            let dragging = v.engine.dragging_tab();
+            let ready = std::time::Instant::now();
+            let tabbed = v.engine.model.panes.iter().any(|p| !p.tabs.is_empty());
+            v.gpu.present_frame(paint, tabbed)?;
+            if dragging {
+                output.tab_drag_us = Some([
+                    ready.duration_since(begin).as_micros() as u64,
+                    ready.elapsed().as_micros() as u64,
+                ]);
+            }
             let reposition = !v.shown || v.size != size;
             // The same file-viewer HWND switches between photos and video.
             // Raise photos immediately even if the old decoder is still retiring.

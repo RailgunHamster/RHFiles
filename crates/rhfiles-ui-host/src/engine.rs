@@ -81,6 +81,9 @@ pub struct Reply {
     pub hits: Option<Vec<Hit>>,
     pub wants_tick: bool,
     pub cursor: String,
+    /// Input and painting, then surface acquisition and presentation, in microseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_drag_us: Option<[u64; 2]>,
     pub backend: String,
     pub images: Vec<String>,
     pub panels: Vec<String>,
@@ -317,7 +320,11 @@ impl Engine {
             actions: std::mem::take(&mut self.actions),
             scrolls: self.scene.scrolls.clone(),
             hits: frame.inspect.then(|| self.hits.clone()),
-            cursor: cursor.into(),
+            cursor: if self.dragging_tab() {
+                "grabbing".into()
+            } else {
+                cursor.into()
+            },
             wants_tick: !self.velocity.is_empty()
                 || self.drawer_target.is_some()
                 || self.captures.values().any(|c| c.waiting()),
@@ -335,6 +342,9 @@ impl Engine {
                 .unwrap_or_else(|| self.scene.slots.iter().map(|s| s.kind.clone()).collect()),
             ..Default::default()
         })
+    }
+    pub(crate) fn dragging_tab(&self) -> bool {
+        self.captures.values().any(Capture::dragging_tab)
     }
     fn compose(&mut self, layout: &dyn Layout) -> Result<(), String> {
         let root = if self.model.presentation.as_ref().is_some_and(|p| !p.overlay) {

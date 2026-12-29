@@ -67,6 +67,9 @@ pub(crate) struct Capture {
     drag_label: Option<(String, String)>,
 }
 impl Capture {
+    pub(crate) fn dragging_tab(&self) -> bool {
+        self.mode == Mode::Drag && self.hit.starts_with("tab:") && !self.start.touch
+    }
     fn toolbar_press(&self) -> bool {
         !self.start.touch && self.start.button == 0 && self.hit.starts_with("toolbar:")
     }
@@ -335,6 +338,16 @@ impl Engine {
             }
         }
         let id = hit.map(|h| h.id).unwrap_or_default();
+        // A tab header may be outside the files viewport of an inactive split.
+        let pane = if id.starts_with("tab:") {
+            self.model
+                .panes
+                .iter()
+                .position(|p| p.tabs.iter().any(|t| t.id == id))
+                .unwrap_or(pane)
+        } else {
+            pane
+        };
         self.captures.insert(
             e.pointer,
             Capture {
@@ -495,6 +508,14 @@ impl Engine {
             {
                 self.action(&c.hit, "swipe", e, c.pane, String::new());
             }
+            Mode::Drag if c.hit.starts_with("tab:") && !self.model.phone && !e.touch => {
+                if !self.screen.has(e.x, e.y) {
+                    self.action(&c.hit, "detach", e, c.pane, String::new());
+                } else if let Some((target, _, _)) = self.tab_destination(&c, e) {
+                    let id = target.to_owned();
+                    self.action(&c.hit, "drop", e, c.pane, id);
+                }
+            }
             Mode::Drag if !over.is_empty() => {
                 self.action(&c.hit, "drop", e, c.pane, over.to_owned())
             }
@@ -530,7 +551,9 @@ impl Engine {
                     if !self.model.phone
                         && !e.touch
                         && c.mode == Mode::Pending
-                        && (c.hit.starts_with("file:") || c.hit.starts_with("blank:"))
+                        && (c.hit.starts_with("file:")
+                            || c.hit.starts_with("blank:")
+                            || c.hit.starts_with("tab:"))
                     {
                         self.moved(&mut c, &e);
                     }
@@ -579,6 +602,114 @@ impl Engine {
 mod tests {
     use super::*;
     use rhfiles_ui_kit::rect;
+
+    fn tab_host() -> Engine {
+        let mut host = Engine::default();
+        host.screen = rect(0., 0., 720., 500.);
+        host.model.panes.resize_with(2, Default::default);
+        for i in 0..3 {
+            let x = 10. + 120. * i as f32;
+            let id = format!("tab:1:{i}");
+            let aux = if i == 0 {
+                String::new()
+            } else {
+                format!("tabclose:1:{i}")
+            };
+            host.hits.push(Hit {
+                id: id.clone(),
+                rect: rect(x, 0., 116., 30.),
+            });
+            if !aux.is_empty() {
+                host.hits.push(Hit {
+                    id: aux.clone(),
+                    rect: rect(x + 95., 3., 20., 24.),
+                });
+            }
+            host.model.panes[1].tabs.push(rhfiles_ui_kit::Command {
+                id,
+                aux,
+                title: format!("目录{i}"),
+                ..Default::default()
+            });
+        }
+        host
+    }
+    fn mouse(kind: &str, x: f32, y: f32) -> Input {
+        Input {
+            kind: kind.into(),
+            x,
+            y,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn tab_drag_follows_mouse_without_rebuilding_layout_then_drops_over_close() {
+        use rhfiles_ui_kit::Paint;
+        let mut host = tab_host();
+        host.process(mouse("down", 140., 15.));
+        host.process(mouse("move", 143., 15.));
+        assert!(host.desktop_feedback().draw.is_empty());
+        for i in 0..1000 {
+            let x = 260. + (i % 100) as f32;
+            host.process(mouse("move", x, 15.));
+            let scene = host.desktop_feedback();
+            assert!(scene
+                .draw
+                .iter()
+                .any(|p| matches!(p,Paint::Box(b,_,fill,edge)
+                if fill=="card" && edge=="accent" && b.x==x-10. && b.y>30.)));
+            assert!(scene.draw.iter().any(|p| matches!(p,Paint::Box(b,_,fill,_)
+                if b.w == 3. && b.x == 367. && fill=="accent")));
+            assert!(!host.dirty && host.actions.is_empty());
+        }
+        host.process(mouse("up", 350., 15.));
+        assert!(host.desktop_feedback().draw.is_empty());
+        assert_eq!(host.actions.len(), 1);
+        let a = &host.actions[0];
+        assert_eq!(
+            (a.kind.as_str(), a.pane, a.target.as_str()),
+            ("drop", 1, "tab:1:2")
+        );
+    }
+    #[test]
+    fn tab_drag_detaches_only_on_release_outside_even_if_moves_were_coalesced() {
+        for (x, y) in [(-20., 15.), (721., 15.), (235., -1.), (0., 501.)] {
+            let mut host = tab_host();
+            host.process(mouse("down", 140., 15.));
+            host.process(mouse("up", x, y));
+            host.process(mouse("up", x, y));
+            assert_eq!(host.actions.len(), 1);
+            let a = &host.actions[0];
+            assert_eq!(
+                (a.kind.as_str(), a.id.as_str(), a.x, a.y),
+                ("detach", "tab:1:1", x, y)
+            );
+        }
+    }
+    #[test]
+    fn tab_drag_cancel_return_inside_and_pinned_boundary_never_move_tabs() {
+        for end in ["cancel", "blur", "Escape", "blank", "pinned"] {
+            let mut host = tab_host();
+            host.process(mouse("down", 140., 15.));
+            host.process(mouse("move", -80., 15.));
+            assert!(!host.desktop_feedback().draw.is_empty());
+            match end {
+                "blank" => host.process(mouse("up", 200., 140.)),
+                "pinned" => host.process(mouse("up", 30., 15.)),
+                "Escape" => host.process(Input {
+                    kind: "key".into(),
+                    key: "Escape".into(),
+                    ..Default::default()
+                }),
+                _ => host.process(mouse(end, 0., 0.)),
+            }
+            host.process(mouse("up", -90., 15.));
+            assert!(
+                host.actions.is_empty() && host.desktop_feedback().draw.is_empty(),
+                "{end}"
+            );
+        }
+    }
 
     fn list() -> Engine {
         let mut engine = Engine::default();
