@@ -91,7 +91,7 @@ fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str, result: bool) {
         12.5,
         main,
         -1,
-        row.folder,
+        false,
     );
     if result {
         s.text(
@@ -190,7 +190,7 @@ fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool
         if phone { 13. } else { 12.5 },
         main,
         0,
-        row.folder,
+        phone && row.folder,
     );
     if card {
         let meta = if row.detail.is_empty() {
@@ -500,6 +500,27 @@ mod tests {
                 .iter()
                 .any(|op| matches!(op,Paint::Hit(_,id,_) if id=="file:0:99999")));
             assert!(s.draw.len() < 500);
+        }
+    }
+    #[test]
+    fn desktop_folder_names_keep_regular_weight_and_folder_colour() {
+        for mode in ["details", "thumbnails", "cards"] {
+            let mut r = request(mode, 2);
+            for (index, name) in ["工作流", "示例.txt"].iter().enumerate() {
+                r.items.push(Row {
+                    index,
+                    name: name.to_string(),
+                    folder: index == 0,
+                    selected: index == 0,
+                    ..Default::default()
+                });
+            }
+            let scene = layout(&r);
+            scene.validate().unwrap();
+            for (name, colour) in [("工作流", "text"), ("示例.txt", "sub")] {
+                assert!(scene.draw.iter().any(|op| matches!(op, Paint::Text(_, size, ink, label, _, false)
+                    if label == name && ink == colour && *size == 12.5)), "{mode}: {name}");
+            }
         }
     }
     #[test]
