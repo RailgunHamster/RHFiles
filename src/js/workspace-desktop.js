@@ -18,6 +18,34 @@
   const shown = selector => Array.from(document.querySelectorAll(selector)).some(visible);
   let currentPanes=[], submenu=null, imageToken=0, previousImage='', menuOpen=false;
   const nativeMenu = () => Array.from(document.querySelectorAll('.context-menu')).filter(visible).pop();
+  const liveWebControls = /^Win/.test(navigator.platform);
+  const htmlPreview = () => liveWebControls && G.previewOn && G.inspectorTab==='preview' &&
+    shown('#preview-content .preview-html-frame');
+  function webRect(node,clip){
+    const b=node.getBoundingClientRect();
+    const x=Math.max(0,b.left,clip?.x??0), y=Math.max(0,b.top,clip?.y??0);
+    const w=Math.min(innerWidth,b.right,clip?clip.x+clip.w:Infinity)-x;
+    const h=Math.min(innerHeight,b.bottom,clip?clip.y+clip.h:Infinity)-y;
+    return w>0&&h>0?{x,y,w,h}:null;
+  }
+  // Even-odd input clipping would block the intersection on narrow windows.
+  // Every open menu lies on top of its ancestors, so carve it out of them.
+  function menuInputRegions(panels){
+    const areas=[];
+    for(const p of panels){
+      for(let i=areas.length-1;i>=0;i--){
+        const b=areas[i],left=Math.max(b.x,p.x),right=Math.min(b.x+b.w,p.x+p.w);
+        const top=Math.max(b.y,p.y),bottom=Math.min(b.y+b.h,p.y+p.h);
+        if(left>=right||top>=bottom)continue;
+        areas.splice(i,1,...[
+          {...b,h:top-b.y},{...b,y:bottom,h:b.y+b.h-bottom},
+          {x:b.x,y:top,w:left-b.x,h:bottom-top},{x:right,y:top,w:b.x+b.w-right,h:bottom-top}
+        ].filter(r=>r.w>0&&r.h>0));
+      }
+      areas.push(p);
+    }
+    return areas;
+  }
   function previewLayer(){
     if(!G.previewOn)return '';
     if(G.inspectorTab==='disk')return 'disk-usage';
@@ -141,7 +169,7 @@
     if (shown('.overlay:not(#settings-dialog),dialog[open],[aria-modal=true]:not(.settings-dialog-box),#media-waterfall-overlay,.modal-overlay,.quick-preview,#address-suggest,#right-address-suggest')) return 'dialog';
     if (visible($('settings-dialog'))) return preferences.open()||settingsSheet()?'':'settings-editor';
     if (shown('.file-transfer-panel')) return 'transfers';
-    if (G.previewOn && !previewLayer() && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
+    if (G.previewOn && !htmlPreview() && !previewLayer() && (G.inspectorTab !== 'preview' || document.body.classList.contains('preview-fullscreen-active') ||
       shown('#preview-content :is(iframe,video,audio,canvas,object,.json-preview,.html-preview,.pdf-preview)'))) return 'document';
     if (shown('.rename-input,.inline-rename,.renaming,.tab-rename-input')) return 'rename';
     const menu=nativeMenu();
@@ -152,6 +180,21 @@
     const menu=nativeMenu();
     if(!menu){submenu=null;menuOpen=false;return null;}
     menuOpen=true;
+    if(liveWebControls){
+      const items=[],itemRects=[],menuRects=[];
+      for(const panel of [menu,...menu.querySelectorAll('.ctx-submenu')]){
+        const clip=webRect(panel);
+        if(!clip)continue;
+        menuRects.push(clip);
+        for(const el of panel.querySelectorAll(':scope > .ctx-item')){
+          const rect=webRect(el,clip);
+          if(!rect)continue;
+          itemRects.push(rect);
+          items.push({id:bind('menu:'+items.length,el),disabled:el.matches('.disabled')});
+        }
+      }
+      return {kind:'web-menu',items,itemRects,menuRects};
+    }
     if(!menu.contains(submenu))submenu=null;
     const node=submenu||menu, items=[], rect=menu.getBoundingClientRect();
     if(submenu)items.push({id:'menu-parent',title:trim(submenu.parentNode.querySelector('.ctx-label')?.textContent),icon:'back'});
@@ -288,7 +331,8 @@
         }
         if(a.id.startsWith('menu:')){
           const child=element.querySelector(':scope > .ctx-submenu');
-          if(child){submenu=child;return;}
+          if(child&&!liveWebControls){submenu=child;return;}
+          if(liveWebControls){if(element.isConnected)element.click();return;}
         }
         return browser.displayChoice(element,a);
       }
@@ -333,12 +377,19 @@
   }
   let mousePointer=null;
   function pointer(e){
+    if(liveWebControls&&e.type==='pointerdown'&&e.button===2&&nativeMenu()){
+      // The next frame must resolve against the list, not the previous
+      // dismiss layer, even when pressing another row without moving first.
+      removeContextMenu();
+      RHWorkspace.invalidate();
+    }
     navigation.pointer(e);
     if(e.pointerType==='mouse'&&e.type==='pointerdown'&&e.button===0)mousePointer=e.pointerId;
     if((e.type==='pointerup'||e.type==='pointercancel')&&mousePointer===e.pointerId)mousePointer=null;
     return false;
   }
   function key(e,send){
+    if(liveWebControls&&nativeMenu())return false; // shared menu controller owns the keys
     if(query.helpOpen()&&e.key==='Escape'){hideSearchHelp();return true;}
     if(query.focused())return false;
     if(settingsSheet()||dialogStack().length||nameEditor()||addressInput()||browser.filterInput()||e.target?.closest?.('#preview-pane'))return false;
@@ -370,6 +421,16 @@
       const sheet=settingsSheet();
       const base=snapshot(scrolls);
       navigation.layout(base.model);
+      const menu=base.model.overlay?.kind==='web-menu'?nativeMenu():null;
+      const html=htmlPreview()&&!modals.length&&!sheet&&!editor&&!doc&&!preferences.open();
+      if(menu&&!modals.length&&!editor){
+        // Only route pointer input to the open menus. A click anywhere else
+        // dismisses them, including over a live, sandboxed preview.
+        base.regions=menuInputRegions(base.model.overlay.menuRects);
+        const pane=html&&webRect($('preview-pane'));
+        if(pane)base.model.webRegions=[pane];
+        return base;
+      }
       if(base.model.overlay&&!modals.length&&!editor)return base;
       if(modals.length||editor)base.model.overlay=null;
       const layers=[];
@@ -379,6 +440,15 @@
       };
       const kind=base.model.preview&&previewLayer();
       if(kind)add($('preview-pane'),'card');
+      if(html){
+        const rect=webRect($('preview-pane'));
+        if(rect){
+          base.model.webRegions=[rect];
+          // Let the overlay builder union this input area with any search
+          // popover or editor; the iframe stays in its original WebView.
+          base.regions=[rect];
+        }
+      }
       const searchLayer=query.layers(add,scrolls);
       if(filter)add(filter,'card');
       if(address){
@@ -393,7 +463,10 @@
       if(editor&&alignEditor(editor,scrolls))add(editor,'card');
       for(const modal of modals)add(modal,modal.classList.contains('recycle-details')?'#08162b52':'#00000000');
       const panel=modals.length?'file-dialog':headerLayer?headerLayer:address?'address-editor':filter?'recycle-filter':editor?'rename-editor':sheet?.kind||searchLayer||(visible(tasks)?'operation-center':kind);
-      if(layers.length)return root.RHWorkspaceDocuments.overlay(base,{kind:panel,layers});
+      if(layers.length){
+        if(html&&base.regions)layers.unshift({node:$('preview-pane'),region:base.regions[0],background:'card'});
+        return root.RHWorkspaceDocuments.overlay(base,{kind:panel,layers});
+      }
       return base;
     },present,suspend,pointer,key,install(api){
       navigation.install();

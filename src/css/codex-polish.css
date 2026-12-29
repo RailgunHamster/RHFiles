@@ -1092,6 +1092,14 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
 .context-menu,
 .ctx-submenu {
   backdrop-filter: none;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(220px, calc(100vw - 8px));
+  max-width: min(400px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--bg-raised);
 }
 
 .ctx-item {
@@ -1101,7 +1109,8 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   transition: background .1s ease, color .1s ease;
 }
 
-.ctx-item:hover,
+.ctx-item.ctx-current:not(.disabled),
+.ctx-item.ctx-open,
 .quick-search-item:hover,
 .quick-search-item.active,
 .bc-dropdown-item:hover {

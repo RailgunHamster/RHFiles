@@ -300,7 +300,11 @@
         if(blocked){blocked=false;dirty=true;pages=[];last=null}
         // Deliver queued input against the frame the user actually saw. The
         // adapter rejects stale targets. Refresh on the following frame.
-        const needsModel=!last||(dirty&&!events.length);
+        // A second right press explicitly dismisses the Windows WebView menu
+        // on pointerdown. Resolve that press on the newly exposed list. Other
+        // inputs (including a left dismissal) still belong to the old layer.
+        const retarget=last?.model.overlay?.kind==='web-menu'&&events.some(e=>e.kind==='down'&&e.button===2);
+        const needsModel=!last||(dirty&&(!events.length||retarget));
         if(needsModel)dirty=false;
         if(needsModel){
           snapshot=adapter.snapshot(scrolls);

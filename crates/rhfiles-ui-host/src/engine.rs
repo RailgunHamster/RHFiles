@@ -424,6 +424,35 @@ impl Engine {
             };
             request.offset = *self.offsets.get(&key).unwrap_or(&0.);
             request.slot = slot;
+            // WebView owns the actual cascading menu. Keep native dismissal and
+            // inspection in the same coordinate system without painting a copy.
+            #[cfg(windows)]
+            if request.slot.kind == "overlay" {
+                if let Some(p) = request
+                    .model
+                    .overlay
+                    .as_ref()
+                    .filter(|p| p.kind == "web-menu")
+                {
+                    next.hit(self.screen, "dismiss", -1.);
+                    for area in &p.menu_rects {
+                        // WebView shadows stop at the HWND clip. Paint the soft
+                        // edge on the native background, outside the live panel.
+                        for (pad, ink) in [(9., "#07193206"), (5., "#0719320a"), (2., "#07193212")]
+                        {
+                            let mut edge = area.pad(-pad);
+                            edge.y += 2.;
+                            next.round(edge, 11. + pad, ink, "");
+                        }
+                    }
+                    for (item, area) in p.items.iter().zip(&p.item_rects) {
+                        if !item.disabled {
+                            next.hit(*area, &item.id, 0.);
+                        }
+                    }
+                    continue;
+                }
+            }
             if request.slot.kind == "files" {
                 if let Some(page) = &self.pages[i] {
                     request.items = page.items.clone();

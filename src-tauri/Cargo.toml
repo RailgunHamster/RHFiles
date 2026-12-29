@@ -1,6 +1,6 @@
 [package]
 name = "rhfiles-tauri"
-version = "0.1.178"
+version = "0.1.179"
 edition = "2024"
 license = "Apache-2.0"
 

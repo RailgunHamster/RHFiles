@@ -437,7 +437,7 @@ const desktopWorkspaceBrowser = (() => {
       }
       if(what==='blank'){
         if(a.kind!=='drop')select([],null,null);
-        if(a.kind==='context')showContextMenu(a.x,a.y,right);
+        if(a.kind==='context')showBlankListContextMenu(a.x,a.y,right);
         return;
       }
       if(what==='file'||what==='selection'){

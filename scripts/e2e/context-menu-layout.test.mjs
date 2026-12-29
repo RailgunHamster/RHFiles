@@ -22,10 +22,10 @@ test('PDF submenu remains reachable in a short viewport with a scrolling file me
   const app=await launchApp({emulateFocus:true});t.after(()=>app.close());
   try {
     const input=path.join(app.directory,'menu.md');fs.writeFileSync(input,'# Menu test');
-    await app.send('Emulation.setDeviceMetricsOverride',{width:900,height:600,deviceScaleFactor:1,mobile:false});
+    await app.send('Emulation.setDeviceMetricsOverride',{width:900,height:440,deviceScaleFactor:1,mobile:false});
     await app.evaluate(`navigateAddressInput(${JSON.stringify(input)},false)`);
     await app.evaluate(`(()=>{window.__menuTrace=[];const original=removeContextMenu;removeContextMenu=function(){__menuTrace.push(new Error('menu close').stack);return original()};})()`);
-    await app.evaluate('showContextMenu(120,120,false)');
+    await app.evaluate('showContextMenu(120,120,false);contextMenu.scrollTop=58;true');
     await app.hover('.context-menu > .ctx-item:has(> .ctx-item-main > .ctx-icon-document)');
     assert.equal(await app.evaluate("(()=>{const menu=document.querySelector('.context-menu');return menu.scrollHeight>menu.clientHeight&&getComputedStyle(menu).overflowY==='auto'})()"),true,'fixture must exercise a real scrolling menu');
     await app.screenshot('context-menu-short-viewport-submenu');

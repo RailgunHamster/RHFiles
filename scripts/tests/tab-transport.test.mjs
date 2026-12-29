@@ -6,7 +6,7 @@ import {webcrypto} from 'node:crypto';
 
 // Drive the shipped transport with a controlled clock. A slow native reply
 // must neither queue hundreds of obsolete positions nor swallow the release.
-function transport(){
+function transport(snapshot=()=>({model:{panes:[]}})){
   const events=new Map(),requests=[],timers=new Map(),frames=new Map();
   let now=10,seq=0;
   const input={style:{},focus(){},setAttribute(){},setPointerCapture(){}};
@@ -24,7 +24,7 @@ function transport(){
     clearTimeout:id=>timers.delete(id),requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},
     cancelAnimationFrame:id=>frames.delete(id)};
   runInNewContext(readFileSync(new URL('../../src/js/workspace-runtime.js',import.meta.url),'utf8'),env);
-  const api=win.RHWorkspaceRuntime.create({blocked:()=>false,snapshot:()=>({model:{panes:[]}})});
+  const api=win.RHWorkspaceRuntime.create({blocked:()=>false,snapshot});
   function dispatch(type,x,pointerId=1){
     const e={type,clientX:x,clientY:10,pointerId,pointerType:'mouse',button:0,buttons:type==='pointerup'?0:1,
       timeStamp:now,target:x<0?env.document:input,stopPropagation(){}};
@@ -73,4 +73,22 @@ test('captured mouse: backlog collapses to the latest sample and releases outsid
   assert.deepEqual(Array.from(q.requests[3].frame.events,e=>[e.kind,e.x]),[['move',-31],['up',-50]]);
   assert.equal(q.frames.size,0);
   q.requests[3].reply();
+});
+
+test('only a second right press refreshes a dismissed Windows menu before hit testing',async()=>{
+  for(const button of [0,2]){
+    let overlay={kind:'web-menu'};
+    const q=transport(()=>({model:{panes:[],overlay}}));
+    await q.start();
+    overlay=null;
+    q.api.invalidate();
+    for(const kind of ['down','up'])q.api.send({kind,pointer:1,x:12,y:22,button});
+    await q.advance(0);
+    await q.advance(1);
+    const {frame,reply}=q.requests[1];
+    assert.deepEqual(Array.from(frame.events,e=>e.kind),['down','up']);
+    if(button===2)assert.equal(frame.model.overlay,null);
+    else assert.equal(frame.model,undefined,'left click must only dismiss the existing menu');
+    reply();
+  }
 });

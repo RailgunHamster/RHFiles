@@ -1716,40 +1716,117 @@ function contextMenuLabelMarkup(item) {
   return `<span class="ctx-item-main">${contextMenuIconMarkup(item.icon)}<span class="ctx-label">${esc(item.label)}</span></span>`;
 }
 
-/// Clamp context menu position so it never overflows the viewport.
-/// Falls back to scroll if the menu is larger than the viewport.
-function clampMenuPosition(menu, anchorX, anchorY, { minVisible = 40 } = {}) {
-  const rect = menu.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  // Horizontal: prefer right of anchor, flip left if overflow
-  if (rect.right > vw) {
-    const flippedLeft = anchorX - rect.width;
-    if (flippedLeft >= 0) {
-      menu.style.left = flippedLeft + "px";
-    } else {
-      // Not enough room either side — clamp to left edge + limit width
-      menu.style.left = "0px";
-      menu.style.maxWidth = (vw - 4) + "px";
-    }
+// Keep one chain of active rows. Fixed submenus are positioned against the
+// panel edge, never against the pointer or an off-screen part of a scrolled row.
+function clampMenuPosition(menu, x, y) {
+  if (!menu.isConnected) return;
+  menu._anchor = {x, y};
+  const place = (p, length, limit) => Math.max(4, Math.min(limit - length - 4,
+    p + length <= limit - 4 ? p : p >= length + 4 ? p - length : limit - length - 4));
+  menu.style.left = place(x, menu.offsetWidth, innerWidth) + 'px';
+  menu.style.top = place(y, menu.offsetHeight, innerHeight) + 'px';
+  positionContextChildren(menu);
+}
+function positionContextChildren(panel) {
+  const row = panel.querySelector(':scope > .ctx-open');
+  if (!row) return;
+  const sub = row.querySelector(':scope > .ctx-submenu');
+  const box = panel.getBoundingClientRect(), r = row.getBoundingClientRect();
+  if (r.bottom <= box.top || r.top >= box.bottom) return closeContextBranch(row);
+  const right = innerWidth - 4 - box.right, left = box.left - 4;
+  const flip = right < sub.offsetWidth && left > right;
+  const x = flip ? box.left - sub.offsetWidth : box.right;
+  sub.style.left = Math.max(4, Math.min(x, innerWidth - 4 - sub.offsetWidth)) + 'px';
+  sub.style.top = Math.max(4, Math.min(r.top - sub.clientTop - parseFloat(getComputedStyle(sub).paddingTop),
+    innerHeight - sub.offsetHeight - 4)) + 'px';
+  row.classList.toggle('ctx-flip', flip);
+  positionContextChildren(sub);
+}
+function closeContextBranch(row) {
+  row.classList.remove('ctx-open','ctx-flip');
+  row.setAttribute('aria-expanded','false');
+  for (const el of row.querySelectorAll('.ctx-current,.ctx-open')) {
+    if (el.classList.contains('ctx-open')) el.setAttribute('aria-expanded','false');
+    el.classList.remove('ctx-current','ctx-open','ctx-flip');
   }
-
-  // Vertical: prefer below anchor, flip above if overflow
-  if (rect.bottom > vh) {
-    const flippedTop = anchorY - rect.height;
-    if (flippedTop >= 0) {
-      menu.style.top = flippedTop + "px";
-    } else {
-      // Not enough room either side — clamp near top + limit height
-      menu.style.top = minVisible + "px";
-      const availH = vh - minVisible - 8;
-      if (rect.height > availH) {
-        menu.style.maxHeight = availH + "px";
-        menu.style.overflowY = "auto";
-      }
-    }
+}
+function chooseContextRow(row, expand, keyboard=false) {
+  const panel = row.parentElement, menu = row.closest('.context-menu');
+  if (!menu || !panel || row.matches('.disabled')) return;
+  clearTimeout(menu._switch);
+  const prev = panel.querySelector(':scope > .ctx-current');
+  if (prev && prev !== row) {
+    if (prev.matches('.ctx-open')) closeContextBranch(prev);
+    prev.classList.remove('ctx-current');
   }
+  row.classList.add('ctx-current');
+  if (keyboard) {
+    const b = panel.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (r.top < b.top + 5) panel.scrollTop -= b.top + 5 - r.top;
+    else if (r.bottom > b.bottom - 5) panel.scrollTop += r.bottom - b.bottom + 5;
+  }
+  const sub = row.querySelector(':scope > .ctx-submenu');
+  if (expand && sub) {
+    // A transform establishes a new containing block for position:fixed.
+    for (const a of menu.getAnimations()) {
+      if (a.effect?.getKeyframes().some(k=>k.transform) && a.playState==='running') a.finish();
+    }
+    if (!row.classList.contains('ctx-open')) {
+      row.classList.add('ctx-open');
+      row.setAttribute('aria-expanded','true');
+      sub.scrollTop = 0;
+    }
+    positionContextChildren(panel);
+    const first = sub.querySelector(':scope > .ctx-item:not(.disabled)');
+    if (keyboard && first) chooseContextRow(first,false,true);
+  }
+  window.RHWorkspace?.invalidate();
+}
+function contextHover(e) {
+  const menu = e.currentTarget, row = e.target.closest('.ctx-item');
+  clearTimeout(menu._switch);
+  if (!row || row.matches('.disabled') || row.matches('.ctx-open') ||
+      row.matches('.ctx-current') && !row.querySelector(':scope > .ctx-submenu')) return;
+  const panel = row.parentElement;
+  // Allow diagonal motion into the open child across a neighbouring row.
+  if (panel.querySelector(':scope > .ctx-open')) {
+    menu._switch = setTimeout(()=>{
+      if (menu.isConnected && row.matches(':hover')) chooseContextRow(row,true);
+    }, 190);
+  } else chooseContextRow(row,true);
+}
+function contextKey(e) {
+  const menu = contextMenu;
+  if (!menu?.isConnected || !menu.querySelector('.ctx-item')) return;
+  let panel = menu, owner;
+  while ((owner=panel.querySelector(':scope > .ctx-open'))) panel=owner.querySelector(':scope > .ctx-submenu');
+  const rows = Array.from(panel.querySelectorAll(':scope > .ctx-item:not(.disabled):not([hidden])'));
+  const current = panel.querySelector(':scope > .ctx-current');
+  const i = rows.indexOf(current), n = rows.length;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  clearTimeout(menu._switch);
+  if (e.key==='Escape' || e.key==='ArrowLeft') {
+    if (panel!==menu) closeContextBranch(panel.parentElement);
+    else if (e.key==='Escape') removeContextMenu();
+  } else if (e.key==='Tab') removeContextMenu();
+  else if (n && ['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+    const index = {Home:0, End:n-1, ArrowDown:(i+1)%n, ArrowUp:i<=0?n-1:i-1}[e.key];
+    chooseContextRow(rows[index],false,true);
+  } else if (e.key==='ArrowRight') {
+    if (current || rows[0]) chooseContextRow(current || rows[0],true,true);
+  } else if (e.key==='Delete' || e.key==='F2' || e.key==='Enter' && e.altKey) {
+    const shortcut = e.key==='Delete' ? (e.shiftKey?'Shift+Del':'Del') : e.key==='F2'?'F2':'Alt+Enter';
+    if (panel===menu) rows.find(row=>row.querySelector(':scope > .ctx-shortcut')?.textContent===shortcut)?.click();
+  } else if (e.key==='Enter' || e.key===' ') {
+    const target = current || (panel===menu ? rows.find(r=>r.querySelector(':scope > .ctx-shortcut')?.textContent==='Enter') : rows[0]);
+    if (target?.querySelector(':scope > .ctx-submenu')) chooseContextRow(target,true,true);
+    else target?.click();
+  }
+}
+function resizeContextMenu() {
+  const p = contextMenu?._anchor;
+  if (p) clampMenuPosition(contextMenu,p.x,p.y);
 }
 
 function renderMenuItems(parent, items, x, y) {
@@ -1771,29 +1848,28 @@ function renderMenuItems(parent, items, x, y) {
       lastWasSep = false;
       const mi = document.createElement("div");
       mi.className = "ctx-item" + (item.disabled ? " disabled" : "");
+      mi.setAttribute("role","menuitem");
+      if (item.disabled) mi.setAttribute("aria-disabled","true");
       mi.innerHTML = `${contextMenuLabelMarkup(item)}<span class="ctx-arrow">\u25B6</span>`;
       const sub = document.createElement("div");
       sub.className = "ctx-submenu";
+      sub.setAttribute("role","menu");
       renderMenuItems(sub, item.submenu, x, y);
       mi.appendChild(sub);
-      const positionSubmenu = () => {
-        const rect = mi.getBoundingClientRect();
-        const subRect = sub.getBoundingClientRect();
-        sub.style.top = Math.max(4, Math.min(rect.top, window.innerHeight - subRect.height - 4)) + "px";
-        sub.style.left = Math.max(4, rect.right + subRect.width > window.innerWidth ? rect.left - subRect.width : rect.right) + "px";
-        sub.style.right = "auto";
-      };
-      RHFilesUI.listen(mi,"mouseenter", positionSubmenu,undefined,"src.js.ops.renderMenuItems.4556174086f1");
-      // The parent menu may clamp/scroll after the pointer first entered it.
-      RHFilesUI.listen(mi,"mousemove", e => { if (!sub.contains(e.target)) positionSubmenu(); },undefined,"src.js.ops.renderMenuItems.775756d0945d");
+      mi.setAttribute('aria-haspopup','menu');
+      mi.setAttribute('aria-expanded','false');
       RHFilesUI.listen(mi,"click", e => {
-        if (e.target.closest('.ctx-submenu')) return;
+        if (e.target.closest('.ctx-item')!==mi || item.disabled) return;
+        e.stopPropagation();
+        chooseContextRow(mi,true,true);
       },undefined,"src.js.ops.renderMenuItems.53031fa66cf5");
       parent.appendChild(mi);
     } else {
       lastWasSep = false;
       const mi = document.createElement("div");
       mi.className = "ctx-item" + (item.disabled ? " disabled" : "");
+      mi.setAttribute("role","menuitem");
+      if (item.disabled) mi.setAttribute("aria-disabled","true");
       mi.innerHTML = `${contextMenuLabelMarkup(item)}${item.shortcut ? `<span class="ctx-shortcut">${esc(IS_MAC ? item.shortcut.replace('Ctrl+', '⌘').replace('Alt+', '⌥') : item.shortcut)}</span>` : ""}`;
       RHFilesUI.listen(mi,"click", e => {
         if (item.disabled) return;
@@ -1940,7 +2016,7 @@ function showContextMenu(x, y, isRight) {
   if(typeof isRecyclePath==='function'&&isRecyclePath((isRight?G.rp:getTab()).path))return recycleShowMenu(x,y,isRight?G.rp:getTab());
   removeContextMenu();
   const sel = getSelectedPaths(isRight);
-  const hasSelection = sel.length > 0;
+  if (!sel.length) return showBlankListContextMenu(x,y,isRight);
   const singleSelection = sel.length === 1;
   const hasVirtualRecycle = sel.some(file => file.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(file.path)));
   if (singleSelection && hasVirtualRecycle) {
@@ -1994,28 +2070,28 @@ function showContextMenu(x, y, isRight) {
   });
 
   const items = [
-    { label: t('ctx.open'), icon:"open", shortcut:"Enter", action: () => { if (singleSelection) { if (sel[0].is_dir) { if (isRight) rpNavigateTo(sel[0].path); else navigateTo(sel[0].path); } else openFileHandler(sel[0].path); } }, disabled: !singleSelection },
-    { label: t('ctx.preview'), icon:"preview", shortcut:"Space", action: () => previewSelected(isRight), disabled: !singleSelection },
+    { label: t('ctx.open'), icon:"open", shortcut:"Enter", action: () => { if (singleSelection) { if (sel[0].is_dir) { if (isRight) rpNavigateTo(sel[0].path); else navigateTo(sel[0].path); } else openFileHandler(sel[0].path); } }, hidden: !singleSelection },
+    { label: t('ctx.preview'), icon:"preview", shortcut:"Space", action: () => previewSelected(isRight), hidden: !singleSelection },
     { label: t('ctx.mediaWaterfall'), icon:"preview", hidden: !singleDir || singleDir.archive_entry || /^(?:home|recycle|ftp|remote|rhfiles-device):/i.test(singleDir.path), action: () => openMediaWaterfall(singleDir.path) },
     { label: t('ctx.newTab'), icon:"tab", action: () => addTab(singleDir.path), hidden: !singleDir },
-    { label: t('ctx.openWith'), icon:"window", submenu: openWithSubmenu, disabled: !singleSelection },
+    { label: t('ctx.openWith'), icon:"window", submenu: openWithSubmenu, hidden: !singleSelection },
     { label: t('ctx.convertFormat'), icon:"convert", action: () => showMediaConvertDialog(singleFile, isRight), hidden: !conversionKind },
     { label:t('ctx.generateAs'),icon:"document",submenu:[{label:'PDF',icon:'document',action:()=>showMarkdownPdfDialog(singleFile)}],hidden:IS_MAC || !singleFile || !['md','markdown'].includes(ext) },
-    { label: isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer'), icon:"explorer", action: () => runContextCommand('open_in_windows_explorer', {path: sel[0].path, isDirectory: isDir}, isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer')), disabled: !singleSelection },
+    { label: isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer'), icon:"explorer", action: () => runContextCommand('open_in_windows_explorer', {path: sel[0].path, isDirectory: isDir}, isDir ? t('ctx.openFolderInExplorer') : t('ctx.openContainingFolderInExplorer')), hidden: !singleSelection },
     buildVersoContextMenuItem(singleSelection ? sel[0].path : currentPath),
     { label: isFavoriteFolder(singleDir?.path) ? t('favorites.remove') : t('favorites.add'), icon:"star", action: () => toggleFavoriteFolder(singleDir.path, singleDir.name), hidden: !singleDir },
     { label: "-", action: null },
-    { label: t('ctx.cut'), icon:"cut", shortcut:"Ctrl+X", action: () => cutSelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
-    { label: t('ctx.copy'), icon:"copy", shortcut:"Ctrl+C", action: () => copySelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
+    { label: t('ctx.cut'), icon:"cut", shortcut:"Ctrl+X", action: () => cutSelected(isRight), disabled: hasVirtualRecycle },
+    { label: t('ctx.copy'), icon:"copy", shortcut:"Ctrl+C", action: () => copySelected(isRight), disabled: hasVirtualRecycle },
     { label: t('ctx.paste'), icon:"paste", shortcut:"Ctrl+V", action: () => paste(isRight) },
     { label: "-", action: null },
-    { label: t('ctx.rename'), icon:"rename", shortcut:"F2", action: () => renamePrompt(isRight), disabled: !singleSelection || hasVirtualRecycle },
+    { label: t('ctx.rename'), icon:"rename", shortcut:"F2", action: () => renamePrompt(isRight), hidden: !singleSelection, disabled: hasVirtualRecycle },
     { label: t('ctx.batchRename'), icon:"batch", action: () => openBatchRename(isRight), hidden: sel.length < 2 || hasVirtualRecycle },
-    { label: t('ctx.delete'), icon:"delete", shortcut:"Del", action: () => deleteSelected(isRight), disabled: !hasSelection || hasVirtualRecycle },
-    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: !hasSelection || hasVirtualRecycle, hidden: sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path)) },
-    { label: t('ctx.addTag'), icon:"tag", action: () => openTagDialog(isRight), disabled: !hasSelection || hasVirtualRecycle },
+    { label: t('ctx.delete'), icon:"delete", shortcut:"Del", action: () => deleteSelected(isRight), disabled: hasVirtualRecycle },
+    { label: t('ctx.deletePermanently'), icon:"deleteForever", shortcut:"Shift+Del", action: () => deleteSelectedPermanently(isRight), disabled: hasVirtualRecycle, hidden: sel.some(file => typeof isDevicePath === 'function' && isDevicePath(file.path)) },
+    { label: t('ctx.addTag'), icon:"tag", action: () => openTagDialog(isRight), disabled: hasVirtualRecycle },
     { label: "-", action: null },
-    { label: sel.length > 1 ? t('ctx.copyPaths', {count: sel.length}) : t('ctx.copyPath'), icon:"path", shortcut:"Ctrl+Shift+C", action: () => copySelectedPaths(isRight), disabled: !hasSelection },
+    { label: sel.length > 1 ? t('ctx.copyPaths', {count: sel.length}) : t('ctx.copyPath'), icon:"path", shortcut:"Ctrl+Shift+C", action: () => copySelectedPaths(isRight) },
     ...(!IS_MAC&&sel.some(file=>isDevicePath(file.path)||isFtpPath(file.path))?[{label:String(_lang).startsWith('zh')?'准备拖到其他应用…':'Prepare for dragging into other apps…',icon:'copy',action:()=>RHFilesAPI.invoke('files.prepareExternalDrag',{paths:sel.map(file=>file.path)}).catch(error=>showNotice(String(error)))}]:[]),
     { label: t('search.openLocation'), icon:"location", action: () => {
         if (singleSelection) {
@@ -2027,17 +2103,14 @@ function showContextMenu(x, y, isRight) {
             });
         }
     }, hidden: !(isRight?G.rp:getTab())?._searchResult || !singleSelection },
-    { label: t('ctx.share'), icon:"windows-share", action: () => shareSelection(sel), disabled: !hasSelection || hasVirtualRecycle },
+    { label: t('ctx.share'), icon:"windows-share", action: () => shareSelection(sel), disabled: hasVirtualRecycle },
     { label: t('ctx.compress'), icon:"archive", submenu: [
       { label: "ZIP", icon:"zip", action: () => compressSelection(sel, currentPath, "zip") },
       { label: "7-Zip (.7z)", icon:"seven-zip", action: () => compressSelection(sel, currentPath, "7zip") },
       { label: "Bandizip", icon:"bandizip", action: () => compressSelection(sel, currentPath, "bandizip") },
       { label: "WinRAR (.rar)", icon:"winrar", action: () => compressSelection(sel, currentPath, "winrar") },
-    ], disabled: !hasSelection || hasVirtualRecycle },
+    ], disabled: hasVirtualRecycle },
     { label: "-", action: null },
-    { label: t('ctx.newFile'), icon:"filePlus", shortcut:"Ctrl+Shift+N", action: () => showNewFileDialog(isRight) },
-    { label: t('ctx.newFolder'), icon:"folderPlus", shortcut:"F7", action: () => newFolder(isRight) },
-    { label: "-", action: null, hidden: !singleSelection },
     { label: t('ctx.setWallpaper'), icon:"image", action: () => runContextCommand("set_wallpaper", { path: sel[0].path }, t('ctx.setWallpaper')), disabled: !singleFile || !isImage, hidden: !singleFile || !isImage },
     { label: t('ctx.rotateLeft'), icon:"rotateLeft", action: () => runContextCommand("rotate_image", { path: sel[0].path, degrees: -90 }, t('ctx.rotateLeft'), { refreshAfter: true }), disabled: !singleFile || !isImage, hidden: !singleFile || !isImage },
     { label: t('ctx.rotateRight'), icon:"rotateRight", action: () => runContextCommand("rotate_image", { path: sel[0].path, degrees: 90 }, t('ctx.rotateRight'), { refreshAfter: true }), disabled: !singleFile || !isImage, hidden: !singleFile || !isImage },
@@ -2049,9 +2122,9 @@ function showContextMenu(x, y, isRight) {
     { label: t('ctx.runAsAdmin'), icon:"shield", action: () => runContextCommand("run_as_admin", { path: sel[0].path }, t('ctx.runAsAdmin')), disabled: !singleFile || !isExe, hidden: !singleFile || !isExe },
     { label: t('ctx.installCert'), icon:"certificate", action: () => runContextCommand("install_certificate", { path: sel[0].path }, t('ctx.installCert'), { successMessage: t('notice.certInstalled') }), disabled: !singleFile || !isCert, hidden: !singleFile || !isCert },
     { label: t('ctx.installFont'), icon:"font", action: () => runContextCommand("install_font", { path: sel[0].path }, t('ctx.installFont'), { successMessage: t('notice.fontInstalled') }), disabled: !singleFile || !isFont, hidden: !singleFile || !isFont },
-    { label: "-", action: null, hidden: !hasSelection },
-    { label: t('ctx.properties'), icon:"properties", shortcut:"Alt+Enter", action: () => showPropertiesDialog(sel), disabled: !hasSelection || hasVirtualRecycle },
-    { label: t('ctx.permissions'), icon:"permissions", action: () => { if (singleSelection) showPermissionsDialog(sel[0].path); }, disabled: !singleSelection },
+    { label: "-", action: null },
+    { label: t('ctx.properties'), icon:"properties", shortcut:"Alt+Enter", action: () => showPropertiesDialog(sel), disabled: hasVirtualRecycle },
+    { label: t('ctx.permissions'), icon:"permissions", action: () => { if (singleSelection) showPermissionsDialog(sel[0].path); }, hidden: !singleSelection },
   ];
 
   renderMenuItems(menu, items, x, y);
@@ -2059,51 +2132,10 @@ function showContextMenu(x, y, isRight) {
   document.body.appendChild(menu);
   _ctxShow(menu);
 
-  let ctxMeta = { x, y, isRight, singleSelection, sel, singleFile, isDir, items };
   if (!(isRight ? G.rp : getTab()).archivePath && !sel.some(entry => entry.archive_entry)) {
     addTortoiseMenus(menu, sel.map(entry => entry.path), x, y);
   }
 
-  RHFilesUI.listen(menu,"keydown", e => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); removeContextMenu(); return; }
-    if (e.key === "Enter" && e.altKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      const s = getSelectedPaths(ctxMeta.isRight);
-      if (s.length) {
-        removeContextMenu();
-        showPropertiesDialog(s);
-      }
-      return;
-    }
-    if (e.key === "Delete") {
-      e.preventDefault();
-      e.stopPropagation();
-      const s2 = getSelectedPaths(ctxMeta.isRight);
-      if (s2.length) {
-        removeContextMenu();
-        if (e.shiftKey) deleteSelectedPermanently(ctxMeta.isRight);
-        else deleteSelected(ctxMeta.isRight);
-      }
-      return;
-    }
-    if (e.key === "F2") {
-      e.preventDefault();
-      e.stopPropagation();
-      const s3 = getSelectedPaths(ctxMeta.isRight);
-      if (s3.length === 1) { removeContextMenu(); renamePrompt(ctxMeta.isRight); }
-      return;
-    }
-    if (e.key === "Enter" && !e.altKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (ctxMeta.singleSelection) {
-        const s = getSelectedPaths(ctxMeta.isRight);
-        if (s.length) { removeContextMenu(); if (s[0].is_dir) { if (ctxMeta.isRight) rpNavigateTo(s[0].path); else navigateTo(s[0].path); } else openFileHandler(s[0].path); }
-      }
-      return;
-    }
-  },undefined,"src.js.ops.showContextMenu.10db00d9c0e5");
   menu.tabIndex = -1;
   menu.focus();
 
@@ -2112,6 +2144,7 @@ function showContextMenu(x, y, isRight) {
 
 function removeContextMenu() {
   if (contextMenu) {
+    clearTimeout(contextMenu._switch);
     contextMenu.remove();
     contextMenu = null;
   }
@@ -2119,6 +2152,8 @@ function removeContextMenu() {
   document.querySelectorAll(".context-menu").forEach(el => {
     el.remove();
   });
+  RHFilesUI.remove(window,'keydown',contextKey,true);
+  RHFilesUI.remove(window,'resize',resizeContextMenu);
   RHFilesUI.remove(document,"pointerdown", _ctxClosePtr, true);
   RHFilesUI.remove(window,"blur", _ctxCloseBlur);
 }
@@ -2131,6 +2166,15 @@ function _ctxCloseBlur() {
 }
 function _ctxShow(menu) {
   contextMenu = menu;
+  menu.setAttribute('role','menu');
+  clampMenuPosition(menu,parseFloat(menu.style.left)||0,parseFloat(menu.style.top)||0);
+  RHFilesUI.listen(menu,'pointerover',contextHover,false,'desktop.context.hover');
+  RHFilesUI.listen(menu,'scroll',e=>{
+    positionContextChildren(e.target);
+    window.RHWorkspace?.invalidate();
+  },true,'desktop.context.scroll');
+  RHFilesUI.listen(window,'resize',resizeContextMenu,undefined,'desktop.context.resize');
+  RHFilesUI.listen(window,'keydown',contextKey,true,'desktop.context.key');
   RHFilesUI.listen(document,"pointerdown", _ctxClosePtr, true,"src.js.ops._ctxShow.39082eac571c");
   RHFilesUI.listen(window,"blur", _ctxCloseBlur,undefined,"src.js.ops._ctxShow.4e004454fa02");
 }
@@ -2146,7 +2190,7 @@ function showMenuAt(x, y, items, className) {
   document.body.appendChild(menu);
   _ctxShow(menu);
   menu.tabIndex = -1;
-  requestAnimationFrame(() => { clampMenuPosition(menu, x, y); menu.focus(); });
+  requestAnimationFrame(() => { if(menu.isConnected){clampMenuPosition(menu, x, y); menu.focus({preventScroll:true});} });
   return menu;
 }
 

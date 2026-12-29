@@ -144,7 +144,8 @@ impl Session {
                 let video = output.panels.iter().any(|kind| kind == "video-viewer");
                 let changed = video != v.target.video;
                 v.target.video = video;
-                reposition || changed
+                let clipped = v.target.update_regions(&v.engine.model, scale);
+                reposition || changed || clipped
             };
             if reposition {
                 v.target.visible(window, true)?;

@@ -6,13 +6,19 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::*, Graphics::Gdi::ValidateRect, System::LibraryLoader::GetModuleHandleW,
+    Foundation::*,
+    Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, ValidateRect,
+        RGN_DIFF,
+    },
+    System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
 pub(super) struct Target {
     handle: isize,
     parent: isize,
     pub(super) video: bool,
+    regions: Vec<[i32; 5]>,
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
@@ -75,11 +81,29 @@ pub(super) fn attach<R: Runtime>(window: &WebviewWindow<R>) -> Result<Target, St
                 handle: handle as isize,
                 parent: parent as isize,
                 video: false,
+                regions: Vec::new(),
             })
         }
     })
 }
 impl Target {
+    pub(super) fn update_regions(&mut self, model: &rhfiles_ui_kit::Model, scale: f32) -> bool {
+        let menus = model.overlay.iter().flat_map(|p| &p.menu_rects);
+        let regions: Vec<_> = model
+            .web_regions
+            .iter()
+            .map(|b| (b, 0.))
+            .chain(menus.map(|b| (b, 22.))) // CSS menu corner diameter
+            .map(|(b, d)| [b.x, b.y, b.right(), b.bottom(), d].map(|v| (v * scale).round() as i32))
+            .filter(|[x, y, r, b, _]| r > x && b > y)
+            .collect();
+        if self.regions == regions {
+            return false;
+        }
+        self.regions = regions;
+        true
+    }
+
     pub(super) fn gpu(&self) -> Result<Gpu, String> {
         let hwnd = Win32WindowHandle::new(
             NonZeroIsize::new(self.handle).ok_or("Missing workspace window")?,
@@ -96,6 +120,7 @@ impl Target {
         let hwnd = self.handle;
         let parent = self.parent;
         let file_viewer = self.video && window.label() == "window-file-viewer";
+        let regions = self.regions.clone();
         on_ui(window, move |_| unsafe {
             if GetParent(hwnd as HWND) as isize != parent {
                 return Err("Workspace parent disappeared".into());
@@ -103,6 +128,38 @@ impl Target {
             let mut bounds: RECT = zeroed();
             if GetClientRect(parent as HWND, &mut bounds) == 0 {
                 return Err("No client area".into());
+            }
+            if show {
+                // Windows owns the region only after a successful SetWindowRgn.
+                let mut surface = null_mut();
+                if !regions.is_empty() {
+                    surface = CreateRectRgn(0, 0, bounds.right, bounds.bottom);
+                    if surface.is_null() {
+                        return Err("Cannot allocate workspace region".into());
+                    }
+                    for [x, y, r, b, diameter] in regions {
+                        let hole = if diameter == 0 {
+                            CreateRectRgn(x, y, r, b)
+                        } else {
+                            CreateRoundRectRgn(x, y, r + 1, b + 1, diameter, diameter)
+                        };
+                        let ok =
+                            !hole.is_null() && CombineRgn(surface, surface, hole, RGN_DIFF) != 0;
+                        if !hole.is_null() {
+                            DeleteObject(hole);
+                        }
+                        if !ok {
+                            DeleteObject(surface);
+                            return Err("Cannot clip web control".into());
+                        }
+                    }
+                }
+                if SetWindowRgn(hwnd as HWND, surface, 1) == 0 {
+                    if !surface.is_null() {
+                        DeleteObject(surface);
+                    }
+                    return Err("Cannot update workspace region".into());
+                }
             }
             let flags = SWP_NOACTIVATE
                 | if show {

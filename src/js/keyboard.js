@@ -21,7 +21,7 @@ const DEFAULT_SHORTCUTS = {
   "nav.open":            ["Enter"],
   "nav.home":            ["Home"],
   "nav.end":             ["End"],
-  "file.contextMenu":    ["F9", "ContextMenu"],
+  "file.contextMenu":    ["F9", "ContextMenu", "Shift+F10"],
   "file.copy":           ["Ctrl+C"],
   "file.copyPaths":      ["Ctrl+Shift+C"],
   "file.cut":            ["Ctrl+X"],

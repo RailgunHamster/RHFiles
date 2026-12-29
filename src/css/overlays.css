@@ -31,19 +31,20 @@
 .ctx-icon-bandizip { --ctx-icon-brand:#168ca9; }
 .ctx-icon-winrar { --ctx-icon-brand:#80569e; }
 .ctx-icon-brand { color:var(--ctx-icon-brand,var(--accent)); }
-.ctx-item:hover .ctx-icon { color:var(--accent); }
-.ctx-item:hover .ctx-icon-favorite { color:#d99b18; }
-.ctx-item:hover .ctx-icon-danger { color:var(--danger,#d14b4b); }
-.ctx-item:hover .ctx-icon-security { color:#7b69c7; }
-.ctx-item:hover .ctx-icon-brand { color:var(--ctx-icon-brand,var(--accent)); }
+.ctx-item.ctx-current > .ctx-item-main .ctx-icon { color:var(--accent); }
+.ctx-item.ctx-current > .ctx-item-main .ctx-icon-favorite { color:#d99b18; }
+.ctx-item.ctx-current > .ctx-item-main .ctx-icon-danger { color:var(--danger,#d14b4b); }
+.ctx-item.ctx-current > .ctx-item-main .ctx-icon-security { color:#7b69c7; }
+.ctx-item.ctx-current > .ctx-item-main .ctx-icon-brand { color:var(--ctx-icon-brand,var(--accent)); }
 .ctx-item:active .ctx-icon,
 .ctx-item.ctx-firing .ctx-icon { color:currentColor; }
 .ctx-item:active { background:var(--accent); color:#fff; }
 .ctx-item .ctx-arrow { color:var(--text-4); font-size:10px; margin-left:12px; flex-shrink:0; }
 .ctx-submenu { position:fixed; min-width:200px; max-height:calc(100vh - 8px); overflow-y:auto; background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:4px; box-shadow:0 4px 12px var(--shadow); display:none; z-index:10001; }
-.ctx-item:hover > .ctx-submenu { display:block; }
+.ctx-item.ctx-flip > .ctx-arrow { transform: rotate(180deg); }
+.ctx-item.ctx-open > .ctx-submenu { display:block; }
 .ctx-item.automation-expanded > .ctx-submenu { display:block; }
-.ctx-item:hover { background:var(--select-bg); color:var(--text); }
+.ctx-item.ctx-current { background:var(--select-bg); color:var(--text); }
 .ctx-item.disabled { color:var(--text-4); pointer-events:none; }
 .ctx-item.ctx-firing { background:var(--accent); color:#fff; pointer-events:none; }
 .ctx-sep { height:1px; background:var(--divider); margin:3px 8px; }

@@ -122,6 +122,10 @@ pub struct Pane {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Panel {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub item_rects: Vec<Bounds>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub menu_rects: Vec<Bounds>,
     pub title: String,
     pub subtitle: String,
     pub kind: String,
@@ -133,6 +137,9 @@ pub struct Panel {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Model {
+    /// Logical rectangles occupied by live WebView controls below the GPU window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub web_regions: Vec<Bounds>,
     pub phone: bool,
     pub dark: bool,
     pub language: String,
@@ -161,6 +168,16 @@ impl Model {
         self.labels.get(s).map(String::as_str).unwrap_or(s)
     }
     pub fn validate(&self) -> Result<(), String> {
+        if self.web_regions.len() > 16
+            || self.web_regions.iter().any(|b| !b.valid())
+            || self.overlay.as_ref().is_some_and(|p| {
+                p.item_rects.len() > 512
+                    || p.menu_rects.len() > 16
+                    || p.item_rects.iter().chain(&p.menu_rects).any(|b| !b.valid())
+            })
+        {
+            return Err("Invalid web control geometry".into());
+        }
         if let Some(layer) = &self.presentation {
             layer.validate()?;
             if self.overlay.is_some() {
@@ -182,7 +199,8 @@ impl Model {
             {
                 return Err("Invalid column window".into());
             }
-            if p.drag_items.len() > 10 || p.groups.len() > 20_000
+            if p.drag_items.len() > 10
+                || p.groups.len() > 20_000
                 || p.groups.iter().any(|group| group.start >= p.count)
                 || p.groups
                     .windows(2)
