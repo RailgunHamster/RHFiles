@@ -186,7 +186,7 @@
         thumbTargets.set(id,target);
         return id;
       }
-      function row(entry,index){
+      function row(entry,index,initial){
         const name=activeRoute.screen==='favorites'?app.favoriteLabel(entry):entry.name;
         const volume=app.entryVolumeSpace(entry);
         const detail=volume?.summary||(entry.libraryAlbum?entry.count+' 项 · '+app.pathLabel(entry.path):entry.isRecycleEntry?'远程回收站':
@@ -194,8 +194,13 @@
         const type=entry.isRecycleEntry?'trash':volume?'storage':icon(entry.name,entry.isDir);
         const kind=type==='file'&&['image','video','audio','archive','code','apk'].includes(entry.kind)?entry.kind:type;
         const color=({audio:'#268d88',archive:'#ad8255',storage:'#7b8795',trash:'#7b8795'})[kind]||'file';
+        const thumb=thumbnail(entry,index);
+        if(thumb&&initial&&initial.length<12&&index<12){
+          const item=app.thumbnails.stage(thumbTargets.get(thumb),thumb);
+          if(item)initial.push(item);
+        }
         return {index,name:String(name||''),folder:kind==='folder',icon:kind,color,detail,
-          thumb:thumbnail(entry,index),selected:state.selected.has(entry.path),hidden:!!entry.hidden,
+          thumb,selected:state.selected.has(entry.path),hidden:!!entry.hidden,
           cut:state.clipboard?.mode==='cut'&&state.clipboard.paths.includes(entry.path)};
       }
       function image(key){
@@ -222,7 +227,7 @@
       }
       const targets=[...state.selected];
       const sameSelection=()=>targets.length===state.selected.size&&targets.every(path=>state.selected.has(path));
-      return {model,rail,selected,task,action,image,ownsImage:id=>thumbTargets.has(id),current,sameSelection,rows:(start,end)=>listing.slice(start,end).map((v,n)=>row(v,start+n)),save(offset){if(current())saved=offset;}};
+      return {model,rail,selected,task,action,image,ownsImage:id=>thumbTargets.has(id),current,sameSelection,rows:(start,end,initial)=>listing.slice(start,end).map((v,n)=>row(v,start+n,initial)),save(offset){if(current())saved=offset;}};
     }
     function ready(){
       app.renderDrawer();
@@ -510,7 +515,8 @@
         dark:doc.documentElement.dataset.theme==='dark',palette:palette(doc.body,true),
         panes:panes.map(p=>p.model),tools:panes.map(p=>p.task).filter(Boolean),
         overlay:menu(sheet,bind),notice:text(doc.getElementById('folder-loading')||doc.querySelector('#toast:not([hidden])'))};
-      return {model,selections:batch.map(p=>p.selected),rows:(i,from,to)=>batch[i].rows(from,to),
+      const initial=[];
+      return {model,initial,selections:batch.map(p=>p.selected),rows:(i,from,to)=>batch[i].rows(from,to,initial),
         image(key){
           if(key.startsWith('glyph:')){
             for(const win of new Set([root,...frames.map(f=>f.win)])){

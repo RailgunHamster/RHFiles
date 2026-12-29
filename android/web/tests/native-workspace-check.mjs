@@ -385,6 +385,16 @@ try{
   });
   const galleryTap=label=>child.locator('#sheet-panel [aria-label="'+label+'"]').first().tap({timeout:3500});
   await child.locator('body').evaluate(()=>{
+    const images=[1,2,3].map(i=>({kind:'image',name:'local'+i+'.jpg',path:'/storage/emulated/0/local'+i+'.jpg',size:100+i}));
+    return androidFeatures.media(images[1],images);
+  });
+  await until(()=>page.evaluate(()=>[...(window.fixtureUploads||[])].filter(k=>k.endsWith(':fit')).length>=3),'both offscreen local neighbors reach native before the swipe');
+  const warm=await page.evaluate(()=>[...fixtureUploads].filter(k=>k.endsWith(':fit')));
+  await galleryTap('下一张');
+  await until(()=>page.evaluate(keys=>fixtureGallery.some(d=>d.Text?.[3]==='local3.jpg')&&fixtureGallery.some(d=>d.Photo&&keys.includes(d.Photo[1])),warm),'settled local page retains a preuploaded full backing');
+  await child.locator('body').evaluate(()=>ui.closeSheet());
+  await until(async()=>!(await state()).panels.includes('image-gallery'),'local photo restores folder');
+  await child.locator('body').evaluate(()=>{
     const image={kind:'image',name:'sample.png',path:'remote://demo/sample.png',size:70};
     return androidFeatures.media(image,[image]);
   });

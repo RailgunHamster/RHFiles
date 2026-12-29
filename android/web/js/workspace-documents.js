@@ -203,6 +203,59 @@
     const scale=fit==='cover'?Math.max(b.w/w,b.h/h):Math.min(b.w/w,b.h/h,fit==='scale-down'?1:Infinity);
     return box(b.x+(b.w-w*scale)/2,b.y+(b.h-h*scale)/2,w*scale,h*scale);
   }
+  // An offscreen <img>.decode() warms the WebView, not the native texture.
+  // Send one complete, bounded backing image before a page enters the clip.
+  // The normal tile pass still supplies original pixels at rest and on zoom.
+  function preparePage(image,initial,bitmaps){
+    if(!image.complete||!image.naturalWidth||!image.naturalHeight)return;
+    const record=identity(image),opaque=image.dataset.localPage==='opaque';
+    if(!record.preparing){
+      record.preparing=true;
+      const thumb=image.rhPageThumb;
+      if(opaque&&thumb?.length<100000&&/^data:image\/(jpeg|png);base64,/.test(thumb))
+        record.backing={key:'photo:'+record.id+':thumb',data:thumb};
+      const valid=()=>image.isConnected&&image.complete&&sources.get(image)===record&&image.currentSrc===record.url;
+      const prepare=()=>{
+        if(!valid())return;
+        const canvas=document.createElement('canvas');
+        try{
+          const scale=Math.min(1,(opaque?1024:2048)/Math.max(record.w,record.h));
+          canvas.width=Math.max(1,Math.round(record.w*scale));
+          canvas.height=Math.max(1,Math.round(record.h*scale));
+          const ctx=canvas.getContext('2d',{alpha:!opaque});
+          ctx.imageSmoothingQuality='high';
+          ctx.drawImage(image,0,0,canvas.width,canvas.height);
+          // On Android an occluded WebView can park both idle callbacks and
+          // toBlob completion until the first touch. Bound the synchronous
+          // JPEG path to one megapixel; tiles handle the original resolution.
+          if(opaque){
+            const data=canvas.toDataURL('image/jpeg',.90);
+            if(valid()&&data.startsWith('data:image/jpeg;')&&data.length<=1100000){
+              record.backing={key:'photo:'+record.id+':fit',data};
+              root.RHWorkspace?.invalidate();
+            }
+            return;
+          }
+          canvas.toBlob(blob=>{
+            if(!valid()||!blob||blob.size>830000)return;
+            const reader=new FileReader();
+            reader.onload=()=>{
+              if(!valid())return;
+              record.backing={key:'photo:'+record.id+':fit',data:reader.result};
+              root.RHWorkspace?.invalidate();
+            };
+            reader.readAsDataURL(blob);
+          },'image/png');
+        }catch{/* Tainted canvases or codec failures keep the ordinary tile path. */}
+        finally{canvas.width=canvas.height=0;}
+      };
+      setTimeout(prepare,0);
+    }
+    const backing=record.backing;
+    if(!backing)return;
+    bitmaps.set(backing.key,()=>backing.data);
+    if(!backing.submitted)initial.push({key:backing.key,data:backing.data,record:backing,area:image.parentElement.dataset.relative==='0'?2:1});
+  }
   function photo(draw,bitmaps,image,b,clip,style,opacity,ratio,initial) {
     if(!positive(b))return false;
     const page=image.tagName==='CANVAS';
@@ -218,6 +271,16 @@
       bitmaps.set(key,()=>data);
       draw.push({Clip:clip},{Photo:[area,key,turn,box(0,0,1,1),alpha]},'EndClip');
       return true;
+    }
+    if(initial&&record.backing){
+      const moving=image.parentElement.dataset.relative!=='0'||Math.abs(image.parentElement.getBoundingClientRect().x-
+        image.closest('.media-viewport').getBoundingClientRect().x)>.5;
+      const opaque=image.dataset.localPage==='opaque';
+      // A translucent page cannot be drawn twice. Use its lossless fit
+      // texture alone at normal scale, then tile the enlarged original.
+      const fit=moving||!opaque&&(!matrix||Math.hypot(matrix.a,matrix.b)<=1);
+      if(opaque||fit)draw.push({Clip:clip},{Photo:[area,record.backing.key,turn,box(0,0,1,1),alpha]},'EndClip');
+      if(fit)return true;
     }
     // Android's remote reader already returns an oriented, resized static bitmap.
     // Submit small ones with their first visible geometry. The native texture can
@@ -284,6 +347,10 @@
     let animated=false,candidate=null,video=null;
     function rootLayer(node,offset,region,bg){
       const win=node.ownerDocument.defaultView;
+      if(phone&&view.kind==='image-gallery'){
+        for(const image of node.querySelectorAll('.gallery-track > .gallery-page > img[data-local-page]'))
+          preparePage(image,initial,bitmaps);
+      }
       const rect=el=>{
         const r=el.getBoundingClientRect();
         return box(r.x+offset.x,r.y+offset.y,r.width,r.height);

@@ -233,6 +233,10 @@ const androidGallery=(()=>{
       const status=ui.el('div','gallery-load-state','正在读取图片…');
       page.append(image,status);track.append(page);
       const slot={item,page,image,status,relative,live:true};
+      if(!item.external&&item.path.startsWith('/')&&/\.(?:jpe?g|jfif|bmp|heic|heif|avif|png)$/i.test(item.name)){
+        image.dataset.localPage=/\.(?:jpe?g|jfif|bmp)$/i.test(item.name)?'opaque':'alpha';
+        image.rhPageThumb=app.thumbnails?.peek?.(item)||'';
+      }
       bind(item,image,status,()=>slot.live,()=>Math.abs(slot.relative),()=>{
         // Offscreen pages may otherwise be decoded only when they first move
         // into view. A rejected warmup must not suppress the normal load UI.

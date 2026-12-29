@@ -40,10 +40,32 @@
       const job={key,entry,targets:[target],generation};pending.set(key,job);queue.push(job);queueMicrotask(pump);
     }
     function prune(){for(let i=queue.length-1;i>=0;i--){queue[i].targets=queue[i].targets.filter(t=>t.alive());if(!queue[i].targets.length){pending.delete(queue[i].key);queue.splice(i,1);}}}
-    function clear(){generation++;cache.clear();for(const job of pending.values())for(const target of job.targets)target.done?.();pending.clear();queue.length=0;}
+    function clear(keepLocalRoot=''){
+      generation++;
+      // A connection refresh may revoke a remote credential. Preserve only
+      // completed, positive entries from the mounted internal volume.
+      if(!keepLocalRoot.startsWith('/'))cache.clear();
+      else for(const [key,hit] of cache){
+        if(!hit.value||!JSON.parse(key)[0]?.startsWith(keepLocalRoot+'/'))cache.delete(key);
+      }
+      for(const [key,job] of pending){
+        if(keepLocalRoot.startsWith('/')&&job.entry.path?.startsWith(keepLocalRoot+'/')){
+          job.generation=generation;continue;
+        }
+        pending.delete(key);
+        for(const target of job.targets)target.done?.();
+      }
+      for(let i=queue.length-1;i>=0;i--)if(queue[i].generation!==generation)queue.splice(i,1);
+    }
     // A positive cache entry owns the corresponding native texture ID.
     // Eviction, permission changes and content changes invalidate both.
     const textureKey=entry=>cache.get(keyOf(entry))?.texture;
+    function stage(entry,key){
+      const hit=cache.get(keyOf(entry));
+      if(!hit?.value||hit.texture||hit.value.length>100000)return;
+      // Native submissions acknowledge only after workspace_frame succeeds.
+      return {key,data:hit.value,area:1,record:{set submitted(ok){if(ok)hit.texture=key;}}};
+    }
     function load(entry,alive,texture){
       return new Promise(resolve=>{
         const finish=()=>resolve('');
@@ -55,7 +77,7 @@
       });
     }
     const peek=entry=>cache.get(keyOf(entry))?.value||'';
-    return {request,prune,clear,load,textureKey,peek};
+    return {request,prune,clear,load,textureKey,peek,stage};
   }
   function layout(width,height,hinge){
     let left=0,top=0,right=width,bottom=height,rail=width>=840?232:0;

@@ -265,7 +265,15 @@ try{
   await p.locator('#filelist').evaluate(e=>{e.scrollTop=0;});await p.waitForTimeout(80);await capture(p,'plus-grid');
   await home(p);await tile(p,'image').click();await p.waitForSelector('#filelist .name');check(await p.evaluate(()=>window.__model.calls.some(c=>c.cmd==='browse_library_folders'&&c.args.category==='image')),'Image category invokes folder-grouped library');
   check(await row(p,'DCIM').count()===1 && await row(p,'photo.jpg').count()===0,'Image category starts with actual parent folders, not a flat file list');
-  await row(p,'DCIM').click();await p.locator('#filelist [data-kind="image"]').first().waitFor();check(await p.locator('#title').innerText()==='图片 · DCIM','Album opens the same media type within one folder');
+  await p.evaluate(()=>{window.__model.delay={cmd:'list_dir',path:'/storage/emulated/0/DCIM'};});
+  await row(p,'DCIM').click();await p.waitForFunction(()=>!!window.__model.release);
+  check(await p.evaluate(()=>{
+    const list=document.getElementById('filelist');
+    return list.inert&&!list.hidden&&list.textContent.includes('DCIM')&&document.getElementById('placeholder').hidden;
+  }),'Category navigation keeps the old album inert and populated during directory I/O');
+  await p.evaluate(()=>{window.__model.delay=null;window.__model.release();});
+  await p.locator('#filelist [data-kind="image"]').first().waitFor();check(await p.locator('#title').innerText()==='图片 · DCIM','Album opens the same media type within one folder');
+  check(await p.locator('#filelist').evaluate(el=>!el.inert&&!el.hidden),'Album unlocks after rows become available');
   await p.evaluate(()=>rhfilesHandleBack());await row(p,'DCIM').waitFor();
   await home(p);await p.evaluate(()=>window.__model.index=false);await tile(p,'audio').click();await p.getByRole('button',{name:'建立索引',exact:true}).waitFor();check(true,'No index has actionable empty state');
   await home(p);await tile(p,'settings').click();await p.waitForSelector('#tool-settings:not([hidden])');check((await p.locator('#permissions').innerText()).includes('已获得'),'Settings reports permissions');
@@ -417,6 +425,9 @@ try{
     });
     for(let i=0;i<5;i++){await p.evaluate(()=>window.dispatchEvent(new Event('rhfiles-storage-changed')));await p.waitForTimeout(100);}
     check(await p.evaluate(()=>window.__hides===0&&window.__redraws===0),'Unchanged storage notifications keep the existing list DOM');
+    await p.evaluate(()=>{window.dispatchEvent(new Event('rhfiles-locations-changed'));});
+    await p.waitForTimeout(250);
+    check(await p.evaluate(()=>window.__hides===0&&window.__redraws===0),'Peer updates on resume keep the internal storage rows mounted');
     check(await p.evaluate(()=>window.__model.calls.filter(c=>c.cmd==='get_permission_status').length===window.__permissionsBefore),'Storage notification never re-enters the write-based permission probe');
     await press(p,'notes.txt');
     await p.evaluate(()=>{window.__model.fs['/storage/emulated/0'].push({name:'added.txt',path:'/storage/emulated/0/added.txt',kind:'document',isDir:false,size:17});window.dispatchEvent(new Event('rhfiles-storage-changed'));});

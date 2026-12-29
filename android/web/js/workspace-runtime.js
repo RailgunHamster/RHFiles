@@ -393,7 +393,7 @@
         const submitted=[];
         if(needsModel&&snapshot.initial?.length){
           for(const item of snapshot.initial.sort((a,b)=>b.area-a.area)){
-            if(submitted.length>=3||bytes+item.data.length>1400000)break;
+            if(submitted.length>=(snapshot.model.presentation?3:12)||bytes+item.data.length>1400000)break;
             bitmaps.push({key:item.key,data:item.data});bytes+=item.data.length;
             submitted.push(item.record);
           }

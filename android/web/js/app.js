@@ -400,7 +400,22 @@
   }
   function openDrawer() { renderDrawer(); ui.setDrawerOpen(true); }
   function closeDrawer() { ui.setDrawerOpen(false); }
-  async function refreshLocations(){state.roots=await api.storageRoots();await clearRetiredFavorites();thumbnails.clear();renderDrawer();if(state.route.screen==='home')renderHome();else if(isList()){renderList();renderShell();}}
+  async function refreshLocations(){
+    const old=internalStorageRoot();
+    state.roots=await api.storageRoots();await clearRetiredFavorites();
+    const keep=state.permissions?.manageExternalStorage&&state.roots.some(r=>
+      r.path===old&&!r.removable&&!r.provider&&!r.network)&&internalStorageRoot()===old;
+    thumbnails.clear(keep?normRoot(old):'');
+    renderDrawer();
+    if(state.route.screen==='home')renderHome();
+    else if(isList()&&!state.busy){
+      const path=state.route.screen==='library'?state.route.folder:state.route.screen==='folder'?state.route.path:null;
+      // Storage notifications already reconcile local entries by identity.
+      // A cloud/peer update must not reset the list or its texture epoch.
+      if(!keep||!(isRootPath(path,old)||path?.startsWith(normRoot(old)+'/')))renderList();
+      renderShell();
+    }
+  }
   let deviceRefreshPromise=null;
   function refreshGroupDevices(){
     if(deviceRefreshPromise)return deviceRefreshPromise;
@@ -419,13 +434,13 @@
   // Keep the last populated surface until a local directory is ready. Both
   // the WebView and native presenter must stop accepting old-row actions.
   let folderHold=0,folderNotice=null;
-  function finishFolderHold(){
+  function finishFolderHold(retain=null){
     if(!folderHold)return;
     clearTimeout(folderHold);folderHold=0;
     folderNotice?.remove();folderNotice=null;
     for(const name of ['home','filelist']){
       $(name).inert=false;
-      $(name).hidden=true;
+      $(name).hidden=$(name)!==retain;
     }
   }
   // Request IDs make old directory/search/preview responses unable to replace a
@@ -441,9 +456,9 @@
     const id = ++navigationId;
     ++searchId; clearTimeout(searchTimer);
     state.route = { ...route }; state.selected.clear(); state.entries = []; state.listing = null; state.busy = true;state.navigationError=null;state.staleError=null;
-    finishFolderHold();
-    const previous=route.screen==='folder'&&route.path?.startsWith('/')&&
+    const previous=(route.screen==='library'||route.screen==='folder'&&route.path?.startsWith('/'))&&
       ['home','filelist'].map($).find(node=>!node.hidden);
+    finishFolderHold(previous);
     for (const name of ['home', 'filelist', 'tool-page', 'placeholder']) if($(name)!==previous)$(name).hidden=true;
     if(previous){
       previous.inert=true;
@@ -476,7 +491,6 @@
         if(id!==navigationId)return;
         const listing = await api.listDir({ path: route.path });
         if (id !== navigationId) return;
-        if(folderHold){finishFolderHold();renderShell();}
         const rawEntries = listing.entries || [];
         state.route.path = listing.path; state.listing = listing;
         state.stack = androidNavStack.clean(state.stack, state.route);
@@ -489,23 +503,35 @@
           }
         }
         state.entries = withRemoteRootRecycle(listing.path, rawEntries);
+        if(folderHold){
+          await warmVisiblePhotos(id,route.scroll,position);
+          if(id!==navigationId)return;
+          finishFolderHold();renderShell();
+        }
         showList(route.scroll,position);
         androidHistory.record(state.route,state.route.boundary===listing.path?state.route.boundaryLabel:state.route.label||folderDisplayName(listing.path),rootFor(listing.path)?pathLabel(listing.path):fmt.displayPath(listing.path));
       } else if (route.screen === 'favorites') {
         state.entries = state.favorites.map(item => ({ ...item, kind: item.isDir ? 'folder' : kindOf(item.name) }));
         showList(route.scroll,position);
       } else if (route.screen === 'library') {
-        showPlaceholder('正在读取分类…');
+        if(!folderHold)showPlaceholder('正在读取分类…');
         const status = route.folder?{entryCount:1}:await api.indexStatus();
         if (id !== navigationId) return;
         if(!route.folder)state.index = status;
         if (!status.lastFinishedMs && !status.entryCount && !(api.featuresAvailable() && ['image','audio','video'].includes(route.category))) {
+          finishFolderHold();
           showPlaceholder(status.indexing ? '正在建立索引，完成后会自动刷新。' : '尚未建立文件索引。\n建立索引后即可按类型浏览。', rebuildIndex, '建立索引');
           if (status.indexing) pollIndex();
         } else {
           const page = await categoryPage(route);
           if (id !== navigationId) return;
-          state.entries = libraryEntries(page.entries,route); state.listing = page; showList(route.scroll,position);
+          state.entries = libraryEntries(page.entries,route); state.listing = page;
+          if(folderHold){
+            await warmVisiblePhotos(id,route.scroll,position);
+            if(id!==navigationId)return;
+            finishFolderHold();renderShell();
+          }
+          showList(route.scroll,position);
           if(route.folder)androidHistory.record(state.route,(route.label||folderDisplayName(route.folder))+' · '+labels[route.category],rootFor(route.folder)?pathLabel(route.folder):fmt.displayPath(route.folder));
         }
       } else if (route.screen === 'search') {
@@ -523,6 +549,16 @@
     } finally {
       if (id === navigationId) { state.busy = false; renderShell(); }
     }
+  }
+  async function warmVisiblePhotos(id,scroll,position){
+    if(scroll||position||!state.entries.some(e=>e.libraryAlbum||e.kind==='image'))return;
+    const first=currentEntries().slice(0,10).map(e=>e.libraryAlbum?e.cover:e)
+      .filter(e=>e?.kind==='image'&&!e.isDir&&e.path?.startsWith('/')&&!thumbnails.peek(e));
+    if(!first.length)return;
+    // Let the first rows share the existing two-worker queue. Slow storage
+    // must never hold navigation indefinitely. Stale requests lose ownership.
+    const alive=()=>id===navigationId;
+    await Promise.race([Promise.all(first.map(e=>thumbnails.load(e,alive))),new Promise(r=>setTimeout(r,80))]);
   }
   function showList(scroll = 0,position=null) {
     $('placeholder').hidden = true; $('filelist').hidden = false;

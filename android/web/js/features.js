@@ -635,7 +635,11 @@ const androidFeatures = (() => {
       app.state.roots=await api.storageRoots();
       // The legacy permission probe writes/removes a shared-storage test file.
       // Running it in response to MediaStore changes feeds its own observer forever.
-      if(checkPermissions)app.state.permissions=await api.permissionStatus();
+      if(checkPermissions){
+        const before=app.state.permissions;
+        app.state.permissions=await api.permissionStatus();
+        if(before?.manageExternalStorage&&!app.state.permissions.manageExternalStorage)app.thumbnails.clear();
+      }
       await receiveShares();
       if(['home','library','folder'].includes(app.state.route.screen)&&!ui.isSheetOpen()) await app.refresh();
       await pollJobs();
