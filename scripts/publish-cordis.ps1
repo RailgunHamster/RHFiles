@@ -13,11 +13,13 @@ param(
     # Root containing <arch>/<engine> trees, for example x64/vlc or arm64/sevenzip.
     [string]$RuntimeDirectory,
     [ValidateSet('CNB','GitHub')][string]$Provider='CNB',
+    [switch]$PreviewOnly,
     [switch]$Publish
 )
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if ($PSVersionTable.PSVersion -lt [version]'7.3') { throw 'Use PowerShell 7.3 or later' }
+if ($PreviewOnly -and $Publish) { throw 'PreviewOnly cannot publish a catalog.' }
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out=[IO.Path]::GetFullPath($Directory)
 $config=switch ($Platform) {
@@ -91,6 +93,15 @@ try {
         }
     }
     cargo run --quiet --locked --manifest-path $manifestPath -p rhfiles-plugin-updates --bin cordis-pack -- pack $Platform $shellVersion $Sequence (Join-Path $scratch "base/$assetRoot") (Join-Path $scratch "updated/$assetRoot") $pkg
+    if ($PreviewOnly) {
+        # Exercise the same host compatibility checks, surface staging and packer.
+        # Export only a report, never an installable catalog or an unsigned feed.
+        [void][IO.Directory]::CreateDirectory($out)
+        $report=Join-Path $out "$Platform-$shellVersion-$Sequence.preview.json"
+        Copy-Item -LiteralPath (Join-Path $pkg 'manifest.json') -Destination $report
+        Write-Output "Compatible with $Platform $shellVersion. Unsigned preview: $report"
+        return
+    }
     # Same locally managed signing identity as Mac updates. Keep the private key
     # in the configured signer environment or file; distribution only needs .sig.
     cargo tauri signer sign (Join-Path $pkg 'manifest.json')

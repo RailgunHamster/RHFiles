@@ -43,15 +43,31 @@ const androidUpdates=(()=>{
     clearTimeout(pollTimer);
     if(active(status?.state))pollTimer=setTimeout(()=>load().catch(app.error),700);
   }
+  // Local to this client. Older APKs reject unknown native update settings.
+  const componentPreference='rhfiles.android.autoApplyPlugins';
+  function autoApplyPlugins(){
+    try{return localStorage.getItem(componentPreference)==='1';}catch{return false;}
+  }
+  async function saveSettings(){
+    const {autoApplyPlugins:enabled,...config}=values();
+    status=await api.native('update.save',config);
+    if(!!enabled!==autoApplyPlugins())localStorage.setItem(componentPreference,enabled?'1':'0');
+  }
   async function check(manual,reason){
-    if((manual||status?.config?.autoCheck)&&typeof componentUpdates!=='undefined')void componentUpdates.check(manual,false,status?.config?.[status.config.source]);
+    const config=status?.config;
+    if((manual||config?.autoCheck)&&typeof componentUpdates!=='undefined'){
+      // A manual check is read-only. The updater pins the offered revision,
+      // verifies it natively and defers installation while file tasks run.
+      const apply=!manual&&autoApplyPlugins()&&workbench.primary();
+      void componentUpdates.check(manual,apply,config?.[config.source]);
+    }
     mutate();const current=generation,next=await api.native('update.check',{manual,reason});if(current!==generation)return;status=next;paint();schedule();
   }
   function values(){return Object.fromEntries([...form.elements].filter(e=>e.name).map(e=>[e.name,e.type==='checkbox'?e.checked:e.value]));}
   function showSource(){if(!form)return;const source=form.elements.source.value;$('update-github-field').hidden=source!=='github';$('update-cnb-field').hidden=source!=='cnb';$('update-proxy-field').hidden=!form.elements.proxyEnabled.checked;}
   async function build(){
     const node=$('app-updates');node.hidden=false;node.replaceChildren(ui.el('h2','','应用更新'));
-    const note=ui.el('p','muted','检查更新不会自动下载。点击下载并安装后，会先校验 APK，再打开系统安装确认；不会卸载应用或清空数据。');node.append(note);
+    const note=ui.el('p','muted','优先通过插件更新功能。插件可单独安装，部分更新需重新加载或重启。底包升级需要手动下载 APK 并在系统中确认安装。');node.append(note);
     form=ui.el('form','update-form');
     function field(name,label,type,options){
       const row=ui.el('label','',label),input=document.createElement(options?'select':'input');input.name=name;
@@ -59,6 +75,7 @@ const androidUpdates=(()=>{
       input.autocomplete='off';input.spellcheck=false;row.append(input);return row;
     }
     form.append(field('autoCheck','自动检查（启动、进入设置、每小时）','checkbox'),field('source','更新源',null,[['cnb','CNB（默认）'],['github','GitHub']]));
+    form.append(field('autoApplyPlugins','自动检查时安装已验证的兼容插件（不下载 APK）','checkbox'));
     const cnb=field('cnb','CNB 仓库地址');cnb.id='update-cnb-field';form.append(cnb);
     const github=field('github','GitHub 仓库地址');github.id='update-github-field';form.append(github);
     form.append(field('proxyEnabled','使用 HTTP 网络代理（CNB / GitHub 更新）','checkbox'));
@@ -66,7 +83,7 @@ const androidUpdates=(()=>{
     form.append(ui.el('p','muted','手机上的 127.0.0.1 指手机本身；使用电脑代理请填电脑的局域网 IP。公开更新无需填写发布令牌。'));
     const save=ui.el('button','','保存更新设置');save.id='update-save';save.type='submit';form.append(save);
     RHFilesUI.listen(form,'change',showSource,undefined,"android.web.js.updates.build.93ed1f3ca9a6");
-    RHFilesUI.assign(form,"submit",async e=>{e.preventDefault();save.disabled=true;mutate();try{status=await api.native('update.save',values());wantInstall=false;form=null;ui.toast('更新设置已保存');await onSettings();}catch(error){app.error(error);}finally{save.disabled=false;}},"android.web.js.updates.build.8d3ac035151b");
+    RHFilesUI.assign(form,"submit",async e=>{e.preventDefault();save.disabled=true;mutate();try{await saveSettings();wantInstall=false;form=null;ui.toast('更新设置已保存');await onSettings();}catch(error){app.error(error);}finally{save.disabled=false;}},"android.web.js.updates.build.8d3ac035151b");
     node.append(form);
     const components=ui.el('section','plugin-group');node.append(components);componentUpdates.mount(components);
     const info=ui.el('p','kv');info.id='update-state';info.setAttribute('role','status');const progress=document.createElement('progress');progress.id='update-progress';progress.hidden=true;
@@ -85,6 +102,7 @@ const androidUpdates=(()=>{
       historyEntries=releaseNotes.sections(await response.text());renderHistory();
     }catch{history.append(ui.el('p','muted','本地更新记录读取失败，请重新打开设置。'));}
     for(const e of form.elements)if(e.name){const value=status.config[e.name] ?? ({source:'cnb',cnb:'https://cnb.cool/railgunhamster/RHFiles'})[e.name];if(e.type==='checkbox')e.checked=!!value;else e.value=value ?? '';}
+    form.elements.autoApplyPlugins.checked=autoApplyPlugins();
     showSource();paint();
   }
   async function install(){

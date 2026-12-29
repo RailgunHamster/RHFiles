@@ -21,6 +21,16 @@ Android clients; it must not replace or alter `releases.win.json`.
 
 ### Cordis 插件发布
 
+Android 优先发布 Cordis 组件。先提交功能和测试，保留底包版本号。选用实际发布的 APK 提交作为基线，用下列命令预检。不要把上次的插件提交用作底包基线。
+
+```powershell
+./scripts/publish-cordis.ps1 -Platform android -BaseCommit $apkCommit -Commit $candidate -Sequence $next -Directory $reports -PreviewOnly
+```
+
+预检执行正式兼容性检查和打包，只导出未签名的清单供检查。核对底包版本、资源指纹、组件范围和递增序号后，用原签发身份生成正式更新。存在多个底包时逐个验证。缺签名或测试失败时暂停发布。若涉及宿主接口、权限或不可热更的原生实现，记录不兼容路径并通过完整 APK 更新底包。先排除构建环境和缺少插件产物等错误。
+
+安卓设置可单独开启自动安装已验证的兼容插件。仅开启自动检查不会自动安装。用户手动检查时仍由用户决定是否应用。APK 始终由用户确认下载和安装。
+
 `scripts/publish-cordis.ps1` 按平台为已发布底包制作功能更新。传入底包构建时的 Git 提交 `-BaseCommit`、要发布的 `-Commit`、递增的 `-Sequence`，以及本地输出目录 `-Directory`。生成物按平台、底包版本和资源指纹隔离。目录使用现有的本地 Tauri 签名密钥签名，并按客户端内置的公钥重新验证。
 
 先在本地生成、测试更新包。需要发布时，分别使用 `-Provider CNB -Publish` 和 `-Provider GitHub -Publish`。脚本向对应仓库的 `cordis-updates` 分支一次性提交目录和内容寻址的包。重发同一代需使用同一份清单。回退某个功能时，发布序号更高、内容已恢复的插件集。底包接口、原生实现和插件宿主自身变更继续走各平台安装包发布流程。
