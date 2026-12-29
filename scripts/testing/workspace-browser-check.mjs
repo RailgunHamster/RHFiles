@@ -21,6 +21,8 @@ try{
     window.__TAURI_INTERNALS__={invoke:async(cmd,p={})=>{
       if(cmd==='workspace_frame'){
         if(p.frame.model)window.fixtureImageLayer=p.frame.model.presentation;
+        for(const bitmap of p.frame.images)if(bitmap.key.startsWith('photo:editor:')&&bitmap.data.startsWith('data:image/png;base64,'))
+          window.fixtureEditKey=bitmap.key;
         for(const im of p.frame.images)if(im.key.startsWith('photo:')&&im.data)(window.fixtureImages??=new Set()).add(im.key);
       }
       if(cmd.startsWith('workspace_'))return window.workspaceTestInvoke(cmd,p);
@@ -151,11 +153,51 @@ try{
   await settle(()=>RHWorkspace.active()&&RHWorkspace.state().panels.includes('rename-editor')&&document.activeElement?.tagName==='INPUT');
   await renderer.capture('fixture-rename');
   assert.equal(await page.evaluate(()=>document.activeElement.value),'Row 003.md');
+  {
+  const field=page.locator('input.rename-input');
+  const hit=await field.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    const probe={x:rect.left+18,y:rect.top+rect.height/2};
+    window.renameDrags=[];
+    window.addEventListener('dragstart',e=>window.renameDrags.push([e.target.tagName,[...e.dataTransfer.types]]),{capture:true,once:true});
+    return {...probe,w:rect.width,hit:el.ownerDocument.elementFromPoint(probe.x,probe.y)?.className};
+  });
+  const editorState=()=>page.evaluate(()=>{const e=document.activeElement;return {active:e.className,value:e.value,from:e.selectionStart,to:e.selectionEnd,sel:[...getTab().sel],drag:window.renameDrags};});
+  console.log('F2 click target',hit);
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  const keyboardEdit=await editorState();
+  console.log('F2 Shift',keyboardEdit);
+  await field.evaluate(el=>el.setSelectionRange(0,7));
+  await page.mouse.move(hit.x,hit.y);
+  await page.mouse.down();
+  await page.mouse.move(hit.x+19,hit.y,{steps:10});
+  await page.mouse.up();
+  const mouseEdit=await editorState();
+  console.log('F2 mouse',mouseEdit);
+  assert.deepEqual([keyboardEdit.from,keyboardEdit.to,keyboardEdit.sel],[0,2,[4]]);
+  assert.ok(mouseEdit.from>0&&mouseEdit.to>mouseEdit.from&&mouseEdit.to<7&&mouseEdit.active==='rename-input');
+  assert.deepEqual(mouseEdit.sel,[4]);
+  assert.deepEqual(mouseEdit.drag,[]);
+  await page.keyboard.press('Shift+ArrowRight');
+  const extended=await editorState();
+  assert.deepEqual([extended.from,extended.to,extended.sel],[mouseEdit.from,mouseEdit.to+1,[4]]);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Delete');
+  assert.equal(await field.inputValue(),'Row 003.md'.slice(0,mouseEdit.from)+'Row 003.md'.slice(mouseEdit.to));
+  await page.keyboard.press('Control+z');
+  assert.equal(await field.inputValue(),'Row 003.md');
+  await field.evaluate(el=>el.setSelectionRange(0,7));
+  }
+  await page.evaluate(()=>{window.previousEditKey=window.fixtureEditKey;});
   await page.keyboard.insertText('临时重命名');
-  await settle(()=>fixtureImageLayer.draw.some(p=>p.Text?.[3]==='临时重命名.md'));
+  await settle(()=>document.activeElement?.value==='临时重命名.md'&&window.fixtureEditKey&&window.fixtureEditKey!==window.previousEditKey&&
+    fixtureImageLayer.draw.some(p=>p.Photo?.[1]===window.fixtureEditKey));
   await page.keyboard.press('Escape');
   await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('rename-editor'));
   assert.equal(await page.evaluate(()=>getTab().entries[4].name),'Row 003.md');
+  assert.equal(await page.evaluate(()=>document.querySelector('#file-list [data-index="4"]').draggable),true);
   await page.evaluate(()=>{G.clipboard=null;RHWorkspace.invalidate();});
   console.log('PASS multi-file clipboard, delete prompt and rename');
   await beginDrag(await coords(2,false),await coords(6,false));

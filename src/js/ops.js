@@ -309,6 +309,10 @@ function startInlineRename(rowEl, file, isRight, onCancel) {
   input.type = "text";
   input.className = "rename-input";
   input.value = origName;
+  // Chromium can start HTML drag on a draggable ancestor before an input
+  // receives a text selection. Give the editor ownership until it closes.
+  const wasDraggable=rowEl.draggable;
+  rowEl.draggable=false;
   nameEl.replaceWith(input);
   try {
     input.focus({ preventScroll: true });
@@ -333,6 +337,7 @@ function startInlineRename(rowEl, file, isRight, onCancel) {
   let done = false;
   const commit = async () => {
     if (done) return; done = true;
+    rowEl.draggable=wasDraggable;
     const newName = input.value.trim();
     if (!input.isConnected) {
       flushDeferredRefresh();
@@ -351,6 +356,7 @@ function startInlineRename(rowEl, file, isRight, onCancel) {
   };
   const cancel = async () => {
     if (done) return; done = true;
+    rowEl.draggable=wasDraggable;
     if (input.isConnected) input.replaceWith(nameEl);
     nameEl.textContent = file.name;
     // Cancelling restores the original row, so keep it selected instead of
@@ -360,13 +366,22 @@ function startInlineRename(rowEl, file, isRight, onCancel) {
     flushDeferredRefresh();
   };
 
-  RHFilesUI.listen(input,"mousedown", e => { e.stopPropagation(); },undefined,"src.js.ops.startInlineRename.e8f3c0a4d1b2");
+  RHFilesUI.listen(input,"dragstart", e => { e.stopPropagation(); },undefined,"desktop.rename.dragtext");
+  RHFilesUI.listen(input,"contextmenu", e => { e.stopPropagation(); },undefined,"desktop.rename.context");
+  RHFilesUI.listen(input,"mousedown", e => {
+    e.stopPropagation();
+    // F2 preselects the stem. A plain press should start a fresh selection,
+    // including when it lands inside the old one. Keep Shift-click extension.
+    if(e.button===0&&!e.shiftKey&&e.detail===1&&input.selectionStart!==input.selectionEnd)
+      input.setSelectionRange(input.selectionStart,input.selectionStart);
+  },undefined,"src.js.ops.startInlineRename.e8f3c0a4d1b2");
   RHFilesUI.listen(input,"click", e => { e.stopPropagation(); },undefined,"src.js.ops.startInlineRename.7a91c5d4e2f3");
   RHFilesUI.listen(input,"dblclick", e => { e.stopPropagation(); },undefined,"src.js.ops.startInlineRename.4b62e8a1c9d0");
   RHFilesUI.listen(input,"keydown", e => {
+    e.stopPropagation();
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commit(); }
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    if (e.key === "Escape") { e.preventDefault(); cancel(); }
   },undefined,"src.js.ops.startInlineRename.b139a679e52e");
   RHFilesUI.listen(input,"blur", () => commit(),undefined,"src.js.ops.startInlineRename.1a8f1cf4d832");
   return true;

@@ -22,6 +22,70 @@
   };
   const visible=el=>el&&!el.hidden&&el.getClientRects().length>0;
   const measure=document.createElement('canvas');
+  const editLines=new WeakMap(),composing=new WeakMap();
+  // The WebView owns editing, including hit testing, UTF-16 offsets and IME.
+  // A separately shaped native string drifts from those offsets. Rasterize
+  // only the active single-line editor with its own font and selection.
+  function editLine(el,b,style,ratio,ink){
+    const value=el.value;
+    if(el.tagName!=='INPUT'||el.selectionStart==null||el.type==='password'||style.webkitTextSecurity&&style.webkitTextSecurity!=='none'||
+       !value||value.length>8192||!positive(b))return;
+    const d=Math.min(ratio,2048/b.w,256/b.h),w=Math.ceil(b.w*d),h=Math.ceil(b.h*d);
+    const start=el.selectionStart,end=el.selectionEnd;
+    // Android WebView's input.clientLeft already includes padding. Use the
+    // border box on both platforms so a 14px inset is never applied twice.
+    const left=(parseFloat(style.borderLeftWidth)||0)+(parseFloat(style.paddingLeft)||0);
+    const right=b.w-(parseFloat(style.borderRightWidth)||0)-(parseFloat(style.paddingRight)||0);
+    const font=style.font||[style.fontStyle,style.fontWeight,style.fontSize,style.fontFamily].join(' ');
+    const composition=composing.get(el);
+    const signature=JSON.stringify([value,start,end,el.scrollLeft,style.textAlign,style.direction,style.letterSpacing,
+      w,h,left,right,ink,font,composition]);
+    const old=editLines.get(el);
+    if(old?.signature===signature)return old;
+    const canvas=el.ownerDocument.createElement('canvas');
+    canvas.width=w;canvas.height=h;
+    const ctx=canvas.getContext('2d');
+    if(!ctx||right<=left)return;
+    ctx.scale(w/b.w,h/b.h);
+    ctx.font=font;
+    if(style.letterSpacing!=='normal')ctx.letterSpacing=style.letterSpacing;
+    const rtl=style.direction==='rtl';
+    ctx.direction=style.direction;ctx.textBaseline='middle';ctx.textAlign='left';
+    const run=ctx.measureText(value),size=parseFloat(style.fontSize);
+    const align=style.textAlign;
+    const gap=Math.max(0,right-left-run.width);
+    const offset=align==='center'?gap/2:align==='right'||align==='end'&&!rtl||align==='start'&&rtl?gap:0;
+    const x=left+offset-el.scrollLeft,y=b.h/2;
+    const pos=i=>{
+      const advance=ctx.measureText(value.slice(0,i)).width;
+      return x+(rtl?run.width-advance:advance);
+    };
+    ctx.beginPath();ctx.rect(left,0,right-left,b.h);ctx.clip();
+    if(start!==end){
+      ctx.fillStyle='#4383db65';
+      const rects=run.getSelectionRects?.(start,end);
+      if(rects?.length){
+        for(const r of rects)ctx.fillRect(x+r.x,y-size*.625,r.width,size*1.25);
+      }else ctx.fillRect(pos(start),y-size*.625,pos(end)-pos(start),size*1.25);
+    }
+    ctx.fillStyle=ink;
+    ctx.fillText(value,x,y);
+    if(composition){
+      const a=pos(composition.start),z=pos(composition.start+composition.length);
+      ctx.fillRect(a,y+size*.55,z-a,1);
+    }
+    if(start===end){
+      const pixels=Math.max(1,Math.round(d*.75)),width=pixels/d;
+      const cx=Math.max(left,Math.min(right-width,Math.round(pos(start)*d-pixels/2)/d));
+      ctx.fillStyle=style.colorScheme==='dark'||ink.toLowerCase().startsWith('#fff')?'#73adff':'#2777e4';
+      ctx.fillRect(cx,y-size*.62,width,size*1.24);
+    }
+    const data=canvas.toDataURL('image/png');
+    if(!data.startsWith('data:image/png;')||data.length>1100000)return;
+    const entry={signature,key:'photo:editor:'+session+'-'+(++serial),data};
+    editLines.set(el,entry);
+    return entry;
+  }
   const sources=new WeakMap();
   const session=crypto.getRandomValues(new Uint32Array(2)).join('-');
   let serial=0;
@@ -319,7 +383,8 @@
   }
 
   function snapshot(view,phone=false){
-    const draw=[],bitmaps=new Map(),initial=phone?[]:null,screen=box(0,0,innerWidth,innerHeight);
+    const draw=[],bitmaps=new Map(),screen=box(0,0,innerWidth,innerHeight);
+    let initial=phone?[]:null;
     const budget=phone?4400000:9600000;
     const ratio=Math.min(devicePixelRatio||1,Math.sqrt(budget/(screen.w*screen.h)));
     const fill=(b,r,bg,edge='')=>{if(positive(b)&&(bg||edge))draw.push({Box:[b,Math.max(0,Math.min(512,r||0)),bg,edge]})};
@@ -470,7 +535,7 @@
               if(!record.still)candidate={image:el,type,record,score};
             }
           }
-          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio,initial)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
+          if(!photo(draw,bitmaps,el,b,clip,style,opacity,ratio,phone?initial:null)&&el.complete&&el.alt)text(clipped,el.alt,sz,ink);
           return;
         }
         if(el.localName==='svg'){
@@ -507,6 +572,15 @@
           const inner=box(b.x+inset,b.y,b.w-inset*2-(el.tagName==='SELECT'?17:0),b.h);
           if(focus)fill(b,6,'','#4383db');
           if(!positive(inner))return;
+          if(focus&&!password&&ink){
+            const line=editLine(el,b,style,ratio,ink);
+            if(line){
+              bitmaps.set(line.key,()=>line.data);
+              if(!line.submitted)(initial??=[]).push({key:line.key,data:line.data,record:line,area:Infinity});
+              draw.push({Clip:clipped},{Photo:[b,line.key,0,box(0,0,1,1),255]},'EndClip');
+              return;
+            }
+          }
           draw.push({Clip:inner});
           const x=inner.x-el.scrollLeft;
           if(focus&&el.selectionStart!=null){
@@ -593,6 +667,13 @@
   function forget(image){sources.delete(image);}
   function observe(doc,invalidate,active){
     const update=event=>{
+      const el=event.target;
+      if(el?.tagName==='INPUT'){
+        if(event.type==='compositionstart')composing.set(el,{start:el.selectionStart||0,length:0});
+        if(event.type==='compositionupdate'&&composing.has(el))composing.get(el).length=event.data?.length||0;
+        if(event.type==='compositionend'||event.type==='focusout')composing.delete(el);
+        if(event.type==='focusout')editLines.delete(el);
+      }
       if(event.type==='load'&&event.target?.tagName==='IMG'){
         let map;
         try{map=event.target.ownerDocument.defaultView?.parent?.RHWorkspaceDocuments;}catch{}
@@ -601,7 +682,7 @@
       }
       if(active())invalidate();
     };
-    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','rhfiles-page-drawn','toggle','transitionrun','transitionend','animationend']){
+    for(const type of ['load','error','scroll','input','change','pointerover','pointerout','focusin','focusout','selectionchange','compositionstart','compositionupdate','compositionend','rhfiles-page-drawn','toggle','transitionrun','transitionend','animationend']){
       root.RHFilesUI.listen(doc,type,update,{capture:true,passive:true},'workspace.document.'+type);
     }
   }

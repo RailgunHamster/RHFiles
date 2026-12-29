@@ -542,11 +542,13 @@
     },{passive:false});
     listen(root,'keydown',e=>{
       if(e.ctrlKey&&e.shiftKey&&e.key==='F12'){e.preventDefault();e.stopImmediatePropagation();setMode(enabled?'web':'native');return}
+      if(e.target?.closest?.('input.rename-input,.tab-rename-input'))return;
       if(!shown||input.hidden||e.defaultPrevented||e.isComposing||adapter.blocked())return;
       if(!dragKey(e)&&adapter.key?.(e,send)!==true)return;
       e.preventDefault();e.stopImmediatePropagation();
     },true);
     listen(root,'keyup',e=>{
+      if(e.target?.closest?.('input.rename-input,.tab-rename-input'))return;
       if(dragKey(e)){e.preventDefault();e.stopImmediatePropagation()}
     },true);
     listen(root,'resize',invalidate);

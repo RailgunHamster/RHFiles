@@ -310,7 +310,10 @@ try{
   await until(async()=>(await state()).panels.includes('mobile-apps')&&await child.locator('.application-icon img').count()===2,'application grid draws both icons');
   const query=child.locator('#tool-extra input[type=search]');
   await query.fill('示例');
-  await until(async()=>await child.locator('.application-row').count()===1&&await page.evaluate(()=>fixtureGallery.some(d=>d.Photo)&&fixtureGallery.some(d=>d.Text?.[3]==='示例')&&!fixtureGallery.some(d=>d.Text?.[3]?.includes('音乐'))),'app search keeps the visible icon');
+  await until(async()=>await child.locator('.application-row').count()===1&&await query.inputValue()==='示例'&&await page.evaluate(()=>
+    fixtureGallery.some(d=>d.Photo&&!d.Photo[1].startsWith('photo:editor:'))&&
+    fixtureGallery.some(d=>d.Photo?.[1].startsWith('photo:editor:')&&fixtureUploads.has(d.Photo[1]))&&
+    !fixtureGallery.some(d=>d.Text?.[3]?.includes('音乐'))),'app search shows both the live query and matching icon');
   await capture('apps');
   await query.fill('');await query.blur();
   await page.evaluate(()=>window.rhfilesHandleBack());
@@ -363,7 +366,16 @@ try{
   await child.locator('body').evaluate(el=>{const w=el.ownerDocument.defaultView;w.promptResult=ui.prompt('重命名','示例.png','保存');});
   const filename=child.locator('#sheet-panel .sheet-form input');
   await filename.fill('新图片.png');
-  await until(()=>nativeForm('新图片.png'),'native rename editor follows input');
+  const editKey=()=>page.evaluate(()=>{
+    const key=window.fixtureGallery.find(d=>d.Photo?.[1].startsWith('photo:editor:'))?.Photo[1];
+    return RHWorkspace.state().panels.includes('mobile-form')&&window.fixtureUploads?.has(key)?key:null;
+  });
+  await until(editKey,'native rename editor receives one line texture');
+  assert.equal(await filename.inputValue(),'新图片.png');
+  const endKey=await editKey();
+  await filename.evaluate(e=>e.setSelectionRange(1,1));
+  await until(async()=>{const key=await editKey();return key&&key!==endKey;},'moving the caret replaces the complete edit line');
+  assert.equal(await filename.evaluate(e=>e.selectionStart),1);
   await capture('rename-entry');
   await child.locator('#sheet-panel .sheet-form button').filter({hasText:'取消'}).tap();
   assert.equal(await child.locator('body').evaluate(el=>el.ownerDocument.defaultView.promptResult),null);
