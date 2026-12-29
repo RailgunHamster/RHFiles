@@ -1,10 +1,10 @@
 {
-  "version": "0.1.147",
+  "version": "0.1.148",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RktOcjdXWXdEYkFyeHV2VlRJdk0wNlc0emdsSnZxMFFhcWlycUJTb01WeUdCdVJ3WkZXWWpaeTBjQ3lPMlM1dmI1MTJtckZ0SWgwTEJZdStvZEs2RUE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzA4MzAzCWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CjdOUFFCeWJHTmhUZUhXWTY3VEFvbWNCVEE5YUdMZTExMW5Nb1hRNlpuMG5hTHlSV2EzQktqODdRK0JqRjRHUURod2F6MmJET2hRRzFOWjdKeCtmM0FBPT0K",
-      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.147/RHFiles-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUblFJejFLdjc1RkJFL1VOOTZ6dlJRVmo4dG4xS21rMEI3dGpQVDQzMmF2NFlJL2pEUGlPeXlzVCsxUW8vejQ0MEJwMzJ3cXM4YzZUeDVPOWthcXBsRGp6VHRITVBNaGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTExODgxCWZpbGU6UkhGaWxlcy5hcHAudGFyLmd6CjVSZWd0NVE1N0swR24vaEFFMzZvTFhVanBYQlJVenFGckN2MmRkOW5PanNPWFlFQTBJOVZDcFlFN2wwSW82VlVwSzdzWENoaXVLMnZrYURwTVFaV0JRPT0K",
+      "url": "https://cnb.cool/railgunhamster/RHFiles/-/releases/download/macos-v0.1.148/RHFiles-macos-arm64.app.tar.gz"
     }
   },
-  "notes": "# RHFiles macOS 0.1.147\n\n2026-12-27\n\n## 中文\n\n1. 调整原生界面的导航、工具栏、文件图标、预览面板、回收站和设置布局。\n2. 优化列表滚动，连续滚动时保留合并事件中的完整位移。\n\n## English\n\n1. Refined navigation, toolbar, file icons, preview, Trash and settings in the native workspace.\n2. Reduced scroll latency and preserved the full travel of coalesced wheel events."
+  "notes": "# RHFiles macOS 0.1.148\n\n2026-12-28\n\n## 中文\n\n1. 修复左上角首个标签页与 macOS 窗口按钮重叠的问题。新建、恢复和从托盘重开的文件窗口都由系统留出标题栏空间。\n2. 原生文件界面使用 rh_text 排版和栅格化。修复阿拉伯文回退和 Apple 彩色表情的加载，调整缩放时保持文本与点击区域对齐。\n\n## English\n\n1. Keep the first tab clear of the macOS window buttons in new, restored and reopened file windows.\n2. Use rh_text for native text layout and rendering. Restore Arabic fallback and Apple color emoji, and keep painted text aligned with input at different scales."
 }
