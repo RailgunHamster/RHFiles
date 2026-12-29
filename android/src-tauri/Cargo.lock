@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-android"
-version = "0.1.86"
+version = "0.1.87"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",

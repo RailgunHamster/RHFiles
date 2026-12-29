@@ -222,8 +222,12 @@
       videoDirty=true;
       schedule();
     }
+    // On Android an ordinary task switch is not a lost surface. Keep the
+    // last frame until the next render. Actual surface loss, pagehide and
+    // mode changes still take the explicit teardown path.
+    const paused=()=>adapter.retainOnPause&&enabled&&shown&&!stopped&&document.hidden;
     function schedule(){
-      if(running||stopped)return;
+      if(running||stopped||paused())return;
       const motion=shown&&!blocked&&!document.hidden&&(events.length||tick);
       // Don't pay a second vsync after a native frame completes mid-drag.
       // Keep at most one native submission in flight and one latest sample.
@@ -318,11 +322,19 @@
       requested=0;if(running||stopped)return;running=true;lastMotion=performance.now();
       let snapshot,inspectRequest;
       try {
+        if(paused())return;
         const blockedReason=!enabled?(recovered?'startup-recovery':'web'):document.hidden?'hidden':adapter.blocked();
         if(blockedReason||!innerWidth||!innerHeight){
           blocked=true;reason=blockedReason||'zero-size';
           dirty=false;events=[];
           if(shown||needsHide)await hide(!enabled||document.hidden);
+          pending?.resolve([]);pending=null;
+          return;
+        }
+        if(shown&&!blocked&&last&&!last.model.presentation&&!last.model.overlay&&adapter.deferFolder?.()){
+          // No old row may receive input during the bounded hold. The adapter
+          // invalidates when the listing arrives or its loading timer expires.
+          dirty=false;events=[];tick=false;pendingPages=false;images=[];
           pending?.resolve([]);pending=null;
           return;
         }
@@ -403,6 +415,7 @@
         animation?.ack();
         lastDuration=Math.round((performance.now()-begin)*10)/10;
         tabDragUs=result.tabDragUs;
+        if(paused()){inspectRequest?.resolve([]);return;}
         if(!enabled||stopped||document.hidden||adapter.blocked()){
           inspectRequest?.resolve([]);blocked=true;
           await hide(!enabled||stopped||document.hidden);return
@@ -548,6 +561,12 @@
     listen(document,'visibilitychange',()=>{
       // Hidden WebViews may suspend rAF before another flush can run.
       if(document.hidden)root.RHWorkspaceDocuments?.stopAnimation();
+      if(paused()){
+        capturedMouse=null;spaceHeld=false;resetDrag();
+        adapter.suspend?.(scrolls);
+        events=[{kind:'blur',time:performance.now()}];tick=false;
+        pending?.resolve([]);pending=null;
+      }
       invalidate();
     });
     listen(root,'rhfiles-workspace-lost',()=>{void hide(true).finally(()=>{stopped=false;blocked=true;invalidate()});});

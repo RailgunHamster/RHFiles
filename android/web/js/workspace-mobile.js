@@ -245,7 +245,7 @@
       }
       invalidate();
     }
-    root.rhfilesWorkspacePane={snapshot,formKey,blocked,list,ready,nativeActive:()=>!!api()?.active(),offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
+    root.rhfilesWorkspacePane={snapshot,formKey,blocked,list,ready,holdingFolder:app.holdingFolder,deferFolder:app.deferFolder,nativeActive:()=>!!api()?.active(),offset(){return api()?.active()&&route===state.route?saved:null;},restoreScroll(){if(saved!=null&&route===state.route)$('filelist').scrollTop=saved;}};
     if(!workbench.child())host({frames:()=>[],mode:()=> 'single',active:()=>0,setActive:()=>{}});
   }
   // Estimate velocity from the last part of the actual gesture, before the
@@ -492,9 +492,14 @@
       const labels={},map=new Map(),bind=(id,el)=>{map.set(id,el);return id;};
       const frames=sources();
       const active=Math.max(0,frames.findIndex(f=>f.index===controller.active()));
+      const previous=providers;
       providers=frames.map(f=>f.win.rhfilesWorkspacePane);
       panes=frames.map(({el},i)=>{
         const {x,y}=el===$('app')?{x:0,y:0}:el.getBoundingClientRect();
+        // Keep the visible page and its thumbnail keys whilst awaiting I/O.
+        // Never dispatch a hit to the retained listing, including split panes.
+        if(providers[i]===previous[i]&&panes[i]&&providers[i].holdingFolder?.())
+          return {...panes[i],current:()=>false};
         return providers[i].snapshot(i,{x,y},bind,labels);
       });
       const batch=panes;
@@ -504,7 +509,7 @@
       const model={phone:true,labels,sidebarWidth:Math.max(...batch.map(p=>p.rail||0)),language:'zh-CN',active,rows:controller.mode()==='rows',
         dark:doc.documentElement.dataset.theme==='dark',palette:palette(doc.body,true),
         panes:panes.map(p=>p.model),tools:panes.map(p=>p.task).filter(Boolean),
-        overlay:menu(sheet,bind),notice:text(doc.querySelector('#toast:not([hidden])'))};
+        overlay:menu(sheet,bind),notice:text(doc.getElementById('folder-loading')||doc.querySelector('#toast:not([hidden])'))};
       return {model,selections:batch.map(p=>p.selected),rows:(i,from,to)=>batch[i].rows(from,to),
         image(key){
           if(key.startsWith('glyph:')){
@@ -543,7 +548,11 @@
       }
       return false;
     }
-    RHWorkspaceRuntime.create({pointer,motion,frameTimeoutMs:120,screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot(){
+    RHWorkspaceRuntime.create({pointer,motion,frameTimeoutMs:120,retainOnPause:true,
+      deferFolder(){
+        const frames=sources();
+        return frames.length===1&&frames[0].win.rhfilesWorkspacePane?.deferFolder();
+      },screenKey:controller.screenKey,guardKey:'rhfiles.workspace.first-frame',blocked,snapshot(){
       const view=documentView(),base=snapshot();
       return view?.layers?root.RHWorkspaceDocuments.overlay(base,view):base;
     },present,suspend(){

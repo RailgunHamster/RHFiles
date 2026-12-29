@@ -198,7 +198,7 @@ const androidGallery=(()=>{
   function open(entry,entries,app){
     if(mode()==='continuous')return androidContinuousGallery.open(entry,entries,app,register);
     const images=entries.filter(e=>!e.isDir&&e.kind==='image');if(!images.some(e=>e.path===entry.path))images.push(entry);
-    let index=images.findIndex(e=>e.path===entry.path),epoch=0,zoom=1,rotation=0,x=0,y=0,origin,samples=[],dx=0,dy=0,moved=false,sliding=false,settling=false,tapTimer,settleTimer;
+    let index=images.findIndex(e=>e.path===entry.path),zoom=1,rotation=0,x=0,y=0,origin,samples=[],dx=0,dy=0,moved=false,sliding=false,settling=false,tapTimer,settleTimer;
     const controller=new AbortController(),signal=controller.signal,points=new Map(),bind=imageLoader(app,signal,5);
     if(!ui.openSheet('',[]))return;const panel=document.getElementById('sheet-panel');panel.classList.add('viewer','image-viewer');
     const viewport=ui.el('div','media-viewport'),track=ui.el('div','gallery-track'),header=ui.el('header','viewer-topbar'),title=ui.el('div','viewer-filename'),toolbar=ui.el('div','viewer-toolbar'),info=ui.el('div','viewer-info');
@@ -218,25 +218,55 @@ const androidGallery=(()=>{
     if(!entry.external)header.insertBefore(icon('图片更多选项','more',()=>RHFilesAPI.invoke('gallery.more').catch(app.error)),header.children[2]);
     const clearView=register({mode:'paged',signal,entry:()=>images[index],entries:images,app,controls,refreshLabel:()=>{title.textContent=images[index].name;progressBar.update(index);},seek:seekAt,state:()=>({path:images[index].path,index,count:images.length,position:index,zoom,rotation,fullscreen:ui.isPreviewFullscreen(),previewIndex:progressBar.preview(),loopBoundary:boundary.state()})});
     function seekAt(at){clearTimeout(settleTimer);settling=sliding=false;points.clear();origin=null;index=at;render();}
-    function render(){
-      const token=++epoch;currentImage=null;
-      for(const old of track.querySelectorAll('img')){old.onload=old.onerror=null;old.removeAttribute('src');}
-      track.replaceChildren();track.style.transition='none';track.style.transform='translateX(0px)';dx=dy=0;zoom=1;x=y=0;rotation=0;
+    // Keep the actual decoded element that just slid into view. The native
+    // renderer identifies textures by that element, not by its file name.
+    let pages=[];
+    function dispose(slot){
+      slot.live=false;
+      slot.image.onload=slot.image.onerror=null;
+      slot.image.removeAttribute('src');
+      slot.page.remove();
+    }
+    function create(item,relative){
+      const page=ui.el('div','gallery-page'),image=new Image();
+      image.crossOrigin='anonymous';image.className='full-media';image.decoding='async';image.draggable=false;
+      const status=ui.el('div','gallery-load-state','正在读取图片…');
+      page.append(image,status);track.append(page);
+      const slot={item,page,image,status,relative,live:true};
+      bind(item,image,status,()=>slot.live,()=>Math.abs(slot.relative),()=>{
+        // Offscreen pages may otherwise be decoded only when they first move
+        // into view. A rejected warmup must not suppress the normal load UI.
+        if(slot.relative&&!item.external&&!item.path.startsWith('remote://')&&image.decode)
+          image.decode().catch(()=>{});
+      });
+      return slot;
+    }
+    function render(delta=0){
+      track.style.transition='none';track.style.transform='translateX(0px)';dx=dy=0;zoom=1;x=y=0;rotation=0;
       title.textContent=images[index].name;info.textContent=(index+1)+' / '+images.length;previous.disabled=next.disabled=images.length<2;progressBar.update(index);
-      for(const relative of images.length<2?[0]:[0,1,-1]){
-        const item=images[((index+relative)%images.length+images.length)%images.length];
-        const page=ui.el('div','gallery-page');page.style.left=relative*100+'%';page.dataset.relative=relative;
-        const image=new Image();image.crossOrigin='anonymous';image.className='full-media';image.alt=relative===0?item.name:'';image.decoding='async';image.draggable=false;
-        const status=ui.el('div','gallery-load-state','正在读取图片…');page.append(image,status);track.append(page);if(relative===0)currentImage=image;
-        bind(item,image,status,()=>token===epoch,()=>Math.abs(relative));
-      }
+      const old=new Set(pages);
+      pages=(images.length<2?[0]:[0,1,-1]).map(relative=>{
+        const item=images[(index+relative+images.length)%images.length];
+        // With two pictures both neighbors show the same file. Prefer
+        // exactly the one the user saw, and consume each slot at most once.
+        const matches=[...old].filter(p=>p.item===item&&!p.status.classList.contains('danger'));
+        const slot=matches.find(p=>p.relative===relative+delta)||matches[0]||create(item,relative);
+        old.delete(slot);
+        slot.relative=relative;
+        slot.page.style.left=relative*100+'%';slot.page.dataset.relative=relative;
+        slot.image.alt=relative===0?item.name:'';
+        slot.image.style.transform='';
+        if(relative===0)currentImage=slot.image;
+        return slot;
+      });
+      old.forEach(dispose);
     }
     function animate(delta){
       if(settling||signal.aborted)return;
       if(images.length<2)delta=0;
       const wrapped=delta&&(index+delta<0||index+delta>=images.length);settling=true;sliding=false;const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:220;
       track.style.transition=`transform ${duration}ms cubic-bezier(.2,.7,.3,1)`;track.style.transform=`translateX(${-delta*viewport.clientWidth}px)`;
-      settleTimer=setTimeout(()=>{settling=false;if(delta){index=((index+delta)%images.length+images.length)%images.length;render();if(wrapped)boundary.notify(delta);}else{track.style.transition='none';dx=dy=0;}},duration+20);
+      settleTimer=setTimeout(()=>{settling=false;if(delta){index=((index+delta)%images.length+images.length)%images.length;render(delta);if(wrapped)boundary.notify(delta);}else{track.style.transition='none';dx=dy=0;}},duration+20);
     }
     RHFilesUI.listen(viewport,'pointerdown',event=>{
       if(settling)return;points.set(event.pointerId,[event.clientX,event.clientY]);try{viewport.setPointerCapture(event.pointerId);}catch{}
@@ -266,7 +296,7 @@ const androidGallery=(()=>{
     RHFilesUI.listen(viewport,'dblclick',()=>{clearTimeout(tapTimer);zoom=zoom===1?2:1;x=y=0;transform();},{signal},"android.web.js.gallery.open.ecc9bd5c139a");
     RHFilesUI.listen(viewport,'wheel',event=>{event.preventDefault();zoom=Math.max(.25,Math.min(8,zoom*(event.deltaY>0?.9:1.1)));transform();},{passive:false,signal},"android.web.js.gallery.open.eb6ce9fd7939");
     RHFilesUI.listen(document,'keydown',event=>{if(event.target.closest?.('dialog')||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName))return;if(event.key==='ArrowRight')animate(1);if(event.key==='ArrowLeft')animate(-1);if(event.key==='Home')seekAt(0);if(event.key==='End')seekAt(images.length-1);},{signal},"android.web.js.gallery.open.ea5a60ea371d");
-    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();clearTimeout(tapTimer);clearTimeout(settleTimer);epoch++;for(const image of track.querySelectorAll('img'))image.removeAttribute('src');});
+    ui.onClosed(()=>{boundary.destroy();clearView();controller.abort();clearTimeout(tapTimer);clearTimeout(settleTimer);pages.forEach(dispose);pages=[];});
     render();
   }
   return {open,openReceived,imageLoader,mode,setMode,state,control,auto,seek,progress,modeSwitch,more,remove};

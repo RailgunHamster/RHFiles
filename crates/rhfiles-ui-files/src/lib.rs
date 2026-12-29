@@ -228,7 +228,7 @@ pub fn layout(req: &Request) -> Scene {
     let trash = p.layout == "recycle";
     if trash {
         b = recycle::heading(&mut s, b, req);
-    } else if !phone && !tiles && !miller {
+    } else if !phone && !miller {
         header(&mut s, b.inner(0., 0., b.w, 32.), req);
         b = b.inner(0., 32., b.w, b.h - 32.);
     }
@@ -502,6 +502,27 @@ mod tests {
             assert!(s.draw.len() < 500);
         }
     }
+    #[test]
+    fn desktop_tiles_share_sort_targets_and_leave_the_header_outside_scrolling() {
+        for mode in ["thumbnails", "cards"] {
+            for count in [0, 600] {
+                let mut r = request(mode, count);
+                r.model.panes[0].sort = "modified".into();
+                let scene = layout(&r);
+                for field in ["name", "modified", "created", "type", "size"] {
+                    let key = format!("sort:0:{field}");
+                    assert!(scene.draw.iter().any(|op| matches!(op, Paint::Hit(b, id, _) if id == &key && b.bottom() <= scene.scrolls[0].rect.y)));
+                }
+                r.model.phone = true;
+                let mobile = layout(&r);
+                assert!(!mobile
+                    .draw
+                    .iter()
+                    .any(|op| matches!(op, Paint::Hit(_, id, _) if id.starts_with("sort:"))));
+            }
+        }
+    }
+
     #[test]
     fn no_stale_hit_or_single_page_scrollbar() {
         let r = request("details", 2);

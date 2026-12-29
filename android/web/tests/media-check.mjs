@@ -29,10 +29,15 @@ try{
  check(await page.evaluate(()=>!__media.calls.some(c=>c.command==='job.start')),'viewing network images/video never starts a copy task');
  await page.getByRole('button',{name:'返回文件列表',exact:true}).click();await drawer();await page.locator('#roots button').filter({hasText:'内部存储'}).click();await name('b.jpg').click();
  check(await page.locator('.gallery-page').count()===3,'gallery contains only current and adjacent pages');
+ const slot=relative=>page.locator('.gallery-page[data-relative="'+relative+'"] img');
+ const oldCenter=await slot(0).elementHandle(),nextImage=await slot(1).elementHandle();
+ await nextImage.evaluate(img=>img.decode());
  const viewport=page.locator('.media-viewport');await viewport.dispatchEvent('pointerdown',{pointerId:1,pointerType:'touch',clientX:300,clientY:350,button:0});await viewport.dispatchEvent('pointermove',{pointerId:1,pointerType:'touch',clientX:180,clientY:351});
  const geometry=await page.evaluate(()=>{const c=document.querySelector('.gallery-page[data-relative="0"]').getBoundingClientRect(),n=document.querySelector('.gallery-page[data-relative="1"]').getBoundingClientRect();return {left:c.left,gap:n.left-c.right}});
  check(geometry.left<-90&&Math.abs(geometry.gap)<1,'pictures follow the finger while adjacent edges remain joined');
  await viewport.dispatchEvent('pointerup',{pointerId:1,pointerType:'touch',clientX:180,clientY:351});await page.waitForFunction(()=>document.querySelector('#viewer-filename').textContent==='c.jpg');check(true,'one-fifth swipe settles to the next picture');
+ check(await slot(0).evaluate((img,next)=>img===next&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible',nextImage),'the predecoded neighboring image survives swipe settlement');
+ check(await slot(-1).evaluate((img,previous)=>img===previous,oldCenter),'the old center is retained for reversal');
  await page.getByRole('button',{name:'上一张',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#viewer-filename').textContent==='b.jpg');
  await viewport.dispatchEvent('pointerdown',{pointerId:2,pointerType:'touch',clientX:250,clientY:300});await viewport.dispatchEvent('pointermove',{pointerId:2,pointerType:'touch',clientX:210,clientY:301});await viewport.dispatchEvent('pointercancel',{pointerId:2,pointerType:'touch'});await page.waitForTimeout(300);
  check(await page.locator('#viewer-filename').innerText()==='b.jpg','canceled image swipe springs back without changing the file');

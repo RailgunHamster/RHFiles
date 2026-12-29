@@ -239,7 +239,10 @@
     const layout=el.dataset.layout;
     const selected=el.matches('.active,.active-toggle,.selected,[aria-pressed=true]');
     const faded=el.matches('.cmd-context-action')&&document.body.dataset.hasSelection!=='true';
-    const ink=faded?getComputedStyle(document.body).getPropertyValue('--text-4').trim():undefined;
+    // Do not bake a CSS transition's previous color into a cached SVG.
+    // The native button background and glyph must use the same state.
+    const color=faded?'--text-4':layout?(selected?'--accent':'--text-3'):null;
+    const ink=color?getComputedStyle(el).getPropertyValue(color).trim():undefined;
     return {id:bind(layout?'layout:'+layout:'toolbar:'+name,el),title:trim(el.textContent)||trim(el.title),
       icon:RHWorkspaceRuntime.glyph(el,layout||codes[name]||'more',ink),color:faded?'dim':'',
       group:el.matches('.cmd-context-action')&&!faded,disabled:!!el.disabled||el.matches('.disabled,[aria-disabled=true]'),

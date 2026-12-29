@@ -539,6 +539,14 @@ impl Engine {
         // A frame callback can be older than the last coalesced touch sample.
         e.time = e.time.max(self.last_time);
         let over = self.hit(e.x, e.y).cloned();
+        if e.kind == "move" && !self.model.phone && !e.touch && self.captures.is_empty() {
+            let target = over.as_ref().filter(|h| h.id.starts_with("layout:"));
+            if target.map(|h| &h.id) != self.layout_hover.as_ref().map(|v| &v.0) {
+                self.layout_hover = target.map(|h| (h.id.clone(), e.time));
+            }
+        } else if e.kind != "tick" {
+            self.layout_hover = None;
+        }
         match e.kind.as_str() {
             "down" => {
                 self.pointer = Some([e.x, e.y]);
@@ -641,6 +649,48 @@ mod tests {
     use super::*;
     use rhfiles_ui_kit::rect;
 
+    #[test]
+    fn layout_hover_uses_localized_title_and_clears_on_leave_or_press() {
+        let mut host = Engine::default();
+        host.screen = rect(0., 0., 320., 240.);
+        for (i, mode) in ["details", "thumbnails", "cards", "columns"]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("layout:{mode}");
+            let x = 208. + i as f32 * 28.;
+            host.hits.push(Hit {
+                id: id.clone(),
+                rect: rect(x, 0., 27., 27.),
+            });
+            host.model.tools.push(rhfiles_ui_kit::Command {
+                id,
+                title: format!("translated {mode}"),
+                ..Default::default()
+            });
+            let time = 1000. * i as f64;
+            let input = |kind: &str, dt: f64| Input {
+                kind: kind.into(),
+                x: x + 10.,
+                y: 10.,
+                time: time + dt,
+                ..Default::default()
+            };
+            host.process(input("move", 0.));
+            assert!(!host.layout_tip().unwrap().2);
+            host.process(input("tick", 450.));
+            let (_, title, ready) = host.layout_tip().unwrap();
+            assert!(ready);
+            assert_eq!(title, format!("translated {mode}"));
+            assert!(!host.desktop_feedback().draw.is_empty());
+            host.process(input("leave", 460.));
+            assert!(host.layout_tip().is_none());
+            host.process(input("move", 480.));
+            host.process(input("down", 490.));
+            assert!(host.layout_tip().is_none());
+            host.suspend();
+        }
+    }
     fn tab_host() -> Engine {
         let mut host = Engine::default();
         host.screen = rect(0., 0., 720., 500.);

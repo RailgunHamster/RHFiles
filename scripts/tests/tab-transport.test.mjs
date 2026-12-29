@@ -6,11 +6,13 @@ import {webcrypto} from 'node:crypto';
 
 // Drive the shipped transport with a controlled clock. A slow native reply
 // must neither queue hundreds of obsolete positions nor swallow the release.
-function transport(snapshot=()=>({model:{panes:[]}})){
+function transport(snapshot=()=>({model:{panes:[]}}),options={}){
   const events=new Map(),requests=[],timers=new Map(),frames=new Map();
   let now=10,seq=0;
   const input={style:{},focus(){},setAttribute(){},setPointerCapture(){}};
-  const win={__TAURI_INTERNALS__:{invoke:(cmd,{frame})=>{
+  const hides=[];
+  const win={__TAURI_INTERNALS__:{invoke:(cmd,{frame,release})=>{
+    if(cmd==='workspace_hide'){hides.push(release);return Promise.resolve()}
     assert.equal(cmd,'workspace_frame');
     return new Promise(resolve=>requests.push({frame,reply:result=>resolve({frame:frame.sequence,scrolls:[],...result})}));
   }}};
@@ -24,7 +26,7 @@ function transport(snapshot=()=>({model:{panes:[]}})){
     clearTimeout:id=>timers.delete(id),requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq},
     cancelAnimationFrame:id=>frames.delete(id)};
   runInNewContext(readFileSync(new URL('../../src/js/workspace-runtime.js',import.meta.url),'utf8'),env);
-  const api=win.RHWorkspaceRuntime.create({blocked:()=>false,snapshot});
+  const api=win.RHWorkspaceRuntime.create({blocked:()=>false,snapshot,...options});
   function dispatch(type,x,pointerId=1,trusted=true){
     const e={type,isTrusted:trusted,isPrimary:true,clientX:x,clientY:10,pointerId,pointerType:'mouse',button:0,buttons:type==='pointerup'?0:1,
       timeStamp:now,target:x<0?env.document:input,stopPropagation(){}};
@@ -37,7 +39,13 @@ function transport(snapshot=()=>({model:{panes:[]}})){
     for(const [id,t] of timers)if(t.at<=now){timers.delete(id);t.fn()}
     await settle();
   }
-  return {api,dispatch,requests,advance,frames,async start(){
+  return {api,dispatch,requests,advance,frames,hides,
+    visibility(hidden){env.document.hidden=hidden;events.get(env.document).get('visibilitychange')();},
+    async paint(){
+      for(const [id,cb] of [...frames]){frames.delete(id);cb(now);}
+      await settle();
+    },
+    async start(){
     const [id,cb]=frames.entries().next().value;
     frames.delete(id);cb(now);requests[0].reply();await settle();
     assert(api.active(),api.state().reason);
@@ -115,4 +123,45 @@ test('only a live native file hit may transfer to Windows, once, before release'
     await q.advance(42);
     assert.deepEqual(calls,['outside','slow','stationary'].includes(mode)?[[1,1,3,12]]:[],mode);
   }
+});
+
+test('Android task switches retain the last frame and explicit teardown still releases it',async()=>{
+  const t=transport(()=>({model:{phone:true,panes:[]}}),{retainOnPause:true,frameTimeoutMs:120});
+  await t.start();
+  t.visibility(true);
+  await t.advance(150);
+  await t.paint();
+  assert.deepEqual(t.hides,[]);
+  assert.equal(t.requests.length,1);
+  assert(t.api.active());
+  t.visibility(false);
+  await t.paint();
+  assert.equal(t.requests[1].frame.events[0].kind,'blur');
+  t.requests[1].reply();
+  await t.advance(5);
+  await t.paint();
+  assert.equal(t.requests[2].frame.model.phone,true);
+  t.requests[2].reply();
+  await t.advance(1);
+  t.api.setMode('web');
+  await t.paint();
+  assert(!t.api.active());
+  assert(t.hides.includes(true));
+});
+
+test('a fast Android directory change sends no transient empty list or stale input',async()=>{
+  let holding=false,count=5;
+  const t=transport(()=>({model:{phone:true,panes:[],fixtureCount:count}}),{deferFolder:()=>holding});
+  await t.start();
+  holding=true;count=0;t.api.invalidate();
+  await t.paint();
+  assert.equal(t.requests.length,1);
+  t.dispatch('pointerdown',25);await t.advance(15);await t.paint();
+  assert.equal(t.requests.length,1);
+  holding=false;count=7;t.api.invalidate();
+  await t.paint();
+  assert.equal(t.requests[1].frame.model.fixtureCount,7);
+  assert(!t.requests[1].frame.events.some(e=>e.kind==='down'));
+  assert.deepEqual(t.hides,[]);
+  t.requests[1].reply();
 });

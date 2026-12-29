@@ -253,11 +253,38 @@ impl Engine {
             .and_then(|c| Some((c.start.pointer, c.pane, self.drag_count(c), c.row()?)))
     }
 
+    pub(crate) fn layout_tip(&self) -> Option<(Bounds, &str, bool)> {
+        let (id, start) = self.layout_hover.as_ref()?;
+        let [x, y] = self.pointer?;
+        let hit = self.hit(x, y).filter(|h| h.id == *id)?;
+        let tool = self
+            .model
+            .tools
+            .iter()
+            .find(|t| t.id == *id && !t.title.is_empty())?;
+        Some((hit.rect, &tool.title, self.last_time - start >= 420.))
+    }
+
     pub(crate) fn desktop_feedback(&self) -> Scene {
         let mut s = Scene::new();
 
         if self.model.phone {
             return s;
+        }
+        if let Some((button, title, true)) = self.layout_tip() {
+            let screen = self.screen;
+            let width = (rhfiles_ui_kit::advance(title, 12.) + 24.).min((screen.w - 8.).max(1.));
+            let x = (button.x + (button.w - width) / 2.)
+                .min(screen.right() - width - 4.)
+                .max(screen.x + 4.);
+            let y = if button.bottom() + 38. <= screen.bottom() {
+                button.bottom() + 6.
+            } else {
+                (button.y - 34.).max(screen.y)
+            };
+            let tip = rect(x, y, width, 28.);
+            s.round(tip, 6., "card", "border");
+            s.center(tip, title, 12., "text");
         }
         for c in self.captures.values() {
             let e = &c.last;

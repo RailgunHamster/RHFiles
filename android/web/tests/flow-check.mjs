@@ -297,8 +297,14 @@ try{
     const {context,page:p,errors}=await pageFor();await tile(p,'storage-0').waitFor();await storage(p);
     await p.evaluate(()=>{window.__model.delay={cmd:'list_dir',path:'/storage/emulated/0/Download'};});
     await row(p,'Download').click();await p.waitForFunction(()=>!!window.__model.release);
+    check(await p.evaluate(()=>{
+      const list=document.getElementById('filelist');
+      return list.inert&&!list.hidden&&list.textContent.includes('notes.txt')&&document.getElementById('placeholder').hidden;
+    }),'Pending local folder holds the previous list without allowing stale input');
+    await p.locator('#folder-loading').waitFor({state:'visible',timeout:3000});
+    check(await p.locator('#filelist').evaluate(el=>!el.hidden&&el.inert&&el.textContent.includes('notes.txt')),'Slow listing shows progress without replacing the old rows');
     await home(p);await p.evaluate(()=>{window.__model.delay=null;window.__model.release();});await p.waitForTimeout(80);
-    check(await p.locator('#home').isVisible()&&await p.locator('#filelist').isHidden(),'Late directory response cannot replace Home');
+    check(await p.locator('#home').isVisible()&&await p.locator('#filelist').isHidden()&&!await p.locator('#folder-loading').count()&&await p.locator('#filelist').evaluate(el=>!el.inert),'Late directory response cannot replace Home');
     await storage(p);await more(p,'notes.txt');await choose(p,'复制');await row(p,'备份').click();
     await p.evaluate(()=>window.__model.reject='copy_entries');await p.click('#btn-paste');await p.waitForFunction(()=>document.getElementById('task-bar').hidden);
     check(await p.locator('#paste-bar').isVisible(),'Rejected transfer preserves clipboard for retry');

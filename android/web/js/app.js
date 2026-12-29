@@ -416,6 +416,18 @@
   async function clearRetiredFavorites(){if(!api.featuresAvailable())return;const ids=new Set(await api.native('connection.retired').catch(()=>[])),next=state.favorites.filter(e=>!ids.has(mobileList.remoteId(e.path)));if(next.length!==state.favorites.length){state.favorites=next;cache('rhfiles.favorites',JSON.stringify(next));}}
   function removeFavoritePrefix(prefix){state.favorites=state.favorites.filter(e=>!e.path.startsWith(prefix));cache('rhfiles.favorites',JSON.stringify(state.favorites));renderDrawer();}
 
+  // Keep the last populated surface until a local directory is ready. Both
+  // the WebView and native presenter must stop accepting old-row actions.
+  let folderHold=0,folderNotice=null;
+  function finishFolderHold(){
+    if(!folderHold)return;
+    clearTimeout(folderHold);folderHold=0;
+    folderNotice?.remove();folderNotice=null;
+    for(const name of ['home','filelist']){
+      $(name).inert=false;
+      $(name).hidden=true;
+    }
+  }
   // Request IDs make old directory/search/preview responses unable to replace a
   // newer screen. The in-app back stack is independent of WebView history.
   async function go(route, options = {}) {
@@ -429,8 +441,20 @@
     const id = ++navigationId;
     ++searchId; clearTimeout(searchTimer);
     state.route = { ...route }; state.selected.clear(); state.entries = []; state.listing = null; state.busy = true;state.navigationError=null;state.staleError=null;
-    for (const name of ['home', 'filelist', 'tool-page', 'placeholder']) $(name).hidden = true;
-    renderShell();
+    finishFolderHold();
+    const previous=route.screen==='folder'&&route.path?.startsWith('/')&&
+      ['home','filelist'].map($).find(node=>!node.hidden);
+    for (const name of ['home', 'filelist', 'tool-page', 'placeholder']) if($(name)!==previous)$(name).hidden=true;
+    if(previous){
+      previous.inert=true;
+      folderHold=setTimeout(()=>{
+        if(id!==navigationId)return;
+        folderNotice=ui.el('div','toast','正在读取文件夹…');
+        folderNotice.id='folder-loading';
+        folderNotice.setAttribute('role','status');
+        document.body.append(folderNotice);
+      },450);
+    }else renderShell();
     try {
       if (route.screen === 'home') { renderHome(); $('home').hidden = false; }
       else if (route.screen === 'tool') {
@@ -444,7 +468,7 @@
           await androidUsage.enter(route.path||state.root);
         }
       } else if (route.screen === 'folder') {
-        showPlaceholder('正在读取文件夹…');
+        if(!folderHold)showPlaceholder('正在读取文件夹…');
         if(api.featuresAvailable()&&route.path.startsWith('remote://')&&!await androidFeatures.beforeRemoteNavigate(route.path,()=>id===navigationId)){
           if(id===navigationId)showPlaceholder('此网络位置待补填密码\n密码不会随配置同步，请在本机补填后连接。',()=>go(route,{replace:true}),'补填密码');
           return;
@@ -452,6 +476,7 @@
         if(id!==navigationId)return;
         const listing = await api.listDir({ path: route.path });
         if (id !== navigationId) return;
+        if(folderHold){finishFolderHold();renderShell();}
         const rawEntries = listing.entries || [];
         state.route.path = listing.path; state.listing = listing;
         state.stack = androidNavStack.clean(state.stack, state.route);
@@ -492,6 +517,7 @@
       }
     } catch (err) {
       if (id !== navigationId) return;
+      finishFolderHold();
       state.navigationError=String(err?.message||err);
       showPlaceholder('无法打开此位置\n' + (err?.message || err), () => go(route, { replace: true }));
     } finally {
@@ -574,7 +600,7 @@
   let listGeometry;
   function captureListPosition(exclude=[]){const node=$('filelist');if(!isList()||node.hidden)return null;return mobileList.capturePosition(currentEntries(),node.scrollTop,node.clientHeight,state.view==='grid'?136:64,state.view==='grid'?Math.max(2,Math.floor(node.clientWidth/112)):1,exclude);}
   function renderList(scrollOverride,position=null) {
-    if (!isList() || $('filelist').hidden) return;
+    if (folderHold || !isList() || $('filelist').hidden) return;
     const container = $('filelist'), list = currentEntries();
     window.rhfilesWorkspacePane?.list(list, scrollOverride,position);
     container.dispatchEvent(new Event('rhfiles-list-reset'));
@@ -1410,7 +1436,7 @@
     androidWaterfall.init({state,go,folderRoute,button,action,error,pathLabel,folderDisplayName,copyablePath,setClipboard,remove,openMedia:openWaterfallMedia});
     androidUpdates.init({go,error});
     window.rhfilesHandleBack = () => (!workbench.child() && window.RHMobileWorkspace?.back()) || (state.permissions ? back() : true);
-    window.RHMobileWorkspace?.pane({state,ready:()=>bootReady,renderDrawer,activate,entryMenu,paintSelection,
+    window.RHMobileWorkspace?.pane({state,holdingFolder:()=>!!folderHold,deferFolder:()=>!!folderHold&&!folderNotice,ready:()=>bootReady,renderDrawer,activate,entryMenu,paintSelection,
       startSelection,toggleSelection,clearSelection,remove,thumbnails,entryVolumeSpace,pathLabel,favoriteLabel,
       currentEntries,go,promptDeviceWindowsPath});
     window.rhfilesPane={snapshot:()=>({route:{...state.route},busy:state.busy,ready:bootReady}),refresh:()=>refreshCurrent().catch(error)};

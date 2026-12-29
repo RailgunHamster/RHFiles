@@ -106,6 +106,7 @@ pub struct Engine {
     pub(crate) drawer: Option<(usize, f32)>,
     pub(crate) drawer_target: Option<f32>,
     pub(crate) pointer: Option<[f32; 2]>,
+    pub(crate) layout_hover: Option<(String, f64)>,
     pub(crate) last_click: Option<(String, f64, f32, f32)>,
     pub(crate) last_time: f64,
     pub(crate) dirty: bool,
@@ -198,6 +199,7 @@ impl Engine {
                 self.drawer = None;
                 self.drawer_target = None;
                 self.pointer = None;
+                self.layout_hover = None;
                 self.last_click = None;
             }
             for (i, p) in model.panes.iter().enumerate() {
@@ -328,7 +330,8 @@ impl Engine {
             } else {
                 cursor.into()
             },
-            wants_tick: !self.velocity.is_empty()
+            wants_tick: self.layout_tip().is_some_and(|(_, _, ready)| !ready)
+                || !self.velocity.is_empty()
                 || self.drawer_target.is_some()
                 || self.captures.values().any(|c| c.waiting()),
             panels: self
@@ -532,6 +535,7 @@ impl Engine {
         self.drawer_target = None;
         self.last_click = None;
         self.pointer = None;
+        self.layout_hover = None;
         self.dirty = true;
     }
 }
