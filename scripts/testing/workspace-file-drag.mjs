@@ -29,7 +29,7 @@ try{
   console.log('Evidence',app.artifactDir);
   await wait('G.startupReady&&RHWorkspace.active()&&I18N.zh','native workspace');
   const base=join(app.directory,'drag-fixture');
-  const folders=['A.one','B','C','D','E','F','G','H','I','J'],dest='K',files=['a.txt','b.txt','z.txt'];
+  const folders=['01 角色模型','02 场景模型','03 地表贴图','04 动作捕捉','05 界面设计','06 音效素材','07 美术资源','08 验收截图','09 星港宣传图夏季发布会最终修订稿横版','10 星港宣传图夏季发布会最终修订稿竖版'],dest='11 本月交付',files=['a.txt','b.txt','z.txt'];
   mkdirSync(base);
   for(const name of [...folders,dest]){
     mkdirSync(join(base,name));
@@ -55,68 +55,107 @@ try{
     const r=await row(name);
     for(const type of ['mousePressed','mouseReleased'])await mouse(type,r.x+32,r.y+r.h/2,false,shift);
   }
-  async function start(name,selected,press,folderCount,ctrl=false,live=false){
+  const key=async(code,down=true,ctrl=false,repeat=false)=>{
+    const vk={Space:32,Home:36,End:35,PageDown:34,PageUp:33,ControlLeft:17};
+    await app.send('Input.dispatchKeyEvent',{type:down?'keyDown':'keyUp',code,autoRepeat:repeat,
+      key:code==='Space'?' ':code==='ControlLeft'?'Control':code,windowsVirtualKeyCode:vk[code],modifiers:ctrl?2:0});
+  };
+  const tap=async code=>{await key(code);await key(code,false)};
+  let pos;
+  async function capture(name,{count,folders,expanded=false,ctrl=false,target=false,page=0}){
+    await sleep(220);
+    const bmp=await app.readMainFrame();
+    copyFileSync(bmp.path,join(app.artifactDir,name+'.bmp'));
+    const b=readFileSync(bmp.path);
+    const compact=count>10&&!expanded,cols=count>5&&!compact?2:1;
+    const shown=compact?5:expanded?Math.min(20,count-page):count;
+    const width=(expanded?(cols===2?672:464):cols===2?408:compact||target?292:248)+(ctrl?30:0);
+    const h=12+Math.ceil(shown/cols)*(count===1?28:29)+(compact||expanded&&count>shown?28:0)+(target?28:0);
+    const axis=(p,size,max)=>p+size+16<=max?p+16:Math.max(0,p-size-16);
+    const card={x:axis(pos.x,width,viewport[0]),y:axis(pos.y,h,viewport[1]),w:width,h};
+    const parts=folderComponents(b,viewport,card);
+    console.log(name,JSON.stringify(card),'folder icons',parts.length);
+    assert.equal(parts.length,folders,name+' visible folder icons');
+    for(const bottom of [false,true])checkTabBorder(b,viewport,card,bottom);
+    // Every visible row must contain ink to the right of its icon. This
+    // rejects the previous icons-only release and empty/blank labels.
+    const w=b.readInt32LE(18),height=b.readInt32LE(22),offset=b.readUInt32LE(10);
+    const sx=w/viewport[0],sy=Math.abs(height)/viewport[1],cell=(width-16-(ctrl?30:0))/cols;
+    const sig=(x,y)=>{
+      const px=Math.floor((card.x+x)*sx),py=Math.floor((card.y+y)*sy);
+      const i=offset+4*((height<0?py:height-1-py)*w+px);
+      return [b[i+2],b[i+1],b[i]];
+    };
+    const background=sig(6,14);
+    // Accent blue on the dark background has very little red contrast.
+    const contrast=(x,y)=>Math.max(...sig(x,y).map((v,i)=>Math.abs(v-background[i])));
+    function ink(x,y,width,rows=23){
+      let n=0;
+      for(let j=0;j<rows;j+=.5)for(let k=0;k<width;k+=.5)if(contrast(x+k,y+j)>60)n++;
+      return n;
+    }
+    for(let i=0;i<shown;i++){
+      const col=i%cols,line=Math.floor(i/cols);
+      assert(ink(37+col*cell,9+line*29,cell-35)>14,'missing visible name '+i);
+      if(i<folders)assert(parts.some(p=>Math.abs(p.x-20-col*cell)<3&&Math.abs(p.y-20-line*29)<4),'missing icon beside item '+i);
+    }
+    if(target||compact||expanded&&count>shown)assert(ink(12,h-30,width-24)>60,'missing action or paging footer');
+    if(ctrl)assert(contrast(width-16,h/2+5)>100,'copy badge');
+    assert(await ev('RHWorkspace.active()'));
+    return card;
+  }
+  async function start(name,selected,press,folders,ctrl=false,live=false){
     if(!live){
       const frame=await ev('RHWorkspace.state().frames');
       await ev('(()=>{const tab=getTab(),indices=new Map(tab.entries.map((e,i)=>[e.name,i]));tab.sel=new Set('+JSON.stringify(selected)+'.map(n=>indices.get(n)));tab.lastIdx=[...tab.sel][0];RHWorkspace.invalidate();return true;})()');
       await wait('RHWorkspace.state().frames>'+frame,'selection updated');
     }
     await wait('RHWorkspace.state().layout[0].selected==='+selected.length,'native selection');
-    const icons=await ev('desktopWorkspaceBrowser.read(0,id=>id).model.dragIcons');
     const r=await row(press);
-    await mouse('mousePressed',r.x+32,r.y+r.h/2);
-    await mouse('mouseMoved',600,330,ctrl);
-    await sleep(280);
-    const bmp=await app.readMainFrame();
-    copyFileSync(bmp.path,join(app.artifactDir,name+'.bmp'));
-    const b=readFileSync(bmp.path);
-    const n=selected.includes(press)?selected.length:1;
-    const cols=n<=5?n:n<=10?Math.ceil(n/2):Math.ceil(Math.sqrt(1.6*n));
-    const rows=Math.ceil(n/cols),pitch=Math.min(32,240/cols,160/rows);
-    const card={x:616,y:346,w:n===1?240:pitch*cols+16+(ctrl?30:0),h:n===1?39:pitch*rows+16};
-    for(const bottom of [false,true])checkTabBorder(b,viewport,card,bottom);
-    const parts=folderComponents(b,viewport,card);
-    console.log(name,icons,'folders in native frame',parts.length);
-    assert.equal(parts.length,folderCount,name+' folder glyphs');
-    if(name==='ten'){
-      const top=parts.filter(p=>p.y<40),bottom=parts.filter(p=>p.y>=40);
-      for(const line of [top,bottom]){
-        assert.equal(line.length,5);
-        line.sort((a,b)=>a.x-b.x);
-        line.forEach((p,i)=>assert(Math.abs(p.x-(24+i*32))<2));
-      }
-      const start=await ev('RHWorkspace.state().frames');
-      for(let i=0;i<75;i++){
-        await mouse('mouseMoved',580+Math.sin(i/6)*80,330+Math.cos(i/7)*50);
-        await sleep(9);
-      }
-      const frames=await ev('RHWorkspace.state().frames')-start;
-      console.log('Native frame replies during 75 moves',frames);
-      assert(frames>=12);
-      await mouse('mouseMoved',600,330);
-      await sleep(160);
-      const after=await app.readMainFrame();
-      assert.equal(folderComponents(readFileSync(after.path),viewport,card).length,10);
-    }
+    pos={x:440,y:r.y+r.h/2};
+    await mouse('mousePressed',r.x+32,pos.y);
+    await mouse('mouseMoved',pos.x,pos.y,ctrl);
+    return capture(name,{count:selected.includes(press)?selected.length:1,folders,ctrl});
   }
-  await click('A.one',false);
+  await click(folders[0],false);
   await wait('getTab().sel.size===1','first folder selected');
-  await click('J',true);
+  await click(folders[9],true);
   await wait('getTab().sel.size===10','shift range selected');
   assert.deepEqual(await ev('[...getTab().sel].map(i=>getTab().entries[i].name).sort()'),folders);
-  await start('ten',folders,'B',10,false,true);await cancel();
+  const ten=await start('ten',folders,folders[1],10,false,true);
+  const before=await ev('RHWorkspace.state().frames');
+  for(let i=0;i<75;i++){
+    await mouse('mouseMoved',480+Math.sin(i/6)*80,pos.y+Math.cos(i/7)*50);
+    await sleep(9);
+  }
+  const frames=await ev('RHWorkspace.state().frames')-before;
+  console.log('Native frame replies during 75 moves',frames);
+  assert(frames>=12);
+  await mouse('mouseMoved',pos.x,pos.y);
+  await key('Space');await key('Space',true,false,true);
+  await capture('ten-wide',{count:10,folders:10,expanded:true});
+  await key('Space',false);await capture('ten-restored',{count:10,folders:10});
+  await cancel();
   const clear=await app.readMainFrame();
-  assert.equal(folderComponents(readFileSync(clear.path),viewport,{x:616,y:346,w:176,h:80}).length,0);
-  await start('folders',folders.slice(0,3),'B',3);await cancel();
+  assert.equal(folderComponents(readFileSync(clear.path),viewport,ten).length,0);
+  for(const n of [1,5,6]){
+    await start('pick'+n,folders.slice(0,n),folders[0],n);await cancel();
+  }
   await start('files',files,'a.txt',0);await cancel();
-  await start('single',['A.one'],'A.one',1);await cancel();
   await start('unselected',folders,'b.txt',0);await cancel();
   assert.deepEqual(readdirSync(join(base,dest)),['marker']);
-  const sources=['B','C','z.txt'];
-  await start('mixed',sources,'C',2,true);
+  const sources=[folders[1],folders[2],'z.txt'];
+  await start('mixed',sources,folders[2],2,true);
+  await key('Space',true,true);
   const target=await row(dest),x=target.x+32,y=target.y+target.h/2;
+  pos={x,y};
   await mouse('mouseMoved',x,y,true);
+  await key('ControlLeft',false);
+  await capture('move',{count:3,folders:2,expanded:true,target:true});
+  await key('ControlLeft',true,true);
+  await capture('target',{count:3,folders:2,expanded:true,ctrl:true,target:true});
   await mouse('mouseReleased',x,y,true);
+  await key('Space',false,true);
   // A .rhfiles-partial-* staging file may temporarily bring the count to four.
   const expected=['marker',...sources].sort();
   await until(()=>sources.every(name=>readdirSync(join(base,dest)).includes(name)),'copy including offscreen row',20000);
@@ -131,9 +170,30 @@ try{
   const names=Array.from({length:512},(_,i)=>'Folder-'+String(i).padStart(3,'0'));
   for(const name of names)mkdirSync(join(dense,name));
   await navigate(dense,names.length);
-  for(const count of [50,143,512]){
+  for(const count of [11,512]){
     const selected=[...names.slice(0,count-1),names.at(-1)];
-    await start('grid'+count,selected,names[0],count);await cancel();
+    const scroll=()=>ev("RHWorkspace.state().scrolls.find(s=>s.id==='files:0')?.offset");
+    await start('compact'+count,selected,names[0],5);
+    const offset=await scroll();
+    assert(Number.isFinite(offset),'underlying scroll offset is available');
+    await key('Space');
+    await capture('full'+count,{count,folders:Math.min(count,20),expanded:true});
+    if(count===512){
+      await app.send('Input.dispatchMouseEvent',{type:'mouseWheel',...pos,buttons:1,deltaX:0,deltaY:120});
+      await capture('wheel',{count,folders:20,expanded:true,page:20});
+      await tap('End');await key('Space',true,false,true);
+      await capture('last',{count,folders:12,expanded:true,page:500});
+      await tap('PageUp');await capture('previous',{count,folders:20,expanded:true,page:480});
+      await tap('PageDown');await capture('forward',{count,folders:12,expanded:true,page:500});
+      await tap('Home');
+      await capture('first',{count,folders:20,expanded:true});
+      assert.equal(await scroll(),offset,'underlying list must not scroll');
+      assert.deepEqual(await ev('[...getTab().sel].map(i=>getTab().entries[i].name)'),selected);
+    }
+    await key('Space',false);
+    await capture('collapsed'+count,{count,folders:5});
+    await key('Space');await cancel();await key('Space',false);
+    assert.equal(await ev('getTab().sel.size'),count);
   }
-  console.log('PASS 10, 50, 143 and 512 individual folder icons including offscreen selection');
+  console.log('PASS responsive names, hold/repeat/release, paging, cancellation and selection');
 }finally{await app.close()}

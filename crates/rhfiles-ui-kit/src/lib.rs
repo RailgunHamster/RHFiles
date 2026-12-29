@@ -91,8 +91,8 @@ pub struct Pane {
     pub empty: String,
     pub count: usize,
     pub selected: usize,
-    /// (built-in icon, count) from the complete selection, including offscreen rows.
-    pub drag_icons: Vec<(String, usize)>,
+    /// Bounded preview of (icon, display name, disambiguating parent).
+    pub drag_items: Vec<(String, String, String)>,
     pub focus: Option<usize>,
     pub anchor: Option<usize>,
     pub sort: String,
@@ -182,7 +182,7 @@ impl Model {
             {
                 return Err("Invalid column window".into());
             }
-            if p.groups.len() > 20_000
+            if p.drag_items.len() > 10 || p.groups.len() > 20_000
                 || p.groups.iter().any(|group| group.start >= p.count)
                 || p.groups
                     .windows(2)

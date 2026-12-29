@@ -15,68 +15,10 @@ struct CachedImage {
     seen: u64,
     bytes: usize,
 }
-struct DragTexture {
-    columns: usize,
-    kinds: Vec<(String, usize)>,
-    handle: TextureHandle,
-}
-
-// Rasterize miniature folders and documents once per dense selection.
-// Bound work by the available pixels even when Select All spans millions of rows.
-fn drag_image(columns: usize, kinds: &[(String, usize)]) -> e::ColorImage {
-    let count: usize = kinds.iter().map(|(_, n)| n).sum();
-    let rows = count.div_ceil(columns);
-    let tile = (1024 / columns.max(rows)).clamp(1, 12);
-    let width = columns.min(1024);
-    let height = rows.min(1024);
-    let mut image = e::ColorImage::new([width * tile, height * tile], Color::TRANSPARENT);
-    let mut runs = kinds.iter();
-    let mut end = 0;
-    let mut folder = false;
-    for row in 0..height {
-        for col in 0..width {
-            let index = (row * rows / height) * columns + col * columns / width;
-            if index >= count {
-                break;
-            }
-            while index >= end {
-                let (id, n) = runs.next().expect("validated icon totals");
-                end += n;
-                folder = id == "folder";
-            }
-            for y in 0..tile {
-                for x in 0..tile {
-                    let px = x * 12 / tile;
-                    let py = y * 12 / tile;
-                    let tab = folder && (1..6).contains(&px) && (2..4).contains(&py);
-                    let filled = if tile < 4 {
-                        tile == 1 || (x + 1 < tile && y + 1 < tile)
-                    } else if folder {
-                        tab || ((1..11).contains(&px) && (4..10).contains(&py))
-                    } else {
-                        (2..10).contains(&px) && (1..11).contains(&py) && (px < 7 || py >= 4)
-                    };
-                    if filled {
-                        image[(col * tile + x, row * tile + y)] = if tab {
-                            Color::from_rgb(224, 160, 53)
-                        } else if folder {
-                            Color::from_rgb(249, 197, 92)
-                        } else {
-                            Color::from_rgb(74, 144, 215)
-                        };
-                    }
-                }
-            }
-        }
-    }
-    image
-}
-
 pub struct Painter {
     ctx: e::Context,
     clock: std::time::Instant,
     images: HashMap<String, CachedImage>,
-    drag_texture: Option<DragTexture>,
     failed: HashMap<String, u64>,
     frame: u64,
     text: crate::text::Text,
@@ -87,7 +29,6 @@ impl Default for Painter {
         Self {
             ctx,
             images: HashMap::new(),
-            drag_texture: None,
             failed: HashMap::new(),
             frame: 0,
             text: Default::default(),
@@ -304,7 +245,7 @@ impl Painter {
             panel.show(ctx, |ui| {
                 let mut clips = vec![screen];
                 let mut painter = ui.painter().clone();
-                let (feedback, dense) = engine.desktop_feedback();
+                let feedback = engine.desktop_feedback();
                 for op in engine.scene.draw.iter().chain(&feedback.draw) {
                     match op {
                         Paint::Clip(b) => {
@@ -444,32 +385,6 @@ impl Painter {
                             }
                         }
                     }
-                }
-                if let Some(grid) = dense {
-                    let cached = &mut self.drag_texture;
-                    if cached
-                        .as_ref()
-                        .is_some_and(|t| t.columns != grid.columns || t.kinds != grid.kinds)
-                    {
-                        *cached = None;
-                    }
-                    let texture = cached.get_or_insert_with(|| DragTexture {
-                        columns: grid.columns,
-                        handle: ctx.load_texture(
-                            "drag-grid",
-                            drag_image(grid.columns, &grid.kinds),
-                            e::TextureOptions::LINEAR,
-                        ),
-                        kinds: grid.kinds,
-                    });
-                    ui.painter().image(
-                        texture.handle.id(),
-                        bounds(grid.bounds),
-                        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-                        Color::WHITE,
-                    );
-                } else {
-                    self.drag_texture = None;
                 }
             });
             self.text.flush();

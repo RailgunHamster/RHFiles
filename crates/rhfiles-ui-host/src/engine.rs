@@ -81,6 +81,8 @@ pub struct Reply {
     pub hits: Option<Vec<Hit>>,
     pub wants_tick: bool,
     pub cursor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_drag: Option<(i64, usize, usize)>,
     /// Input and painting, then surface acquisition and presentation, in microseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_drag_us: Option<[u64; 2]>,
@@ -320,6 +322,7 @@ impl Engine {
             actions: std::mem::take(&mut self.actions),
             scrolls: self.scene.scrolls.clone(),
             hits: frame.inspect.then(|| self.hits.clone()),
+            file_drag: self.file_drag(),
             cursor: if self.dragging_tab() {
                 "grabbing".into()
             } else {

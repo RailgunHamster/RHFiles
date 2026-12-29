@@ -294,7 +294,9 @@
       }
       return panes[paneFor(a)]?.action(a);
     }
-    return {model,activate,selections:panes.map(p=>p.chosen),rows:(i,from,to)=>panes[i].rows(from,to),
+    return {model,activate,selections:panes.map(p=>p.chosen),
+      dragPage:(pane,start,length)=>panes[pane]?.dragPage(start,length)||[],
+      rows:(i,from,to)=>panes[i].rows(from,to),
       current(a){
         if(blocked()||settings!==preferences.open()||dialogStack().length||settingsSheet())return false;
         if(settings)return true;

@@ -2,10 +2,14 @@
 //! capture but can never retarget the pointer-up to a new filename.
 mod desktop;
 
-pub(crate) struct DenseGrid {
-    pub bounds: rhfiles_ui_kit::Bounds,
-    pub columns: usize,
-    pub kinds: Vec<(String, usize)>,
+/// Local paint alignment for filenames, retaining both ends on overflow.
+pub(crate) const DRAG_NAME: i8 = -3;
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct DragList {
+    start: usize,
+    total: usize,
+    items: Vec<(String, String, String)>,
 }
 use crate::engine::{Engine, Hit};
 use rhfiles_ui_kit::Scroll;
@@ -26,6 +30,7 @@ pub struct Input {
     pub alt: bool,
     pub delta: f32,
     pub key: String,
+    pub(crate) list: Option<DragList>,
     pub id: String,
     pub pane: usize,
 }
@@ -71,6 +76,7 @@ pub(crate) struct Capture {
     speed: f32,
     drawer_start: f32,
     drag_label: Option<(String, String)>,
+    expanded: Option<DragList>,
 }
 impl Capture {
     pub(crate) fn dragging_tab(&self) -> bool {
@@ -365,6 +371,7 @@ impl Engine {
                 last: e.clone(),
                 speed: 0.,
                 drag_label: None,
+                expanded: None,
                 drawer_start: self
                     .drawer
                     .filter(|(i, _)| *i == pane)
@@ -569,6 +576,31 @@ impl Engine {
                     self.finish(c, &e, over.as_ref().map_or("", |v| v.id.as_str()));
                 }
             }
+            "dragList" | "dragModifier" => {
+                if let Some(c) = self
+                    .captures
+                    .get_mut(&e.pointer)
+                    .filter(|c| c.dragging_files())
+                {
+                    if e.kind == "dragModifier" {
+                        c.last.ctrl = e.ctrl;
+                    } else {
+                        let sel = &self.selection[c.pane].indices;
+                        let count = if c.row().is_some_and(|i| sel.contains(&i)) {
+                            sel.len()
+                        } else {
+                            1
+                        };
+                        c.expanded = e.list.filter(|list| {
+                            list.total == count
+                                && list.items.len() <= 20
+                                && list.start < count
+                                && list.items.len() <= count - list.start
+                                && (count == 1 || !list.items.is_empty())
+                        });
+                    }
+                }
+            }
             "wheel" => {
                 if let Some(r) = self.region(e.x, e.y) {
                     self.velocity.remove(&r.id);
@@ -652,8 +684,18 @@ mod tests {
     fn file_drag_uses_all_selected_rows_and_only_adds_plus_for_copy() {
         use rhfiles_ui_kit::{Paint, Row};
         for (index, ctrl, expected, icons) in [
-            (2, false, vec![], vec!["folder", "folder", "pdf"]),
-            (2, true, vec!["+"], vec!["folder", "folder", "pdf"]),
+            (
+                2,
+                false,
+                vec!["A", "B", "doc.pdf"],
+                vec!["folder", "folder", "pdf"],
+            ),
+            (
+                2,
+                true,
+                vec!["A", "B", "doc.pdf", "+"],
+                vec!["folder", "folder", "pdf"],
+            ),
             (4, false, vec!["single.txt"], vec!["txt"]),
         ] {
             let mut host = tab_host();
@@ -661,7 +703,11 @@ mod tests {
             pane.viewport = Some(rect(100., 60., 200., 300.));
             pane.count = 501;
             pane.selected = 3;
-            pane.drag_icons = vec![("folder".into(), 2), ("pdf".into(), 1)];
+            pane.drag_items = vec![
+                ("folder".into(), "A".into(), "".into()),
+                ("folder".into(), "B".into(), "".into()),
+                ("pdf".into(), "doc.pdf".into(), "".into()),
+            ];
             host.selection[1].indices = [2, 3, 500].into_iter().collect();
             host.hits.push(Hit {
                 id: format!("file:1:{index}"),
@@ -682,8 +728,7 @@ mod tests {
             let mut event = mouse("move", 170., 140.);
             event.ctrl = ctrl;
             host.process(event);
-            let (scene, dense) = host.desktop_feedback();
-            assert!(dense.is_none());
+            let scene = host.desktop_feedback();
             assert_eq!(
                 scene
                     .draw
@@ -707,14 +752,19 @@ mod tests {
         }
     }
     #[test]
-    fn folder_tiles_stay_in_bounds_and_clear_on_cancel() {
+    fn named_previews_stay_in_bounds_and_release_space_without_moving_the_list() {
         use rhfiles_ui_kit::Paint;
-        for count in [2, 3, 10, 11, 50, 143, 512] {
+        for count in [2, 5, 6, 10, 11, 143, 512] {
             let mut host = tab_host();
             let pane = &mut host.model.panes[0];
             pane.count = count;
             pane.selected = count;
-            pane.drag_icons = vec![("folder".into(), count)];
+            let entries = |start: usize, len: usize| {
+                (start..start + len)
+                    .map(|i| ("folder".to_string(), format!("Folder-{i}"), String::new()))
+                    .collect::<Vec<_>>()
+            };
+            pane.drag_items = entries(0, count.min(10));
             host.selection[0].indices = (0..count).collect();
             host.hits.push(Hit {
                 id: "file:0:0".into(),
@@ -723,40 +773,47 @@ mod tests {
             host.process(mouse("down", 90., 95.));
             for (x, y) in [(0., 0.), (719., 0.), (719., 499.), (0., 499.)] {
                 host.process(mouse("move", x, y));
-                let (scene, dense) = host.desktop_feedback();
-                let mut cells = vec![];
+                let scene = host.desktop_feedback();
+                let cells: Vec<_> = scene
+                    .draw
+                    .iter()
+                    .filter_map(|op| match op {
+                        Paint::Icon(b, _, _) => Some(b),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(cells.len(), if count > 10 { 5 } else { count });
+                assert_eq!(cells[0].y == cells[1].y, (6..=10).contains(&count));
                 for op in &scene.draw {
-                    match op {
-                        Paint::Text(..) => panic!("a folder grid must not show a name or count"),
-                        Paint::Icon(b, id, _) => {
-                            assert_eq!(id, "folder");
-                            cells.push(*b);
-                        }
-                        Paint::Box(b, _, fill, _) if fill == "card" => {
+                    if let Paint::Box(b, _, fill, _) = op {
+                        if fill == "card" {
                             assert!(
-                                b.x >= 0. && b.y >= 0. && b.right() <= 720. && b.bottom() <= 500.
+                                b.x >= 0.
+                                    && b.y >= 0.
+                                    && b.right() <= 720.
+                                    && b.bottom() <= 500.
+                                    && !b.has(x, y)
                             );
-                            assert!(!b.has(x, y));
                         }
-                        _ => {}
-                    }
-                }
-                if let Some(grid) = dense {
-                    assert_eq!(grid.kinds, vec![("folder".to_string(), count)]);
-                    assert!(cells.is_empty());
-                } else {
-                    assert_eq!(cells.len(), count);
-                    for (i, cell) in cells.iter().enumerate() {
-                        assert!(cells[..i].iter().all(|b| {
-                            let overlap = cell.intersect(*b);
-                            overlap.w == 0. || overlap.h == 0.
-                        }));
                     }
                 }
             }
+            let start = count.saturating_sub(20);
+            let mut key = mouse("dragList", 0., 0.);
+            key.list = Some(DragList {
+                start,
+                total: count,
+                items: entries(start, count - start),
+            });
+            host.process(key);
+            assert!(host.desktop_feedback().draw.iter().any(
+                |op| matches!(op,Paint::Text(_,_,_,s,_,_) if s==&format!("Folder-{}",count-1))
+            ));
+            host.process(mouse("dragList", 0., 0.));
+            assert!(host.captures[&0].expanded.is_none());
+            assert_eq!(host.selection[0].indices.len(), count);
             host.process(mouse("cancel", 0., 499.));
-            let (scene, dense) = host.desktop_feedback();
-            assert!(scene.draw.is_empty() && dense.is_none() && host.actions.is_empty());
+            assert!(host.desktop_feedback().draw.is_empty() && host.actions.is_empty());
         }
     }
     #[test]
@@ -765,11 +822,11 @@ mod tests {
         let mut host = tab_host();
         host.process(mouse("down", 140., 15.));
         host.process(mouse("move", 143., 15.));
-        assert!(host.desktop_feedback().0.draw.is_empty());
+        assert!(host.desktop_feedback().draw.is_empty());
         for i in 0..1000 {
             let x = 260. + (i % 100) as f32;
             host.process(mouse("move", x, 15.));
-            let scene = host.desktop_feedback().0;
+            let scene = host.desktop_feedback();
             assert!(scene
                 .draw
                 .iter()
@@ -780,7 +837,7 @@ mod tests {
             assert!(!host.dirty && host.actions.is_empty());
         }
         host.process(mouse("up", 350., 15.));
-        assert!(host.desktop_feedback().0.draw.is_empty());
+        assert!(host.desktop_feedback().draw.is_empty());
         assert_eq!(host.actions.len(), 1);
         let a = &host.actions[0];
         assert_eq!(
@@ -809,7 +866,7 @@ mod tests {
             let mut host = tab_host();
             host.process(mouse("down", 140., 15.));
             host.process(mouse("move", -80., 15.));
-            assert!(!host.desktop_feedback().0.draw.is_empty());
+            assert!(!host.desktop_feedback().draw.is_empty());
             match end {
                 "blank" => host.process(mouse("up", 200., 140.)),
                 "pinned" => host.process(mouse("up", 30., 15.)),
@@ -822,7 +879,7 @@ mod tests {
             }
             host.process(mouse("up", -90., 15.));
             assert!(
-                host.actions.is_empty() && host.desktop_feedback().0.draw.is_empty(),
+                host.actions.is_empty() && host.desktop_feedback().draw.is_empty(),
                 "{end}"
             );
         }

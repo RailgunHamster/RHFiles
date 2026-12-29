@@ -135,6 +135,57 @@
     // and inertia reuse that callback, keeping only one frame in flight.
     let lastMotion=0,videoDirty=false,frameTimeout=0;
     let capturedMouse=null,dragTimer=0,previousHoles;
+    let fileDrag=null,spaceHeld=false,peek=null,mouseStart=null,movedMouse=false,wheelDistance=0;
+    function resetDrag(){
+      fileDrag=null;peek=null;mouseStart=null;movedMouse=false;wheelDistance=0;
+    }
+    // The native hit test owns the drag. Fetch names only on expansion or a
+    // page turn. No preview element participates in drop hit testing.
+    function showDragPage(turn=0){
+      if(!fileDrag||!spaceHeld||!last?.dragPage)return;
+      const [pointer,pane,total]=fileDrag;
+      const cols=total>5&&innerWidth>=460?2:1;
+      const size=cols*Math.min(10,Math.max(1,Math.floor((innerHeight-108)/29)));
+      const end=Math.floor((total-1)/size)*size;
+      const start=Math.max(0,Math.min(end,(peek?.start||0)+turn*size));
+      if(peek&&peek.start===start&&peek.size===size&&peek.total===total)return;
+      const items=total===1?[]:last.dragPage(pane,start,size);
+      if(total>1&&!items.length)return;
+      peek={start,size,total};
+      send({kind:'dragList',pointer,time:performance.now(),list:{start,total,items}});
+    }
+    function dragKey(e){
+      const space=e.code==='Space'||e.key===' ';
+      const active=fileDrag&&capturedMouse===fileDrag[0];
+      if(space&&spaceHeld){
+        if(e.type==='keyup'){
+          spaceHeld=false;peek=null;wheelDistance=0;
+          if(active)send({kind:'dragList',pointer:capturedMouse,time:e.timeStamp});
+        }
+        return true;
+      }
+      // A move can still be in flight when Space is pressed.
+      if(space&&e.type==='keydown'&&!e.repeat&&capturedMouse!==null&&
+          (active||movedMouse&&last?.dragPage)){
+        spaceHeld=true;showDragPage();return true;
+      }
+      if(!active)return false;
+      if(e.key==='Control'||e.key==='Meta'){
+        send({kind:'dragModifier',pointer:capturedMouse,ctrl:e.ctrlKey||e.metaKey,time:e.timeStamp});
+        return false;
+      }
+      if(e.type!=='keydown')return false;
+      if(e.key==='Escape'){
+        send({kind:'cancel',pointer:capturedMouse,time:e.timeStamp});
+        resetDrag();return true;
+      }
+      const turns={Home:-Infinity,End:Infinity,PageUp:-1,PageDown:1,ArrowUp:-1,ArrowDown:1,ArrowLeft:-1,ArrowRight:1};
+      if(Object.hasOwn(turns,e.key)){
+        if(spaceHeld)showDragPage(turns[e.key]);
+        return true;
+      }
+      return ['Delete','Backspace','Enter','F2'].includes(e.key);
+    }
     // A fresh video frame only updates a texture. Rebuilding the presentation,
     // file rows and document layout for every decoded frame causes input lag.
     function videoFrame(key){
@@ -181,7 +232,7 @@
       schedule();
     }
     async function hide(release=false){
-      capturedMouse=null;
+      capturedMouse=null;spaceHeld=false;resetDrag();
       root.RHWorkspaceDocuments?.stopAnimation();
       videoDirty=false;
       input.hidden=true;
@@ -345,6 +396,9 @@
         if(result.hits)hits=result.hits;
         inspectRequest?.resolve(hits);
         if(input.style.cursor!==result.cursor)input.style.cursor=result.cursor;
+        fileDrag=capturedMouse!==null&&result.fileDrag?.[0]===capturedMouse?result.fileDrag:null;
+        if(!fileDrag)peek=null;
+        else if(spaceHeld)showDragPage();
         pendingPages=scrolls.some(missing);
         for(const key of result.images||[]){
           if(waiting.has(key)||queue.length>96||images.some(i=>i.key===key))continue;
@@ -380,10 +434,16 @@
       e.stopPropagation();
       if(e.type==='pointerdown'){
         try{input.setPointerCapture(e.pointerId)}catch{}
-        if(e.pointerType==='mouse'&&e.button===0)capturedMouse=e.pointerId;
+        if(e.pointerType==='mouse'&&e.button===0){
+          resetDrag();capturedMouse=e.pointerId;mouseStart=[e.clientX,e.clientY];
+        }
         input.focus({preventScroll:true});
       }
-      if((e.type==='pointerup'||e.type==='pointercancel')&&capturedMouse===e.pointerId)capturedMouse=null;
+      if(e.type==='pointermove'&&mouseStart&&e.pointerId===capturedMouse&&
+         Math.hypot(e.clientX-mouseStart[0],e.clientY-mouseStart[1])>5)movedMouse=true;
+      if((e.type==='pointerup'||e.type==='pointercancel')&&capturedMouse===e.pointerId){
+        capturedMouse=null;resetDrag();
+      }
       if(adapter.pointer?.(e,send))return;
       send({kind:e.type.slice(7),pointer:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,time:e.timeStamp,
         touch:e.pointerType==='touch'||e.pointerType==='pen',ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey,alt:e.altKey});
@@ -396,7 +456,7 @@
       if(!shown||capturedMouse!==e.pointerId||e.target===input||e.pointerType!=='mouse')return;
       if(type==='pointerup'&&e.button!==0)return;
       if(type==='pointermove'&&!(e.buttons&1)){
-        capturedMouse=null;
+        capturedMouse=null;resetDrag();
         send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
         return;
       }
@@ -405,26 +465,40 @@
     },{capture:true,passive:false});
     listen(input,'lostpointercapture',e=>{
       if(capturedMouse!==e.pointerId)return;
-      capturedMouse=null;
+      capturedMouse=null;resetDrag();
       adapter.pointer?.({type:'pointercancel',pointerId:e.pointerId,pointerType:'mouse'},send);
       send({kind:'cancel',pointer:e.pointerId,time:e.timeStamp});
     });
     for(const key of ['click','contextmenu','dblclick','auxclick'])listen(input,key,e=>{e.preventDefault();e.stopPropagation()});
     listen(input,'wheel',e=>{
-      if(!shown||e.ctrlKey)return;
-      e.preventDefault();e.stopPropagation();
+      if(!shown)return;
       const multiplier=e.deltaMode===1?30:e.deltaMode===2?innerHeight:1;
+      if(spaceHeld&&fileDrag){
+        e.preventDefault();e.stopImmediatePropagation();
+        wheelDistance+=e.deltaY*multiplier;
+        if(Math.abs(wheelDistance)>=30){showDragPage(Math.sign(wheelDistance));wheelDistance=0}
+        return;
+      }
+      if(e.ctrlKey)return;
+      e.preventDefault();e.stopPropagation();
       send({kind:'wheel',x:e.clientX,y:e.clientY,time:e.timeStamp,delta:e.deltaY*multiplier});
     },{passive:false});
     listen(root,'keydown',e=>{
       if(e.ctrlKey&&e.shiftKey&&e.key==='F12'){e.preventDefault();e.stopImmediatePropagation();setMode(enabled?'web':'native');return}
       if(!shown||input.hidden||e.defaultPrevented||e.isComposing||adapter.blocked())return;
-      if(adapter.key?.(e,send)!==true)return;
+      if(!dragKey(e)&&adapter.key?.(e,send)!==true)return;
       e.preventDefault();e.stopImmediatePropagation();
+    },true);
+    listen(root,'keyup',e=>{
+      if(dragKey(e)){e.preventDefault();e.stopImmediatePropagation()}
     },true);
     listen(root,'resize',invalidate);
     listen(root,'storage',e=>{if(e.key==='rhfiles.workspace.generation')invalidate();});
-    listen(root,'blur',()=>{capturedMouse=null;if(shown)send({kind:'blur',time:performance.now()})});
+    listen(root,'blur',()=>{
+      if(capturedMouse!==null)adapter.pointer?.({type:'pointercancel',pointerId:capturedMouse,pointerType:'mouse'},send);
+      capturedMouse=null;spaceHeld=false;resetDrag();
+      if(shown)send({kind:'blur',time:performance.now()});
+    });
     listen(root,'pagehide',()=>{markStartup(false);stopped=true;void hide(true)});
     listen(root,'pageshow',e=>{if(e.persisted){stopped=false;invalidate()}});
     listen(document,'visibilitychange',()=>{

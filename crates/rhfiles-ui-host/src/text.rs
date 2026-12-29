@@ -274,6 +274,36 @@ impl Text {
         }
     }
 
+    fn drag_layout(&self, text: &str, px: f32, weight: u16, width: f32) -> ShapedTextResult {
+        let shape = |s: &str| self.fonts.shape_text_styled(s, px, UI, weight);
+        let full = shape(text);
+        if full.total_advance_x <= width {
+            return full;
+        }
+        let mut cuts = vec![0];
+        let mut pos = 0;
+        while pos < text.len() {
+            pos = rh_ui::next_grapheme_boundary(text, pos);
+            cuts.push(pos);
+        }
+        let count = cuts.len() - 1;
+        let mut best = self.fonts.shape_ellipsized("…", px, UI, weight, width);
+        let (mut lo, mut hi) = (1, count);
+        while lo < hi {
+            let keep = (lo + hi) / 2;
+            let prefix = &text[..cuts[keep.div_ceil(2)]];
+            let suffix = &text[cuts[count - keep / 2]..];
+            let run = shape(&format!("{prefix}…{suffix}"));
+            if run.total_advance_x <= width {
+                best = run;
+                lo = keep + 1;
+            } else {
+                hi = keep;
+            }
+        }
+        best
+    }
+
     fn lookup(&mut self, p: &Painter, key: Key) -> Option<Slot> {
         if let Some(cached) = self.slots.get(&key) {
             return *cached;
@@ -394,7 +424,11 @@ impl Text {
         let px = ppem64 as f32 / 64.;
         let weight = if bold { 700 } else { 400 };
         let path = align == rhfiles_ui_kit::TAB_PATH;
-        let run = self.layout(text, px, weight, r.width() * scale, path);
+        let run = if align == crate::input::DRAG_NAME {
+            self.drag_layout(text, px, weight, r.width() * scale)
+        } else {
+            self.layout(text, px, weight, r.width() * scale, path)
+        };
         let width = run.total_advance_x;
         let tail = path && width > r.width() * scale;
         let fade = tail.then(|| (r.left(), (r.width() * 0.12).min(12.)));
@@ -535,6 +569,23 @@ mod tests {
         assert!(mesh.vertices.iter().all(|v| v.color == tint));
     }
 
+    #[test]
+    fn drag_name_elision_keeps_both_ends_and_complete_graphemes() {
+        let t = Text::default();
+        let name = "项目👩🏽‍💻_abcdefghijklmnopqrstuvwxyz_横版.png";
+        for scale in [1., 1.25, 1.5, 2., 2.25] {
+            let r = t.drag_layout(name, 13. * scale, 400, 140. * scale);
+            assert!(r.total_advance_x <= 140. * scale);
+            assert!(r.text.starts_with("项目") && r.text.ends_with(".png") && r.text.contains('…'));
+            if r.text.contains('👩') {
+                assert!(r.text.contains("👩🏽‍💻"));
+            }
+            assert_eq!(
+                t.drag_layout(name, 13. * scale, 400, 600. * scale).text,
+                name
+            );
+        }
+    }
     #[test]
     fn file_label_elision_preserves_complete_graphemes_and_path_tabs() {
         let t = Text::default();

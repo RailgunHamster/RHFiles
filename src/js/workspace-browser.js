@@ -188,6 +188,7 @@ const desktopWorkspaceBrowser = (() => {
     const chosen=Array.from(sel).filter(j=>j>=0&&j<entries.length).map(order.view);
     // A toolbar command must still refer to the files that were painted.
     const targets=Array.from(sel,j=>[j,entries[j]?.path]);
+    const dragPage=chosen.length>1?fileDragPages(entries,sel,icon):()=>[];
     const nestedSelection=activeColumnSelection(state);
     const nestedTargets=nestedSelection?Array.from(nestedSelection.state.sel,j=>[j,nestedSelection.state.entries[j]?.path]):[];
     function sameSelection(){
@@ -199,7 +200,7 @@ const desktopWorkspaceBrowser = (() => {
     const cursor=saved?.entries===entries&&saved?.selection===sel?saved.index:state.lastIdx;
     const model={tabs,title:tabName(path),path:tabName(path),home:path==='home://',epoch:token,
       status:trim(status),crumbs,layout:G.layout||'details',count:entries.length,selected:chosen.length,
-      dragIcons:chosen.length>1?fileDragIcons(entries,sel,icon):[],
+      dragItems:dragPage(0,10),
       sort:state.sortF||G.sortField||'name',desc:state.sortAsc===false,
       rowHeight:parseFloat(getComputedStyle(list).getPropertyValue('--row-height'))||30,
       groups:order.groups,focus:cursor>=0?order.view(cursor):null,anchor:state.lastIdx>=0?order.view(state.lastIdx):null,
@@ -465,7 +466,7 @@ const desktopWorkspaceBrowser = (() => {
         }
       }
     }
-    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
+    return {model,current,sameSelection,entries,tab,state,chosen,action,image,columnScroll,dragPage,viewIndex:order.view,rows:(start,end)=>Array.from({length:end-start},(_,j)=>row(entries[order.original(start+j)],start+j)),
       save(scroll){positions.set(tab,{path,epoch:token,offset:scroll.offset,layout:model.layout});}};
   }
   return {read,sidebar,active,displayChoice,filterInput,endFilter};

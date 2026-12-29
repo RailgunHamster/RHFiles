@@ -1,6 +1,6 @@
 //! Desktop details use the actual rendered header as the drag boundary.
 //! The selection sent to the application changes only when the marquee ends.
-use super::{Action, Capture, DenseGrid, Engine, Input, Mode};
+use super::{Action, Capture, Engine, Input, Mode};
 use rhfiles_ui_kit::{rect, selection::Selection, Bounds, Scene};
 
 impl Capture {
@@ -237,11 +237,27 @@ impl Engine {
         );
     }
 
-    pub(crate) fn desktop_feedback(&self) -> (Scene, Option<DenseGrid>) {
+    fn drag_count(&self, c: &Capture) -> usize {
+        let indices = &self.selection[c.pane].indices;
+        if c.row().is_some_and(|i| indices.contains(&i)) {
+            indices.len()
+        } else {
+            1
+        }
+    }
+
+    pub(crate) fn file_drag(&self) -> Option<(i64, usize, usize)> {
+        self.captures
+            .values()
+            .find(|c| !self.model.phone && c.dragging_files())
+            .map(|c| (c.start.pointer, c.pane, self.drag_count(c)))
+    }
+
+    pub(crate) fn desktop_feedback(&self) -> Scene {
         let mut s = Scene::new();
-        let mut dense = None;
+
         if self.model.phone {
-            return (s, dense);
+            return s;
         }
         for c in self.captures.values() {
             let e = &c.last;
@@ -254,93 +270,163 @@ impl Engine {
             } else if c.dragging_tab() {
                 self.tab_feedback(&mut s, c, e);
             } else if c.dragging_files() {
-                let sel = &self.selection[c.pane];
-                let n = if c.row().is_some_and(|i| sel.indices.contains(&i)) {
-                    sel.indices.len()
-                } else {
-                    1
-                };
-                if let Some(h) = self.hit(e.x, e.y) {
-                    if self.accepts_drag(c, &h.id) {
-                        s.round(h.rect.pad(1.), 5., "", "accent");
-                    }
-                }
-                if n > 1 {
-                    let pane = &self.model.panes[c.pane];
-                    let mut kinds = pane.drag_icons.clone();
-                    if pane.selected != n
-                        || kinds
-                            .iter()
-                            .try_fold(0usize, |a, (_, count)| a.checked_add(*count))
-                            != Some(n)
-                    {
-                        // Older providers have no type data for offscreen items.
-                        kinds = vec![("file".to_owned(), n)];
-                    }
-                    let columns = match n {
-                        2..=5 => n,
-                        6..=10 => n.div_ceil(2),
-                        _ => ((n as f32 * 1.6).sqrt().ceil() as usize).min(n),
-                    };
-                    let rows = n.div_ceil(columns);
-                    let extra = if e.ctrl { 30. } else { 0. };
-                    let pitch = 32f32
-                        .min((self.screen.w - 16. - extra).clamp(1., 240.) / columns as f32)
-                        .min((self.screen.h - 16.).clamp(1., 160.) / rows as f32);
-                    let w = pitch * columns as f32 + 16. + extra;
-                    let h = pitch * rows as f32 + 16.;
-                    let b = drag_card(&mut s, self.screen, e, w, h);
-                    let grid = b.inner(8., 8., w - 16. - extra, h - 16.);
-                    if pitch < 10. {
-                        // A single cached texture keeps very large selections cheap to move.
-                        dense = Some(DenseGrid {
-                            bounds: grid,
-                            columns,
-                            kinds,
-                        });
-                    } else {
-                        let icons = kinds
-                            .iter()
-                            .flat_map(|(id, count)| std::iter::repeat_n(id, *count));
-                        for (i, id) in icons.enumerate() {
-                            let row = i / columns;
-                            let used = columns.min(n - row * columns);
-                            let x = (i % columns) as f32 + (columns - used) as f32 * 0.5;
-                            let cell = grid.inner(x * pitch, row as f32 * pitch, pitch, pitch);
-                            let icon = if pitch < 17.
-                                && matches!(id.as_str(), "txt" | "md" | "code" | "pdf" | "apk")
-                            {
-                                "file"
-                            } else {
-                                id
-                            };
-                            s.icon(cell.square(pitch * 0.875), icon, "file");
-                        }
-                    }
-                    if e.ctrl {
-                        copy_badge(&mut s, b);
-                    }
-                    continue;
-                }
-                let Some((title, icon)) = &c.drag_label else {
-                    continue;
-                };
-                let w = 240f32.min(self.screen.w);
-                let b = drag_card(&mut s, self.screen, e, w, 39.);
-                s.icon(b.inner(10., 9., 21., 21.), icon, "file");
-                let reserved = if e.ctrl { 79. } else { 49. };
-                s.left(
-                    b.inner(39., 0., (w - reserved).max(0.), 39.),
-                    title,
-                    13.,
-                    "text",
-                );
-                if e.ctrl {
-                    copy_badge(&mut s, b);
-                }
+                self.file_feedback(&mut s, c);
             }
         }
-        (s, dense)
+        s
+    }
+
+    fn drop_name(&self, c: &Capture, s: &mut Scene) -> Option<&str> {
+        let hit = self.hit(c.last.x, c.last.y)?;
+        if !self.accepts_drag(c, &hit.id) {
+            return None;
+        }
+        let mut id = hit.id.split(':');
+        let role = id.next()?;
+        let pane: usize = id.next()?.parse().ok()?;
+        let p = self.model.panes.get(pane)?;
+        let name = match role {
+            "tab" => {
+                let t = p.tabs.iter().find(|t| t.id == hit.id)?;
+                if t.title == "home://" || (pane == c.pane && t.title == p.title) {
+                    return None;
+                }
+                t.title.as_str()
+            }
+            "file" => {
+                let index: usize = id.next()?.parse().ok()?;
+                let row = self.pages[pane]
+                    .as_ref()?
+                    .items
+                    .iter()
+                    .find(|r| r.index == index)?;
+                if row.folder {
+                    row.name.as_str()
+                } else {
+                    p.title.as_str()
+                }
+            }
+            _ => p.title.as_str(),
+        };
+        if name.is_empty() {
+            return None;
+        }
+        s.round(hit.rect.pad(1.), 5., "", "accent");
+        Some(name)
+    }
+
+    fn file_feedback(&self, s: &mut Scene, c: &Capture) {
+        let e = &c.last;
+        let total = self.drag_count(c);
+        let pane = &self.model.panes[c.pane];
+        let expanded = c.expanded.as_ref();
+        let zh = self.model.language.starts_with("zh");
+        let target = self.drop_name(c, s);
+        let compact = total > 10 && expanded.is_none();
+        let single;
+        let data = if total == 1 {
+            let Some((title, icon)) = &c.drag_label else {
+                return;
+            };
+            single = [(icon.clone(), title.clone(), String::new())];
+            &single[..]
+        } else if let Some(list) = expanded {
+            &list.items[..]
+        } else {
+            let max = if compact { 5 } else { 10 };
+            &pane.drag_items[..pane.drag_items.len().min(max)]
+        };
+        if data.is_empty() {
+            return;
+        }
+        let cols = if !compact && total > 5 && (expanded.is_none() || self.screen.w >= 460.) {
+            2
+        } else {
+            1
+        };
+        let rows = data.len().div_ceil(cols);
+        let page = expanded.filter(|list| list.total > list.items.len() && total > 1);
+        let footer = compact || page.is_some();
+        let width: f32 = match (expanded.is_some(), cols) {
+            (true, 2) => 672.,
+            (true, _) => 464.,
+            (_, 2) => 408.,
+            _ if compact || target.is_some() => 292.,
+            _ => 248.,
+        };
+        let extra = if e.ctrl { 30. } else { 0. };
+        let w = (width + extra).min(self.screen.w);
+        let fixed = 12. + (footer as u8 + target.is_some() as u8) as f32 * 28.;
+        let step = (if total == 1 { 28f32 } else { 29f32 })
+            .min(((self.screen.h - fixed) / rows as f32).max(1.));
+        let h = fixed + step * rows as f32;
+        let b = drag_card(s, self.screen, e, w, h);
+        let cell = (w - 16. - extra) / cols as f32;
+        for (i, (icon, name, parent)) in data.iter().enumerate() {
+            let row = b.inner(
+                8. + (i % cols) as f32 * cell,
+                6. + (i / cols) as f32 * step,
+                cell,
+                step,
+            );
+            let size = (step - 3.).clamp(1., 21.);
+            s.icon(row.inner(2., (step - size) * 0.5, size, size), icon, "file");
+            let label = if parent.is_empty() {
+                name.clone()
+            } else {
+                format!("{name} · {parent}")
+            };
+            s.text(
+                row.inner(29., 0., cell - 34., step),
+                &label,
+                13.,
+                "text",
+                super::DRAG_NAME,
+                false,
+            );
+        }
+        if e.ctrl {
+            copy_badge(s, b);
+        }
+        let mut y = 6. + rows as f32 * step;
+        if footer {
+            let hint = if let Some(list) = page {
+                let from = list.start + 1;
+                let to = list.start + list.items.len();
+                if zh {
+                    format!("{from}–{to} / {total} 项   ·   滚轮或翻页键查看更多")
+                } else {
+                    format!("{from}–{to} of {total}   ·   Scroll or use PgUp / PgDn")
+                }
+            } else {
+                let rest = total - data.len();
+                if zh {
+                    format!("另有 {rest} 项   ·   按住空格展开")
+                } else {
+                    format!("{rest} more   ·   Hold Space for the list")
+                }
+            };
+            s.fill(b.inner(10., y, w - 20., 1.), "border");
+            s.left(b.inner(12., y + 2., w - 24., 26.), &hint, 12., "muted");
+            y += 28.;
+        }
+        if let Some(dest) = target {
+            let verb = match (zh, e.ctrl) {
+                (true, true) => "复制到",
+                (true, false) => "移动到",
+                (false, true) => "Copy to",
+                (false, false) => "Move to",
+            };
+            s.fill(b.inner(10., y, w - 20., 1.), "border");
+            s.text(
+                b.inner(12., y + 2., w - 24., 26.),
+                &format!("{verb}  {dest}"),
+                12.,
+                "accent",
+                super::DRAG_NAME,
+                true,
+            );
+        }
     }
 }
 

@@ -2114,7 +2114,8 @@
         const entries = [{path:'C:/a',is_dir:true},{path:'C:/b',is_dir:true}];
         setRhfilesFileDragData(transfer, [...entries, entries[0]], false);
         assertEqual(captured.querySelectorAll('svg').length, 2, "Draw both distinct folders");
-        assert(!captured.textContent.includes('dragPreview'), "Visible preview must contain icons");
+        assertIncludes(captured.textContent,'a',"Preview must show first name");
+        assertIncludes(captured.textContent,'b',"Preview must show second name");
         assertEqual(G._activeFileDragPayload.paths.length, 2, "Summary must match the drop paths");
         captured = null;
         setRhfilesFileDragData(transfer, ['C:\\only.txt'], false);

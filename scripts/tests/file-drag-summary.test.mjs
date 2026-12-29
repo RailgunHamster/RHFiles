@@ -8,6 +8,7 @@ const common=read('js/common.js');
 function fixture(lang){
   const dict=JSON.parse(read('i18n/'+lang+'.json'));
   const ctx=vm.createContext({
+    _lang:lang,
     t:(key,{count})=>dict[key].replace('{count}',count),
     document:{createElement:()=>({style:{},children:[],remove(){},setAttribute(k,v){this[k]=v},appendChild(node){this.children.push(node)}}),body:{appendChild(){}}},
     _builtinIcon:e=>e.is_dir?'folder':'file',
@@ -31,7 +32,7 @@ test('full selection preserves offscreen types, unknown metadata and locale',()=
     assert.equal(summary([...entries.slice(0,2000),{path:'unknown'}]),items);
   }
 });
-test('HTML fallback counts unique drag paths and does not leak names in a multi-item image',()=>{
+test('HTML fallback shows unique leaf names while preserving all original paths',()=>{
   const ctx=fixture('zh');
   let preview;
   const transfer={setData(){},setDragImage(node){preview=node}};
@@ -40,6 +41,7 @@ test('HTML fallback counts unique drag paths and does not leak names in a multi-
   assert.equal(preview,undefined);
   ctx.setRhfilesFileDragData(transfer,[a,b,a,null],true);
   assert.deepEqual(preview.children.map(t=>t.innerHTML),['folder','folder']);
+  assert.deepEqual(preview.children.map(t=>t.children[0].textContent),['one','two']);
   assert.equal(preview['aria-label'],'拖动 2 个文件夹');
   const payload=ctx.G._activeFileDragPayload;
   assert.equal(payload.sourcePane,'right');
@@ -49,18 +51,46 @@ test('HTML fallback counts unique drag paths and does not leak names in a multi-
   assert.equal(preview['aria-label'],'拖动 2 个项目');
 });
 
-test('ten folders have ten separate tiles in five columns and no visible count',()=>{
+test('ten folders have ten names in two columns and no visible count',()=>{
   const ctx=fixture('zh');
   const entries=Array.from({length:10},(_,i)=>({is_dir:true,name:i+'.png',path:'D:/'+i}));
   const ghost=ctx.buildFileDragGhost(entries);
   assert.equal(ghost.children.length,10);
   assert(ghost.children.every(t=>t.innerHTML==='folder'));
-  assert.equal(ghost.style.gridTemplateColumns,'repeat(5, 32px)');
+  assert.equal(ghost.style.gridTemplateColumns,'repeat(2, minmax(0, 1fr))');
+  assert.deepEqual(ghost.children.map(t=>t.children[0].textContent),entries.map(e=>e.name));
   assert(!ghost.textContent);
-  const icon=name=>name.endsWith('.png')?'image':'txt';
-  const snapshot=(a,b)=>JSON.parse(JSON.stringify(ctx.fileDragIcons(a,b,icon)));
-  assert.deepEqual(snapshot(entries,entries.keys()),[['folder',10]]);
+  const icon=(name,dir)=>dir?'folder':name.endsWith('.png')?'image':'txt';
+  const snapshot=(a,b)=>JSON.parse(JSON.stringify(ctx.fileDragPages(a,b,icon)(0,10)));
+  assert.deepEqual(snapshot(entries,entries.keys()),entries.map(e=>['folder',e.name,'']));
   entries[2000]={is_dir:false,name:'offscreen.png'};
   entries[2001]={is_dir:false,name:'other.txt'};
-  assert.deepEqual(snapshot(entries,[2000,1,3,2001,-1,2008]),[['image',1],['folder',2],['txt',1]]);
+  assert.deepEqual(snapshot(entries,[2000,1,3,2001,-1,2008]),[['image','offscreen.png',''],['folder','1.png',''],['folder','3.png',''],['txt','other.txt','']]);
+});
+
+test('page through every selected name, preserving duplicate leaf provenance across pages',()=>{
+  const ctx=fixture('zh');
+  const items=Array.from({length:513},(_,i)=>({name:'folder-'+i,is_dir:true}));
+  for(const [i,parent] of [[0,'场景'],[512,'角色']]){
+    items[i]={name:'贴图',is_dir:true,path:'D:/art/'+parent+'/贴图'};
+  }
+  const page=ctx.fileDragPages(items,items.keys(),()=> 'folder');
+  const visible=[];
+  for(let start=0;start<items.length;start+=20)visible.push(...page(start,20));
+  assert.deepEqual(visible.map(r=>r[1]),items.map(e=>e.name));
+  assert.equal(visible[0][2],'场景');
+  assert.equal(visible.at(-1)[2],'角色');
+  assert.equal(ctx.buildFileDragGhost(items).children.at(-1).textContent,'另有 508 项');
+});
+
+test('HTML single and double column boundaries, disclosure and Unicode labels',()=>{
+  const ctx=fixture('en');
+  const name='城市👩🏽‍💻模型_abcdefghijklmnop_终版.png';
+  for(const count of [2,5,6,10,11]){
+    const g=ctx.buildFileDragGhost(Array.from({length:count},()=>({name,is_dir:false})));
+    assert.equal(g.children.length,count>10?6:count);
+    assert.equal(g.style.gridTemplateColumns.includes('repeat(2'),count>=6&&count<=10);
+    assert.match(g.children[0].children[0].textContent,/^城市👩🏽‍💻.*….*\.png$/);
+    if(count>10)assert.equal(g.children.at(-1).textContent,'6 more');
+  }
 });

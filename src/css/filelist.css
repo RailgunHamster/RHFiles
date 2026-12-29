@@ -73,12 +73,15 @@
 
 /* Drag image used for multi-item drags. */
 .file-drag-ghost {
-  display:grid; width:max-content; padding:8px; pointer-events:none;
+  display:grid; width:max-content; max-width:440px; padding:6px 10px; column-gap:14px; pointer-events:none;
   border:1px solid var(--accent); border-radius:9px;
-  background:var(--bg-card); box-shadow:0 3px 0 var(--shadow);
+  background:var(--bg-card); color:var(--text); box-shadow:0 3px 0 var(--shadow);
+  font-size:13px;
 }
-.file-drag-ghost > span { display:grid; place-items:center; }
-.file-drag-ghost > span > svg { width:87.5%; height:87.5%; }
+.file-drag-ghost .drag-ghost-row { display:flex; align-items:center; min-width:0; gap:7px; height:29px; }
+.file-drag-ghost .drag-ghost-row > svg { flex:none; width:21px; height:21px; }
+.file-drag-ghost .drag-ghost-row > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.file-drag-ghost small { border-top:1px solid var(--border); padding:6px 0 2px; }
 .file-row .row-fname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
 .file-row .row-path { font-size:10px; color:var(--text-4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .file-list.search-results .file-row .row-name { min-width:0; }
