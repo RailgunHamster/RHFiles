@@ -701,10 +701,65 @@ function fileDragSummary(entries, indices = entries.keys()) {
   return t('dragPreview.' + kind, {count});
 }
 
+// Send counts by built-in icon, never names or paths. This keeps the IPC
+// payload small even when the native view only has one page of a large list.
+function fileDragIcons(entries, indices, icon) {
+  const counts = new Map();
+  const types = new Map();
+  for (const index of indices) {
+    if (index < 0 || index >= entries.length) continue;
+    const entry = entries[index];
+    let kind = 'folder';
+    if (!entry?.is_dir) {
+      const name = String(entry?.name || '');
+      const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+      if (!types.has(ext)) types.set(ext, icon(name, false));
+      kind = types.get(ext);
+    }
+    counts.set(kind, (counts.get(kind) || 0) + 1);
+  }
+  return [...counts];
+}
+
 function buildFileDragGhost(entries) {
   const ghost = document.createElement('div');
   ghost.className = 'file-drag-ghost';
-  ghost.textContent = fileDragSummary(entries);
+  ghost.setAttribute('aria-label', fileDragSummary(entries));
+  const n = entries.length;
+  const cols = n <= 5 ? n : n <= 10 ? Math.ceil(n / 2) : Math.ceil(Math.sqrt(n * 1.6));
+  const rows = Math.ceil(n / cols);
+  const pitch = Math.min(32, 240 / cols, 160 / rows);
+  if (pitch >= 10) {
+    ghost.style.gridTemplateColumns = 'repeat(' + cols + ', ' + pitch + 'px)';
+    for (const entry of entries) {
+      const tile = document.createElement('span');
+      tile.style.height = pitch + 'px';
+      tile.innerHTML = _builtinIcon(typeof entry === 'string' ? {} : entry, false);
+      ghost.appendChild(tile);
+    }
+  } else {
+    // A single canvas avoids thousands of DOM nodes for a large selection.
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(pitch * cols * 3);
+    canvas.height = Math.ceil(pitch * rows * 3);
+    canvas.style.width = pitch * cols + 'px';
+    canvas.style.height = pitch * rows + 'px';
+    const ctx = canvas.getContext('2d');
+    const size = pitch * 3;
+    entries.forEach((entry, i) => {
+      const x = (i % cols) * size, y = Math.floor(i / cols) * size;
+      if (entry?.is_dir) {
+        ctx.fillStyle = '#e0a035';
+        ctx.fillRect(x + .1*size, y + .18*size, .42*size, .24*size);
+        ctx.fillStyle = '#f9c55c';
+        ctx.fillRect(x + .1*size, y + .33*size, .8*size, .52*size);
+      } else {
+        ctx.fillStyle = '#4a90d7';
+        ctx.fillRect(x + .2*size, y + .1*size, .6*size, .8*size);
+      }
+    });
+    ghost.appendChild(canvas);
+  }
   return ghost;
 }
 

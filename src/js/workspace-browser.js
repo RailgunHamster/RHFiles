@@ -199,7 +199,7 @@ const desktopWorkspaceBrowser = (() => {
     const cursor=saved?.entries===entries&&saved?.selection===sel?saved.index:state.lastIdx;
     const model={tabs,title:tabName(path),path:tabName(path),home:path==='home://',epoch:token,
       status:trim(status),crumbs,layout:G.layout||'details',count:entries.length,selected:chosen.length,
-      dragSummary:chosen.length>1?fileDragSummary(entries,sel):'',
+      dragIcons:chosen.length>1?fileDragIcons(entries,sel,icon):[],
       sort:state.sortF||G.sortField||'name',desc:state.sortAsc===false,
       rowHeight:parseFloat(getComputedStyle(list).getPropertyValue('--row-height'))||30,
       groups:order.groups,focus:cursor>=0?order.view(cursor):null,anchor:state.lastIdx>=0?order.view(state.lastIdx):null,

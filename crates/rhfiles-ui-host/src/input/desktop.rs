@@ -1,6 +1,6 @@
 //! Desktop details use the actual rendered header as the drag boundary.
 //! The selection sent to the application changes only when the marquee ends.
-use super::{Action, Capture, Engine, Input, Mode};
+use super::{Action, Capture, DenseGrid, Engine, Input, Mode};
 use rhfiles_ui_kit::{rect, selection::Selection, Bounds, Scene};
 
 impl Capture {
@@ -237,10 +237,11 @@ impl Engine {
         );
     }
 
-    pub(crate) fn desktop_feedback(&self) -> Scene {
+    pub(crate) fn desktop_feedback(&self) -> (Scene, Option<DenseGrid>) {
         let mut s = Scene::new();
+        let mut dense = None;
         if self.model.phone {
-            return s;
+            return (s, dense);
         }
         for c in self.captures.values() {
             let e = &c.last;
@@ -259,40 +260,73 @@ impl Engine {
                 } else {
                     1
                 };
-                let pane = &self.model.panes[c.pane];
-                let generic;
-                let (title, icon) = if n > 1 {
-                    let summary = if pane.selected == n && !pane.drag_summary.is_empty() {
-                        pane.drag_summary.as_str()
-                    } else {
-                        generic = if self.model.language.starts_with("zh") {
-                            format!("拖动 {n} 个项目")
-                        } else {
-                            format!("Dragging {n} items")
-                        };
-                        &generic
-                    };
-                    (summary, "copy")
-                } else if let Some((title, icon)) = &c.drag_label {
-                    (title.as_str(), icon.as_str())
-                } else {
-                    continue;
-                };
                 if let Some(h) = self.hit(e.x, e.y) {
                     if self.accepts_drag(c, &h.id) {
                         s.round(h.rect.pad(1.), 5., "", "accent");
                     }
                 }
-                let w = (if n > 1 && n < 1000 { 208f32 } else { 240f32 }).min(self.screen.w);
-                let x = (e.x + 16.).min(self.screen.right() - w).max(0.);
-                let y = if e.y + 60. > self.screen.bottom() {
-                    (e.y - 54.).max(0.)
-                } else {
-                    e.y + 16.
+                if n > 1 {
+                    let pane = &self.model.panes[c.pane];
+                    let mut kinds = pane.drag_icons.clone();
+                    if pane.selected != n
+                        || kinds
+                            .iter()
+                            .try_fold(0usize, |a, (_, count)| a.checked_add(*count))
+                            != Some(n)
+                    {
+                        // Older providers have no type data for offscreen items.
+                        kinds = vec![("file".to_owned(), n)];
+                    }
+                    let columns = match n {
+                        2..=5 => n,
+                        6..=10 => n.div_ceil(2),
+                        _ => ((n as f32 * 1.6).sqrt().ceil() as usize).min(n),
+                    };
+                    let rows = n.div_ceil(columns);
+                    let extra = if e.ctrl { 30. } else { 0. };
+                    let pitch = 32f32
+                        .min((self.screen.w - 16. - extra).clamp(1., 240.) / columns as f32)
+                        .min((self.screen.h - 16.).clamp(1., 160.) / rows as f32);
+                    let w = pitch * columns as f32 + 16. + extra;
+                    let h = pitch * rows as f32 + 16.;
+                    let b = drag_card(&mut s, self.screen, e, w, h);
+                    let grid = b.inner(8., 8., w - 16. - extra, h - 16.);
+                    if pitch < 10. {
+                        // A single cached texture keeps very large selections cheap to move.
+                        dense = Some(DenseGrid {
+                            bounds: grid,
+                            columns,
+                            kinds,
+                        });
+                    } else {
+                        let icons = kinds
+                            .iter()
+                            .flat_map(|(id, count)| std::iter::repeat_n(id, *count));
+                        for (i, id) in icons.enumerate() {
+                            let row = i / columns;
+                            let used = columns.min(n - row * columns);
+                            let x = (i % columns) as f32 + (columns - used) as f32 * 0.5;
+                            let cell = grid.inner(x * pitch, row as f32 * pitch, pitch, pitch);
+                            let icon = if pitch < 17.
+                                && matches!(id.as_str(), "txt" | "md" | "code" | "pdf" | "apk")
+                            {
+                                "file"
+                            } else {
+                                id
+                            };
+                            s.icon(cell.square(pitch * 0.875), icon, "file");
+                        }
+                    }
+                    if e.ctrl {
+                        copy_badge(&mut s, b);
+                    }
+                    continue;
+                }
+                let Some((title, icon)) = &c.drag_label else {
+                    continue;
                 };
-                let b = rect(x, y, w, 39.);
-                s.round(b.inner(0., 3., w, 39.), 9., "dragShadow", "");
-                s.round(b, 9., "card", "accent");
+                let w = 240f32.min(self.screen.w);
+                let b = drag_card(&mut s, self.screen, e, w, 39.);
                 s.icon(b.inner(10., 9., 21., 21.), icon, "file");
                 let reserved = if e.ctrl { 79. } else { 49. };
                 s.left(
@@ -302,12 +336,31 @@ impl Engine {
                     "text",
                 );
                 if e.ctrl {
-                    let badge = b.inner(w - 32., 8., 23., 23.);
-                    s.round(badge, 11., "accent", "");
-                    s.center(badge, "+", 15., "white");
+                    copy_badge(&mut s, b);
                 }
             }
         }
-        s
+        (s, dense)
     }
+}
+
+fn drag_card(s: &mut Scene, screen: Bounds, e: &Input, w: f32, h: f32) -> Bounds {
+    let axis = |p: f32, extent: f32, limit: f32| {
+        let start = if p + extent + 16. <= limit {
+            p + 16.
+        } else {
+            p - extent - 16.
+        };
+        start.clamp(0., (limit - extent).max(0.))
+    };
+    let b = rect(axis(e.x, w, screen.w), axis(e.y, h, screen.h), w, h);
+    s.round(b.inner(0., 3., w, h), 9., "dragShadow", "");
+    s.round(b, 9., "card", "accent");
+    b
+}
+
+fn copy_badge(s: &mut Scene, b: Bounds) {
+    let badge = b.inner(b.w - 32., (b.h - 23.) * 0.5, 23., 23.);
+    s.round(badge, 11., "accent", "");
+    s.center(badge, "+", 15., "white");
 }

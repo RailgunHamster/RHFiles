@@ -2100,7 +2100,7 @@
       }
     });
 
-    await test("[drag] Multi-selection drag image summarizes the full payload", async () => {
+    await test("[drag] Multi-selection drag image draws one icon per distinct path", async () => {
       let captured = null;
       const transfer = {
         effectAllowed: '',
@@ -2110,10 +2110,11 @@
       try {
         setRhfilesFileDragData(transfer, ['C:\\one.txt', 'C:\\folder\\two.txt', 'C:\\three.txt'], false);
         assert(captured, "Multi-selection drag did not set a drag image");
-        assertEqual(captured.textContent, t('dragPreview.items',{count:3}), "Unknown types must use a generic summary");
+        assertEqual(captured.children.length, 3, "Unknown paths each need an icon");
         const entries = [{path:'C:/a',is_dir:true},{path:'C:/b',is_dir:true}];
         setRhfilesFileDragData(transfer, [...entries, entries[0]], false);
-        assertEqual(captured.textContent, t('dragPreview.folders',{count:2}), "Count unique folders");
+        assertEqual(captured.querySelectorAll('svg').length, 2, "Draw both distinct folders");
+        assert(!captured.textContent.includes('dragPreview'), "Visible preview must contain icons");
         assertEqual(G._activeFileDragPayload.paths.length, 2, "Summary must match the drop paths");
         captured = null;
         setRhfilesFileDragData(transfer, ['C:\\only.txt'], false);

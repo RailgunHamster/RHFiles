@@ -91,8 +91,8 @@ pub struct Pane {
     pub empty: String,
     pub count: usize,
     pub selected: usize,
-    /// Localized by the provider from all selected entries, including offscreen rows.
-    pub drag_summary: String,
+    /// (built-in icon, count) from the complete selection, including offscreen rows.
+    pub drag_icons: Vec<(String, usize)>,
     pub focus: Option<usize>,
     pub anchor: Option<usize>,
     pub sort: String,

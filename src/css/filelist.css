@@ -73,12 +73,12 @@
 
 /* Drag image used for multi-item drags. */
 .file-drag-ghost {
-  min-width:150px; max-width:280px; padding:6px 10px;
-  border:1px solid var(--border); border-radius:8px;
-  background:var(--bg-card); color:var(--text-2);
-  box-shadow:0 10px 26px var(--shadow);
-  font-size:13px; white-space:nowrap; pointer-events:none;
+  display:grid; width:max-content; padding:8px; pointer-events:none;
+  border:1px solid var(--accent); border-radius:9px;
+  background:var(--bg-card); box-shadow:0 3px 0 var(--shadow);
 }
+.file-drag-ghost > span { display:grid; place-items:center; }
+.file-drag-ghost > span > svg { width:87.5%; height:87.5%; }
 .file-row .row-fname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
 .file-row .row-path { font-size:10px; color:var(--text-4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .file-list.search-results .file-row .row-name { min-width:0; }
