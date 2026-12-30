@@ -13,6 +13,10 @@ const desktopWorkspaceSettings = (() => {
     if(!visible(dialog())){popup=null;editing=null;restoreOffset=null;return false;}
     const body=page();
     if(!body||!implemented.has(body.dataset.settingsPage))return false;
+    // A horizontal or independently scrolling navigation rail needs the live
+    // scroller. Use the same GPU projection as the network settings in that case.
+    const nav=dialog().querySelector('.settings-nav');
+    if(!nav||innerWidth<=760||nav.scrollHeight>nav.clientHeight+1)return false;
     if(editing&&document.activeElement===editing)return false;
     if(body.querySelector('input[type=password],iframe,video,canvas,textarea,.shortcut-editor'))return false;
     return true;
@@ -26,7 +30,7 @@ const desktopWorkspaceSettings = (() => {
     const items=[],add=(aux,title,m={})=>items.push({aux,title:trim(title),...m});
     for(const el of parent.querySelectorAll('.settings-nav-item')){
       const key=el.dataset.settingsSection;
-      add('section',el.textContent,{id:bind('settings-section:'+key,el),icon:RHWorkspaceRuntime.glyph(el,icons[key]||'settings'),selected:section===key});
+      add('section',el.textContent,{id:bind('settings-section:'+key,el),icon:RHWorkspaceRuntime.glyph(el,icons[key]||'settings',getComputedStyle(el).color),selected:section===key});
     }
     if(popup&&(!body.contains(popup.element)||popup.element.disabled))popup=null;
     if(popup){
@@ -79,7 +83,12 @@ const desktopWorkspaceSettings = (() => {
     for(const el of parent.querySelectorAll('.settings-dialog-actions button')){
       if(visible(el))add('footer',el.textContent,{id:bind('settings-footer:'+items.length,el),selected:el.classList.contains('primary')});
     }
-    return {kind:'settings',title:trim(parent.querySelector('#settings-dialog-title').textContent),subtitle:trim(parent.querySelector('.settings-subtitle')?.textContent),items};
+    // Share the actual frame and tab hit boxes with projected sections. In
+    // particular, do not approximate the height with a percentage of the screen.
+    const itemRects=['.settings-dialog-box','#settings-content','.settings-close','.settings-footer-primary']
+      .map(selector=>parent.querySelector(selector)).concat([...parent.querySelectorAll('.settings-nav-item')])
+      .map(el=>{const {x,y,width:w,height:h}=el.getBoundingClientRect();return {x,y,w,h};});
+    return {kind:'settings',title:trim(parent.querySelector('#settings-dialog-title').textContent),subtitle:trim(parent.querySelector('.settings-subtitle')?.textContent),items,itemRects};
   }
   async function activate(a,entry){
     if(a.kind!=='click')return;
@@ -123,9 +132,19 @@ const desktopWorkspaceSettings = (() => {
     const el=document.getElementById('settings-content');
     if(!el)return;
     const active=()=>api.active()&&!open()&&visible(el);
+    const nav=document.getElementById('settings-nav');
+    // In a narrow window the rail becomes a horizontal tab strip. A normal
+    // mouse wheel would otherwise leave the last settings tabs unreachable.
+    if(nav)RHFilesUI.listen(nav,'wheel',e=>{
+      if(e.defaultPrevented||e.ctrlKey||e.shiftKey||e.deltaX||!e.deltaY||
+         nav.scrollWidth<=nav.clientWidth+1||!active())return;
+      e.preventDefault();e.stopPropagation();
+      nav.scrollLeft+=e.deltaY*(e.deltaMode===1?30:e.deltaMode===2?nav.clientWidth:1);
+      api.invalidate();
+    },{passive:false},'workspace.settings.nav-wheel');
     const on=(name,fn)=>RHFilesUI.listen(el,name,fn,{capture:true,passive:false},'workspace.settings.'+name);
     const move=value=>{el.scrollTop=value;api.invalidate();};
-    let drag=null;
+    let drag=null,wheel=null;
     on('wheel',e=>{
       if(e.defaultPrevented||e.ctrlKey||e.shiftKey||!e.deltaY||!active())return;
       const unit=e.deltaMode===1?30:e.deltaMode===2?el.clientHeight:1;
@@ -135,7 +154,13 @@ const desktopWorkspaceSettings = (() => {
           (e.deltaY<0?n.scrollTop>0:n.scrollTop+n.clientHeight<n.scrollHeight-1))return;
       }
       e.preventDefault();e.stopPropagation();
-      move(el.scrollTop+unit*e.deltaY);
+      // WebView2 rounds scrollTop to device pixels. Keep subpixel trackpad
+      // motion within this page, but never carry it across a tab or a drag.
+      const owner=page(),top=el.scrollTop,max=el.scrollHeight-el.clientHeight;
+      const carry=wheel?.owner===owner&&wheel.top===top?wheel.rest:0;
+      const requested=Math.max(0,Math.min(max,top+carry+unit*e.deltaY));
+      move(requested);
+      wheel={owner,top:el.scrollTop,rest:requested-el.scrollTop};
     });
     on('pointerdown',e=>{
       if(e.button!==0||e.pointerType!=='mouse'||drag||!active())return;
@@ -147,11 +172,13 @@ const desktopWorkspaceSettings = (() => {
       const y=e.clientY-b.top-3,top=travel*el.scrollTop/max;
       e.preventDefault();e.stopPropagation();el.setPointerCapture(e.pointerId);
       const grip=y>=top&&y<=top+h?y-top:h/2;
+      wheel=null;
       drag={id:e.pointerId,origin:b.top+3+grip,scale:max/travel};
       move((e.clientY-drag.origin)*drag.scale);
     });
     on('pointermove',e=>{
       if(drag?.id!==e.pointerId)return;
+      if(!active()||!e.buttons){drag=null;return;}
       e.preventDefault();e.stopPropagation();
       move((e.clientY-drag.origin)*drag.scale);
     });

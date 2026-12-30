@@ -57,6 +57,11 @@ try{
         return {profiles:[]};
       case 'network_discover':case 'get_network_shares':case 'plugin_catalog':case 'load_pinned':case 'db_load_recent':case 'list_mtp_devices':case 'get_tags':return [];
       case 'component_status':return {plugins:[],status:'idle',available:[]};
+      case 'component_update':return {available:false,applied:false,changed:[]};
+      case 'get_release_history':return {source:'remote',currentVersion:'0.1.181',releases:Array.from({length:14},(_,i)=>({
+        version:'0.1.'+(181-i), publishedAt:'2026-09-03T14:05:00Z',
+        notesMarkdown:'# RHFiles\n\n1. 调整 **设置** 中更新与网络的显示，测试更长的说明文字是否换行对齐，并且保证混合一些 Windows 与 macOS 的内容后还能正常阅读。\n2. 增加 `Cordis` 插件状态。\n- 更新历史记录显示。'
+      }))};
       case 'load_window_state':return null;
       case 'log_error':if(/startup|workspace|navigation/.test(p.source))console.warn('[workspace]',p.message);return;
       case 'get_app_version':return '0.1.0-test';
@@ -295,6 +300,21 @@ try{
   await settle(()=>document.getElementById('settings-dialog').getClientRects().length>0);
   await page.evaluate(()=>switchSettingsSection('general',false));
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='settings-section:plugins'));
+  const checkSettingsFrame=async()=>{
+    const mismatch=await page.evaluate(async()=>{
+      const hits=await RHWorkspace.inspect();
+      const failed=[];
+      for(const [id,selector] of [['shield','.settings-dialog-box'],['settings-section:updates','#settings-nav-updates'],
+                                  ['settings-section:general','#settings-nav-general'],['overlay','#settings-content']]){
+        const actual=(id==='overlay'?RHWorkspace.state().scrolls:hits).find(h=>h.id===id)?.rect;
+        const {x,y,width:w,height:h}=document.querySelector(selector).getBoundingClientRect();
+        if(!actual||Object.entries({x,y,w,h}).some(([k,v])=>Math.abs(actual[k]-v)>0.5))failed.push([id,actual,{x,y,w,h}]);
+      }
+      return failed;
+    });
+    assert.deepEqual(mismatch,[],'native and projected settings use the same frame and navigation');
+  };
+  await checkSettingsFrame();
   await renderer.capture('fixture-preferences');
   await click('settings-section:plugins');
   await settle(()=>document.querySelector('.settings-page.active')?.dataset.settingsPage==='plugins');
@@ -304,6 +324,16 @@ try{
   await page.mouse.move(region.rect.x+50,region.rect.y+50);
   await page.mouse.wheel(0,320);
   await settle(()=>RHWorkspace.state().scrolls.some(s=>s.id==='overlay'&&s.offset>0));
+  await click('settings-section:general');
+  await settle(()=>document.querySelector('.settings-page.active')?.dataset.settingsPage==='general'&&
+    RHWorkspace.state().scrolls.some(s=>s.id==='overlay'&&s.offset===0));
+  await checkSettingsFrame();
+  const {thumb,rect:viewport}=await prefScroll();
+  await page.mouse.move(thumb.x+thumb.w/2,thumb.y+thumb.h/2);
+  await page.mouse.down();
+  await page.mouse.move(thumb.x+thumb.w/2,viewport.y+viewport.h-1,{steps:5});
+  await page.mouse.up();
+  await settle(()=>RHWorkspace.state().scrolls.some(s=>s.id==='overlay'&&s.max>0&&s.offset>=s.max-1));
   await click('settings-section:appearance');
   for(const section of ['appearance','files','integration','updates','lan','shortcuts','sync']){
     if(section!=='appearance')await page.locator('#settings-nav-'+section).click({timeout:4500});
@@ -340,6 +370,34 @@ try{
       console.log('PASS settings wheel, scrollbar and scrolled hit',section,max);
     }
     await renderer.capture('fixture-settings-'+section);
+    if(section==='updates'){
+      const distance=await area.evaluate(el=>{
+        el.scrollTop=0;
+        for(let i=0;i<40;i++)el.dispatchEvent(new WheelEvent('wheel',{deltaY:0.25,bubbles:true,cancelable:true}));
+        return el.scrollTop;
+      });
+      assert.ok(Math.abs(distance-10)<=1,'high resolution wheel movement accumulates: '+distance);
+      const recent=page.locator('#settings-release-recent');
+      await recent.evaluate(el=>el.scrollIntoView({block:'start'}));
+      await settle(()=>fixtureImageLayer.draw.some(d=>d.Text?.[3]==='v0.1.181'));
+      const rows=await page.evaluate(()=>[...document.querySelectorAll('.settings-release-item summary')].map(row=>{
+        const v=row.querySelector('.settings-release-version').getBoundingClientRect();
+        const d=row.querySelector('.settings-release-date').getBoundingClientRect();
+        return [v.x,d.right,Math.abs(v.y+v.height/2-d.y-d.height/2)];
+      }));
+      assert.equal(rows.length,11);
+      assert.ok(rows.every(([x,r,delta])=>Math.abs(x-rows[0][0])<1&&Math.abs(r-rows[0][1])<1&&delta<1));
+      assert.deepEqual(await recent.locator('.release-marker').allTextContents(),['1.','2.','•']);
+      assert.equal(await recent.locator('br').count(),0);
+      await renderer.capture('fixture-settings-history');
+      await page.locator('#settings-release-older summary').first().click();
+      await settle(()=>document.querySelector('#settings-release-older details')?.dataset.loaded==='true');
+      await page.locator('#settings-history-next').click();
+      await settle(()=>document.querySelector('#settings-history-next')?.disabled);
+      assert.equal(await page.locator('#settings-release-older details').count(),3);
+      assert.equal(await recent.locator('details').evaluate(el=>el.open),true);
+      console.log('PASS settings frame, scroll reset, aligned release history and paging');
+    }
   }
   const field=page.locator('#config-sync-password');
   await field.fill('qa-field-only');
@@ -349,6 +407,21 @@ try{
   await field.fill('');
   await page.locator('#settings-nav-general').click({timeout:4500});
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='settings-section:plugins'));
+  const fullSize=page.viewportSize();
+  await page.setViewportSize({width:740,height:538});
+  await settle(()=>RHWorkspace.state().panels.includes('settings-general'));
+  const rail=page.locator('#settings-nav');
+  await rail.hover();
+  await page.mouse.wheel(0,1600);
+  await settle(()=>document.getElementById('settings-nav').scrollLeft>0);
+  assert.equal(await page.locator('#settings-content').evaluate(el=>el.scrollTop),0);
+  await page.locator('#settings-nav-updates').click();
+  await settle(()=>RHWorkspace.state().panels.includes('settings-updates'));
+  await page.evaluate(()=>switchSettingsSection('general',false));
+  await settle(()=>document.getElementById('settings-nav').scrollLeft<12);
+  await page.setViewportSize(fullSize);
+  await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='settings-section:plugins'));
+  await checkSettingsFrame();
   console.log('PASS settings editors and return to general');
   await page.keyboard.press('Escape');
   await settle(async()=> (await RHWorkspace.inspect()).some(h=>h.id==='file:0:2'));

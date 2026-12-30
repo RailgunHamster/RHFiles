@@ -178,6 +178,7 @@ function settingsPage(id, titleKey, descriptionKey, body) {
 
 function switchSettingsSection(sectionId, persist = true) {
   if (!SETTINGS_SECTIONS.some(([id]) => id === sectionId)) sectionId = 'general';
+  const changed = document.querySelector('#settings-content .settings-page.active')?.dataset.settingsPage !== sectionId;
   document.querySelectorAll('#settings-nav .settings-nav-item').forEach(button => {
     const active = button.dataset.settingsSection === sectionId;
     button.classList.toggle('active', active);
@@ -190,7 +191,15 @@ function switchSettingsSection(sectionId, persist = true) {
     page.hidden = !active;
   });
   const content = document.getElementById('settings-content');
-  if (content) content.scrollTop = 0;
+  if (changed && content) {
+    content.scrollTop = 0;
+    document.querySelector('#settings-nav .settings-nav-item.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    // Native pages share the same overlay ID and title. Clearing the DOM
+    // scroll position alone leaves the next page at the previous offset.
+    if (window.RHWorkspace?.state?.()?.scrolls?.some(s => s.id === 'overlay')) {
+      window.RHWorkspace.scroll('overlay', 0);
+    }
+  }
   if (sectionId === 'plugins') pluginSettings.show(document.getElementById('plugin-status'), _lang);
   const resetShortcutsButton = document.getElementById('settings-reset-shortcuts-footer');
   if (resetShortcutsButton) resetShortcutsButton.hidden = sectionId !== 'shortcuts';
@@ -491,6 +500,7 @@ function openSettings() {
         '<button type="button" id="settings-update-log" class="settings-text-button" hidden onclick="openUpdateFailureLog()">' + t('update.openLog') + '</button>' +
       '</div></div>' +
     '<button class="dialog-btn" id="settings-check-update" onclick="checkForUpdates(true)">' + t('settings.checkUpdates') + '</button></div></div>' +
+    '<section class="settings-card" id="component-updates"></section>' +
     '<div class="settings-card settings-history-card"><div class="settings-card-heading"><div><div class="settings-card-title">' + t('settings.releaseHistory') + '</div><div class="settings-card-description">' + t('settings.releaseHistoryHelp') + '</div></div>' +
     '<button class="dialog-btn" id="settings-refresh-history" onclick="loadReleaseHistory(true)">' + t('settings.refreshHistory') + '</button></div>' +
     '<div id="settings-release-history" class="settings-release-history"><div class="settings-history-state">' + t('settings.historyLoading') + '</div></div></div>';
@@ -516,7 +526,7 @@ function openSettings() {
     settingsPage('preview', 'settings.categoryPreview', 'settings.categoryPreviewDesc', preview) +
     settingsPage('search', 'settings.categorySearch', 'settings.categorySearchDesc', search) +
     settingsPage('integration', 'settings.categoryIntegration', 'settings.categoryIntegrationDesc', '<div id="shell-default-settings"></div>'+integration) +
-    settingsPage('updates', 'settings.categoryUpdates', 'settings.categoryUpdatesDesc', updates + '<section class="settings-card" id="component-updates"></section>') +
+    settingsPage('updates', 'settings.categoryUpdates', 'settings.categoryUpdatesDesc', updates) +
     settingsPage('lan', 'settings.categoryLan', 'settings.categoryLanDesc',
       '<div class="settings-card"><div class="settings-card-title">'+t('settings.deviceDownloads')+'</div>'+
       '<div class="settings-row"><label for="settings-download-streams">'+t('settings.downloadStreams')+'</label><select id="settings-download-streams" data-api-action="devices.downloadSettings" onchange="RHFilesAPI.invoke(\'devices.downloadSettings\',{parallelism:Number(this.value),rateMiB:Number(G.settings.deviceDownloadRateMiB)||0})">'+[1,2,3,4].map(n=>'<option value="'+n+'"'+(deviceDownloadOptions().parallelism===n?' selected':'')+'>'+n+'</option>').join('')+'</select></div>'+
@@ -658,7 +668,7 @@ function renderReleaseHistoryOlder(){
   RHFilesUI.listen(previous,'click',()=>setReleaseHistoryPage(_releaseHistoryPage-1),undefined,'settings.history.previous');
   RHFilesUI.listen(next,'click',()=>setReleaseHistoryPage(_releaseHistoryPage+1),undefined,'settings.history.next');
   if(focused==='settings-history-previous'||focused==='settings-history-next'){
-    const wanted=document.getElementById(focused);(wanted&&!wanted.disabled?wanted:focused==='settings-history-next'?previous:next)?.focus();
+    const wanted=document.getElementById(focused);(wanted&&!wanted.disabled?wanted:focused==='settings-history-next'?previous:next)?.focus({preventScroll:true});
   }
 }
 function setReleaseHistoryPage(page){
@@ -672,7 +682,19 @@ function hydrateReleaseHistoryItem(details) {
   const entry = _releaseHistoryEntries[index];
   const body = details.querySelector('.settings-release-notes');
   if (!entry || !body) return;
-  body.innerHTML = renderMarkdown(String(entry.notesMarkdown || ''));
+  // Keep markers out of the wrapping text column. Rendering each line once
+  // avoids Markdown's extra <br> after every block and preserves numbering.
+  const lines = String(entry.notesMarkdown || '').trim().split(/\r?\n/);
+  body.innerHTML = lines.map(line => {
+    const value = line.trim();
+    if (!value) return '';
+    if (/^#{1,3}\s/.test(value)) return renderMarkdown(value);
+    const list = /^(\d+[.)、]|[-*+•])\s+(.+)$/.exec(value);
+    if (!list) return '<div class="release-line">' + renderMarkdown(value) + '</div>';
+    const marker = /^\d/.test(list[1]) ? list[1] : '•';
+    return '<div class="release-line release-list"><span class="release-marker">' + esc(marker) +
+      '</span><div>' + renderMarkdown(list[2]) + '</div></div>';
+  }).join('');
   details.dataset.loaded = 'true';
 }
 

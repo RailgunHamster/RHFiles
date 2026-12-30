@@ -1223,16 +1223,19 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 62px;
-  padding: 14px 18px 12px 22px;
+  flex: 0 0 66px;
+  padding: 0 18px 0 21px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 400;
   border-bottom: 1px solid var(--divider);
 }
 
 .settings-subtitle {
-  margin-top: 3px;
-  color: var(--text-4);
-  font-size: 11px;
-  font-weight: 450;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
 }
 
 .settings-close {
@@ -1242,7 +1245,8 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   border-radius: 8px;
   background: transparent;
   color: var(--text-3);
-  font: 22px/1 inherit;
+  font-size: 22px;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -1278,7 +1282,9 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   border-radius: 9px;
   background: transparent;
   color: var(--text-3);
-  font: 12px/1.2 inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
@@ -1298,7 +1304,7 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   border-color: color-mix(in srgb, var(--accent) 20%, var(--border));
   background: color-mix(in srgb, var(--accent) 11%, var(--bg-raised));
   color: var(--accent);
-  font-weight: 620;
+  font-weight: 400;
 }
 
 .settings-content.dialog-scroll {
@@ -1306,6 +1312,8 @@ summary.json-tree-row:hover { background: var(--bg-soft); }
   min-height: 0;
   padding: 24px 30px 34px;
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: auto;
 }
 
 /* Only the projected thumb is visible in native mode. A WebView2 system
@@ -1320,12 +1328,6 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 
 .settings-page.active {
   display: block;
-  animation: settingsPageIn .12s ease-out;
-}
-
-@keyframes settingsPageIn {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
 }
 
 .settings-page-header {
@@ -1335,17 +1337,37 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 .settings-page-header h2 {
   margin: 0;
   color: var(--text);
-  font-size: 20px;
-  font-weight: 680;
-  letter-spacing: -.02em;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 400;
 }
 
 .settings-page-header p {
   margin: 6px 0 0;
-  color: var(--text-4);
-  font-size: 12px;
-  line-height: 1.5;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
 }
+
+.settings-dialog-box .dialog-btn,
+.settings-card .settings-row :is(label,select,input),
+.settings-proxy-row > span {
+  font-size: 14px;
+  font-weight: 400;
+}
+.settings-dialog-box .settings-dialog-actions { flex: 0 0 62px; align-items:center; }
+.settings-dialog-box .settings-source-help,
+.settings-dialog-box .settings-help,
+.settings-card .settings-row .settings-proxy-fields label {
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
+}
+.settings-dialog-box .settings-update-failure { font-size: 13px; line-height: 20px; }
+#component-updates { padding: 16px 18px; }
+#component-updates h3 { margin: 0; font-size: 16px; font-weight: 400; }
+#component-updates p { margin: 6px 0 12px; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; color: var(--text-2); }
+#component-updates .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .settings-card {
   margin-bottom: 14px;
@@ -1392,9 +1414,9 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
   width: auto;
 }
 
-.settings-proxy-row > span { flex: 0 0 118px; color: var(--text-2); font-size: 12px; }
+.settings-proxy-row > span { flex: 0 0 118px; color: var(--text-2); }
 .settings-proxy-fields { display: grid; grid-template-columns: 100px minmax(110px,1fr) 84px; gap: 10px; flex: 1; min-width: 0; width: 100%; }
-.settings-card .settings-proxy-fields label { display: flex; flex-direction: column; gap: 6px; color: var(--text-4); font-size: 11px; }
+.settings-card .settings-proxy-fields label { display: flex; flex-direction: column; gap: 6px; }
 .settings-card .settings-row .settings-proxy-fields select,
 .settings-card .settings-row .settings-proxy-fields input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
 .settings-proxy-fields input:invalid { border-color: var(--danger,#d14b4b); }
@@ -1571,15 +1593,15 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 .settings-card-title {
   padding: 8px 2px 5px;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 640;
+  font-size: 16px;
+  font-weight: 400;
 }
 
 .settings-card-description {
   margin: 4px 2px 10px;
-  color: var(--text-4);
-  font-size: 11px;
-  line-height: 1.5;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .settings-card-heading {
@@ -1607,8 +1629,8 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
   border-radius: 9px;
   background: var(--bg-soft);
   color: var(--text-3);
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .settings-feature-note strong {
@@ -1732,23 +1754,24 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 
 .settings-history-state {
   padding: 18px 10px;
-  color: var(--text-4);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: 13px;
   text-align: center;
 }
 
-.settings-history-section { display:grid; gap:8px; padding:12px; border:1px solid var(--divider); border-radius:12px; background:var(--bg-raised); }
+.settings-history-section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:8px 2px; }
 .settings-history-section-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; min-height:32px; }
-.settings-history-section-heading h3 { margin:0; color:var(--text-2); font-size:12px; font-weight:600; }
+.settings-history-section-heading h3 { margin:0; color:var(--text); font-size:15px; line-height:22px; font-weight:400; }
 .settings-history-pagination { display:flex; align-items:center; gap:8px; margin-left:auto; }
 .settings-history-pagination .dialog-btn { min-height:30px; padding:4px 10px; }
-.settings-history-pagination output { min-width:4ch; color:var(--text-3); text-align:center; font-variant-numeric:tabular-nums; font-size:11px; }
+.settings-history-pagination output { min-width:4ch; color:var(--text-2); text-align:center; font-variant-numeric:tabular-nums; font-size:14px; }
 .settings-history-pagination button:disabled { opacity:.4; cursor:default; }
 
 .settings-history-source {
   padding: 1px 2px 3px;
-  color: var(--text-4);
-  font-size: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .settings-history-warning {
@@ -1757,8 +1780,8 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
   border-radius: 8px;
   background: color-mix(in srgb, var(--syntax-warning) 8%, var(--bg-raised));
   color: var(--syntax-warning);
-  font-size: 10.5px;
-  line-height: 1.45;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .settings-history-refreshing {
@@ -1769,7 +1792,7 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
   border-radius: 7px;
   background: color-mix(in srgb, var(--accent) 6%, var(--bg-soft));
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: 13px;
 }
 
 .settings-history-refreshing span {
@@ -1790,11 +1813,16 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 }
 
 .settings-release-item summary {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0,auto) 1fr auto;
   align-items: center;
-  gap: 9px;
-  min-height: 38px;
-  padding: 7px 11px;
+  gap: 4px 12px;
+  min-height: 44px;
+  margin-left: 10px;
+  padding: 8px 14px 8px 24px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--text-2);
   cursor: pointer;
   list-style: none;
@@ -1802,43 +1830,52 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 
 .settings-release-item summary::-webkit-details-marker { display: none; }
 
-.settings-release-item summary::after {
-  content: "›";
-  margin-left: auto;
-  color: var(--text-4);
-  font-size: 17px;
-  transform: rotate(90deg);
-  transition: transform .12s ease;
+/* Native summaries have a leading disclosure glyph. Reserve the same gutter
+   for WebView fallback without inserting an extra auto-sized grid column. */
+.settings-release-item summary::before {
+  content:"›";
+  position:absolute;
+  left:2px;
+  font-size:18px;
 }
-
-.settings-release-item[open] summary::after { transform: rotate(-90deg); }
+.settings-release-item[open] summary::before { transform: rotate(90deg); }
 
 .settings-release-version {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
-.settings-release-item summary { flex-wrap: wrap; }
-.settings-release-date { color: var(--text-4); font-size: 10px; margin-left: auto; font-variant-numeric: tabular-nums; }
-.settings-release-item summary::after { margin-left: 0; }
+.settings-release-date { grid-column:3; color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .settings-release-current {
-  padding: 2px 6px;
+  justify-self: start;
+  padding: 1px 8px;
   border-radius: 99px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
-  font-size: 9px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .settings-release-notes {
-  padding: 2px 13px 14px;
+  padding: 12px 16px;
   border-top: 1px solid var(--divider);
-  color: var(--text-3);
-  font-size: 11.5px;
-  line-height: 1.6;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 23px;
+  overflow-wrap: anywhere;
+  background: var(--bg-raised);
 }
 
-.settings-release-notes .md-heading:first-child { display: none; }
+.settings-release-notes > .md-heading:first-child { display: none; }
+.settings-release-notes .release-line + .release-line { margin-top: 5px; }
+.settings-release-notes .release-list { display:grid; grid-template-columns: 28px minmax(0,1fr); gap: 8px; }
+.settings-release-notes .release-marker { text-align:right; color:var(--text-3); }
+.settings-release-notes :is(code,strong) { font:inherit; }
+@media (max-width: 850px) {
+  .settings-release-item summary { grid-template-columns: minmax(0,auto) 1fr; }
+  .settings-release-date { grid-column: 1/-1; }
+}
 
 @media (max-width: 760px) {
   #settings-dialog { padding: 10px; }

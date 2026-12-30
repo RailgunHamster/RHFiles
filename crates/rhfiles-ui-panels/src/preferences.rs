@@ -25,23 +25,34 @@ pub(super) fn lines(text: &str, width: f32, sz: f32) -> Vec<String> {
 
 pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     let phone = r.model.phone;
-    let w = (b.w - if phone { 0. } else { 32. }).clamp(1., 1020.);
-    let h = (b.h * if phone { 1. } else { 0.885 }).clamp(1., 820.);
+    // Frame, content, close, primary footer action, then the navigation rows.
+    // Older or mobile adapters do not send desktop layout measurements.
+    let layout = (!phone && p.item_rects.len() >= 4).then_some(&p.item_rects);
     let a = if phone {
         b
+    } else if let Some(boxes) = layout {
+        boxes[0]
     } else {
+        let w = (b.w - 48.).clamp(1., 1020.);
+        let h = (b.h - 48.).clamp(1., 740.);
         rect(b.cx() - w / 2., b.cy() - h / 2., w, h)
     };
     let w = a.w;
     let h = a.h;
-    let head = if phone { 54. } else { 66. };
+    let head = if phone {
+        54.
+    } else {
+        layout.map_or(67., |v| v[1].y - a.y)
+    };
     let nav_width = if phone {
         0.
+    } else if let Some(boxes) = layout {
+        boxes[1].x - a.x
     } else {
         (w * 0.23).clamp(135., 202.)
     };
     let footer = if p.items.iter().any(|c| c.aux == "footer") {
-        62.
+        layout.map_or(62., |v| a.bottom() - v[1].bottom())
     } else {
         0.
     };
@@ -52,25 +63,25 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     s.hit(a, "shield", -1.);
     s.text(
         a.inner(
-            21.,
+            if phone { 21. } else { 22. },
             0.,
             w - 74.,
             if phone || p.subtitle.is_empty() {
                 head
             } else {
-                47.
+                46.
             },
         ),
         &p.title,
-        if phone { 17. } else { 14. },
+        if phone { 17. } else { 16. },
         "text",
         -1,
-        true,
+        phone,
     );
     if !phone && !p.subtitle.is_empty() {
-        s.left(a.inner(21., 34., w - 74., 22.), &p.subtitle, 11.5, "muted");
+        s.left(a.inner(22., 34., w - 74., 20.), &p.subtitle, 13., "muted");
     }
-    let x = a.inner(w - 50., (head - 34.) / 2., 34., 34.);
+    let x = layout.map_or_else(|| a.inner(w - 50., (head - 34.) / 2., 34., 34.), |v| v[2]);
     s.hit(x, "dismiss", 7.);
     s.icon(x.square(16.), "close", "muted");
     s.fill(a.inner(0., head - 1., w, 1.), "divider");
@@ -105,12 +116,26 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         s.fill(nav, "sidebar");
         s.fill(nav.inner(nav.w - 1., 0., 1., nav.h), "divider");
         let step = ((nav.h - 12.) / tabs.len() as f32).clamp(22., 39.);
-        let total = (step * tabs.len() as f32 + 12. - nav.h).max(0.);
+        let measured = layout.filter(|v| v.len() == 4 + tabs.len());
+        let total = if measured.is_some() {
+            0.
+        } else {
+            (step * tabs.len() as f32 + 12. - nav.h).max(0.)
+        };
         let off = p.x.clamp(0., total);
         s.clip(nav);
         for (i, c) in tabs.iter().enumerate() {
-            let t = nav.inner(8., 6. + i as f32 * step - off, nav.w - 16., step - 2.);
-            s.button(t, c, true);
+            let t = measured.map_or_else(
+                || nav.inner(8., 6. + i as f32 * step - off, nav.w - 16., step - 2.),
+                |v| v[4 + i],
+            );
+            if c.selected {
+                s.round(t, 9., "selected", "");
+            }
+            s.hit(t, &c.id, 9.);
+            let ink = if c.selected { "accent" } else { "muted" };
+            s.icon(t.inner(11., 0., 17., t.h).square(17.), &c.icon, ink);
+            s.left(t.inner(38., 0., t.w - 42., t.h), &c.title, 14., ink);
         }
         s.end_clip();
         s.scroll(
@@ -124,20 +149,24 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
             false,
         );
     }
-    let viewport = a.inner(nav_width, top, w - nav_width, h - top - footer);
+    let viewport = layout.map_or_else(
+        || a.inner(nav_width, top, w - nav_width, h - top - footer),
+        |v| v[1],
+    );
     if phone {
         s.fill(viewport, "background");
     }
     let pad = if phone {
         13.
     } else {
-        (viewport.w * 0.059).clamp(12., 48.)
+        ((viewport.w - 720.) * 0.5).max(30.)
     };
     let avail = (viewport.w - pad * 2.).max(1.);
-    let fs = if phone { 14. } else { 13. };
+    let fs = 14.;
     let mut rows = vec![];
-    let inset = if phone { 12. } else { 18. };
+    let inset = if phone { 12. } else { 24. };
     let mut height = inset;
+    let mut intro_height = 0.;
     for c in &p.items {
         let field = matches!(
             c.aux.as_str(),
@@ -153,13 +182,37 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         let size = match c.aux.as_str() {
             "section" | "footer" => continue,
             "heading" => 18.,
-            "help" => 12.,
+            "help" => {
+                if phone {
+                    12.
+                } else {
+                    13.
+                }
+            }
             _ => fs,
         };
-        let text = lines(&c.title, avail - value_w - 26., size);
         let intro = rows.len() < 2 && !phone;
-        let rh = if !phone && c.aux == "help" {
-            text.len() as f32 * 17. + if intro { 18. } else { 40. }
+        let text = lines(
+            &c.title,
+            avail
+                - value_w
+                - if intro {
+                    0.
+                } else if phone {
+                    26.
+                } else {
+                    36.
+                },
+            size,
+        );
+        let rh = if intro {
+            if c.aux == "heading" {
+                26.
+            } else {
+                text.len() as f32 * 20. + 24.
+            }
+        } else if !phone && c.aux == "help" {
+            text.len() as f32 * 20. + 40.
         } else {
             (text.len() as f32 * (size + 5.) + if c.aux == "help" { 11. } else { 19. }).max(
                 if field && phone {
@@ -171,6 +224,9 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
                 },
             )
         };
+        if intro {
+            intro_height += rh;
+        }
         rows.push((c, value_w, size, text, rh, intro));
         height += rh;
     }
@@ -180,7 +236,12 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
     let mut y = viewport.y + inset - offset;
     if !phone && height > 120. {
         s.round(
-            rect(viewport.x + pad, y + 75., avail, height - 75.),
+            rect(
+                viewport.x + pad,
+                y + intro_height,
+                avail,
+                height - inset - intro_height,
+            ),
             14.,
             "card",
             "divider",
@@ -216,20 +277,31 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
                 s.hit(row, &c.id, 7.);
             }
         }
-        let y0 = row.cy() - text.len() as f32 * (size + 5.) * 0.5;
+        let line_height = if intro && heading {
+            26.
+        } else if !phone && help {
+            20.
+        } else {
+            size + 5.
+        };
+        let y0 = if intro && help {
+            row.y + 6.
+        } else {
+            row.cy() - text.len() as f32 * line_height * 0.5
+        };
         for (i, line) in text.iter().enumerate() {
             s.text(
                 rect(
                     row.x + if intro { 0. } else { 18. },
-                    y0 + i as f32 * (size + 5.),
-                    (row.w - vw - 15.).max(0.),
-                    size + 5.,
+                    y0 + i as f32 * line_height,
+                    (row.w - vw - if intro { 0. } else { 15. }).max(0.),
+                    line_height,
                 ),
                 line,
                 size,
                 color,
                 -1,
-                heading,
+                phone && heading,
             );
         }
         if !phone && c.aux == "toggle" {
@@ -304,7 +376,9 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
         let mut x = w - 18.;
         for c in p.items.iter().rev().filter(|c| c.aux == "footer") {
             let bw = (advance(&c.title, 13.) + 32.).clamp(56., 236.);
-            let btn = a.inner(x - bw, h - footer + 11., bw, 34.);
+            let btn = layout
+                .filter(|_| c.selected)
+                .map_or_else(|| a.inner(x - bw, h - footer + 11., bw, 34.), |v| v[3]);
             s.round(
                 btn,
                 7.,
@@ -314,7 +388,7 @@ pub(crate) fn draw(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
             s.center(
                 btn,
                 &c.title,
-                13.,
+                if phone { 13. } else { 14. },
                 if c.selected { "white" } else { "text" },
             );
             if !c.disabled {
