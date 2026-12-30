@@ -119,7 +119,7 @@ const desktopWorkspaceBrowser = (() => {
       if(!visible(node))continue;
       const group=node.matches('.sidebar-heading');
       const section=node.closest('.sidebar-section')?.id;
-      const input=node.querySelector('.sidebar-label,.drive-name,.tree-name,.sidebar-text,.item-name,.recent-name,span:not(.tree-arrow):not(.tree-icon):not(.icon):not(:empty)');
+      const input=node.querySelector('.drive-title-text')||node.querySelector('.sidebar-label,.drive-name,.tree-name,.sidebar-text,.item-name,.recent-name,span:not(.tree-arrow):not(.tree-icon):not(.icon):not(:empty)');
       const title=trim(group?node.querySelector('span')?.textContent||node.childNodes[0]?.textContent:input?.textContent||node.textContent);
       if(!title)continue;
       const type=({ 'device-group-section':'devices','rhvideo-sidebar-section':'video',
@@ -141,7 +141,9 @@ const desktopWorkspaceBrowser = (() => {
       const aux=visible(button)?bind('side-aux:'+k,button):'';
       let depth=0;
       for(let el=node.parentElement;el&&el!==side;el=el.parentElement)if(el.matches('.sidebar-device-tools,.tree-children'))depth++;
-      out.push({id,title,group,icon:group||note||mode?'':RHWorkspaceRuntime.glyph(node,type),aux,indent:depth,sub:trim(node.querySelector('.drive-space,.drive-free,.drive-usage,.drive-detail')?.textContent),
+      const meter=node.querySelector('.drive-meter-fill');
+      out.push({id,title,group,icon:group||note||mode?'':RHWorkspaceRuntime.glyph(node,type),aux,indent:depth,sub:trim(node.querySelector('.drive-info,.drive-space,.drive-free,.drive-usage,.drive-detail')?.textContent),
+        progress:meter?parseFloat(meter.style.width)/100:null,
         color:type==='starFill'?'gold':'',disabled:node.disabled===true||note,
         selected:node.matches('.selected,.active,.tree-current')});
     }
@@ -161,10 +163,13 @@ const desktopWorkspaceBrowser = (() => {
         if(node.matches('.home-empty,.sidebar-empty')||node.closest('.home-recent-tabs'))continue;
         const first=node.querySelector('.home-card-name,.home-drive-name,.home-drive-letter,.home-recent-name,.home-item-name,.recent-name,.name,strong');
         const title=trim(first?.textContent||node.textContent);
-        const meter=node.querySelector('[style*="width"][style*="%"]');
+        const meter=node.querySelector('.home-drive-bar-fill');
+        // The desktop home slot uses aux for the three label/value pairs,
+        // keeping the volume name independent of the capacity readout.
+        const stats=Array.from(node.querySelectorAll('.home-drive-stat > span'),el=>trim(el.textContent));
         const icon=node.closest('#home-quick-access')?icons[n++]:node.closest('#home-devices')?'devices':node.closest('#home-drives')?'drive':node.closest('#home-network-locations')?'network':'recent';
         out.push({id:bind('home:'+out.length,node),title,icon:icon||'folder',sub:trim(node.querySelector('.home-drive-info,.home-drive-label,.home-drive-space,small,.home-recent-path')?.textContent),
-          progress:meter?parseFloat(meter.style.width)/100:null,selected:node.matches('.active,.selected')});
+          aux:stats.join('\n'),progress:meter?parseFloat(meter.style.width)/100:null,selected:node.matches('.active,.selected')});
       }
     }
     return out;

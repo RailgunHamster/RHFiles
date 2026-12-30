@@ -158,17 +158,16 @@ async function loadDrives() {
       div.dataset.path = d.path;
       div.dataset.label = d.label;
       div.dataset.letter = d.letter;
-      const total = Number(d.total_bytes) || 0;
-      const free = Number(d.free_bytes) || 0;
-      const usedPct = total > 0 ? Math.min(100, Math.max(2, Math.round(((total - free) / total) * 100))) : 0;
+      const space = driveCapacity(d);
+      const usedPct = space ? Math.round(space.percent) : 0;
       const tone = usedPct >= 90 ? "danger" : (usedPct >= 75 ? "warn" : "normal");
       div.innerHTML = `<div class="drive-name">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="4" width="14" height="8" rx="1.5" stroke="currentColor" stroke-width=".9"/><circle cx="11.5" cy="8" r="1" fill="currentColor" opacity=".4"/></svg>
-          <span class="drive-title-text">${esc(d.label)} (${esc(d.letter)})</span>
-          ${total > 0 ? `<span class="drive-pct-pill ${tone}">${usedPct}%</span>` : ""}
+          <span class="drive-title-text">${esc(d.letter)} ${esc(d.label)}</span>
+          ${space ? `<span class="drive-pct-pill ${tone}">${usedPct}%</span>` : ""}
         </div>
-        ${total > 0 ? `<div class="drive-meter" aria-hidden="true"><div class="drive-meter-fill ${tone}" style="width:${usedPct}%"></div></div>` : ""}
-        <div class="drive-info">${esc(d.free)}</div>`;
+        ${space ? `<div class="drive-meter" aria-hidden="true"><div class="drive-meter-fill ${tone}" style="width:${space.percent}%"></div></div>` : ""}
+        <div class="drive-info">${esc(space?.summary ?? d.free ?? '')}</div>`;
       RHFilesUI.listen(div,"click", () => navigateTo(d.path),undefined,"src.js.sidebar.loadDrives.fada4b9e6db8");
       RHFilesUI.listen(div,"contextmenu", e => showDriveContextMenu(e, d.path, d.label, d.letter),undefined,"src.js.sidebar.loadDrives.e7a07ecd2017");
       list.appendChild(div);

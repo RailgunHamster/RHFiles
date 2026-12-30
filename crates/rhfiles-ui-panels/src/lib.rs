@@ -128,6 +128,72 @@ fn caption_lines(text: &str, width: f32) -> (&str, &str) {
     }
     (text, "")
 }
+// Keep capacity out of the label's ellipsis area, including in split panes.
+fn drive_stats(c: &Command) -> Option<[&str; 6]> {
+    c.progress?;
+    c.aux.lines().collect::<Vec<_>>().try_into().ok()
+}
+fn drive_stacked(width: f32, stats: &[&str; 6]) -> bool {
+    stats
+        .chunks_exact(2)
+        .any(|pair| advance(pair[1], 12.) + 6. > (width - 20.) / 3.)
+}
+fn drive_card(s: &mut Scene, a: Bounds, c: &Command, stats: [&str; 6]) {
+    let pad = if a.w < 175. { 8. } else { 12. };
+    let w = a.w - pad * 2.;
+    let icon = if w < 145. { 0. } else { 38. };
+    if icon > 0. {
+        let badge = a.inner(pad, 10., 30., 30.);
+        s.round(badge, 8., "soft", "border");
+        s.icon(badge.square(19.), &c.icon, "accent");
+    }
+    let percent = format!(
+        "{}%",
+        (c.progress.unwrap_or_default() * 100.).round() as u32
+    );
+    s.left(
+        a.inner(pad + icon, 6., w - icon - 38., 20.),
+        &c.title,
+        13.,
+        "text",
+    );
+    s.text(
+        a.inner(pad + w - 38., 6., 38., 20.),
+        &percent,
+        11.,
+        "sub",
+        1,
+        false,
+    );
+    s.left(
+        a.inner(pad + icon, 25., w - icon, 17.),
+        &c.sub,
+        11.5,
+        "muted",
+    );
+    meter(s, a.inner(pad, 48., w, 4.), c, false);
+    let stacked = drive_stacked(a.w, &stats);
+    for (i, pair) in stats.chunks_exact(2).enumerate() {
+        if stacked {
+            let row = a.inner(pad, 58. + 19. * i as f32, w, 19.);
+            let label = (advance(pair[0], 11.) + 4.).min(w * 0.4);
+            s.left(row.inner(0., 0., label, row.h), pair[0], 11., "muted");
+            s.text(
+                row.inner(label, 0., w - label, row.h),
+                pair[1],
+                12.,
+                "text",
+                1,
+                false,
+            );
+        } else {
+            let col = (a.w - 20.) / 3.;
+            let x = 10. + i as f32 * col;
+            s.center(a.inner(x, 59., col, 16.), pair[0], 11., "muted");
+            s.center(a.inner(x, 76., col, 19.), pair[1], 12., "text");
+        }
+    }
+}
 fn home(s: &mut Scene, b: Bounds, r: &Request) {
     let phone = r.model.phone;
     let p = r.pane();
@@ -139,7 +205,11 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
         12.
     };
     let margin = if !phone {
-        22.
+        if b.w < 240. {
+            8.
+        } else {
+            22.
+        }
     } else if b.w >= 600. {
         16_f32.max((b.w - 840.) / 2.)
     } else if b.w <= 320. {
@@ -179,8 +249,15 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
         } else {
             ("", "")
         };
+        let stats = if phone { None } else { drive_stats(c) };
         let h = if c.group {
             29.
+        } else if let Some(values) = stats {
+            if drive_stacked(cw, &values) {
+                123.
+            } else {
+                104.
+            }
         } else if !phone {
             72.
         } else if c.aux == "index" {
@@ -198,7 +275,7 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
         } else {
             97.
         };
-        if col + span > columns || (!phone && col > 0 && line != h) {
+        if col + span > columns {
             heights.push(line);
             y += line + gap;
             col = 0;
@@ -207,7 +284,7 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
         if phone && c.aux == "index" {
             y += 8.;
         }
-        layout.push((c, col, span, y, heights.len(), caption));
+        layout.push((c, col, span, y, heights.len(), caption, stats));
         col += span;
         line = line.max(h);
     }
@@ -215,7 +292,7 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
     let max = (y + line + margin - b.h).max(0.);
     let offset = r.offset.clamp(0., max);
     s.clip(b);
-    for (c, col, span, top, row, caption) in layout {
+    for (c, col, span, top, row, caption, stats) in layout {
         let h = heights[row];
         let a = b.inner(
             margin + col as f32 * (cw + gap),
@@ -227,7 +304,7 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
             continue;
         }
         if c.group {
-            s.text(a, &c.title, 14., "sub", -1, true);
+            s.text(a, &c.title, 14., "sub", -1, phone);
             continue;
         }
         let hero = matches!(c.aux.as_str(), "hero" | "wide");
@@ -278,6 +355,10 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
         if !c.disabled {
             s.hit(a, &c.id, 10.);
         }
+        if let Some(values) = stats {
+            drive_card(s, a, c, values);
+            continue;
+        }
         if !phone || hero || c.aux == "index" {
             let ismall = a.w < 180.;
             let width = if ismall {
@@ -310,7 +391,7 @@ fn home(s: &mut Scene, b: Bounds, r: &Request) {
                 },
                 "text",
                 -1,
-                true,
+                phone,
             );
             s.left(
                 area.inner(0., h * 0.43, area.w, h * 0.26),
@@ -967,6 +1048,50 @@ fn overlay(s: &mut Scene, b: Bounds, r: &Request, p: &Panel) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_home_keeps_all_drive_values_separate_from_long_labels() {
+        for width in [150., 240., 320., 520., 1000., 1600.] {
+            for labels in [["已用", "可用", "总计"], ["Used", "Free", "Total"]] {
+                let mut request = Request::default();
+                request.slot.rect = rect(0., 0., width, 800.);
+                request.slot.kind = "home".into();
+                let mut group = Command::new("", "Drives", "");
+                group.group = true;
+                let mut drive = Command::new("drive", "D:", "drive");
+                drive.progress = Some(0.98);
+                drive.sub = "Long remote device and folder name ".repeat(5);
+                let items = [
+                    labels[0], "12.5 TB", labels[1], "265.3 GB", labels[2], "12.7 TB",
+                ];
+                drive.aux = items.join("\n");
+                request.model.panes = vec![Pane {
+                    home: true,
+                    cards: vec![group, drive, Command::new("desktop", "Desktop", "desktop")],
+                    ..Default::default()
+                }];
+                let scene = layout(&request);
+                scene.validate().unwrap();
+                let mut boxes: Vec<Bounds> = Vec::new();
+                for op in &scene.draw {
+                    if let Paint::Text(b, size, _, value, _, bold) = op {
+                        assert!(!bold, "bold desktop home caption {value}");
+                        if items.contains(&value.as_str()) {
+                            assert!(
+                                b.x >= 0. && b.right() <= width && b.w >= advance(value, *size)
+                            );
+                            for other in &boxes {
+                                let overlap = b.intersect(*other);
+                                assert!(overlap.w * overlap.h < 0.01);
+                            }
+                            boxes.push(*b);
+                        }
+                    }
+                }
+                assert_eq!(boxes.len(), 6);
+            }
+        }
+    }
+
     #[test]
     fn drawer_indicator_is_small_but_preserves_the_drag_target() {
         let area = rect(8., 84., 304., 620.);

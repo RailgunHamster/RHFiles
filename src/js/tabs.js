@@ -2206,7 +2206,9 @@ function showHomePage() {
   }
   renderHomeDrives();
   renderHomeDevices();
-  renderHomeNetworkLocations();
+  // Refresh paints both the sidebar and home from the same snapshot.
+  // Requesting the list from inside that paint would recursively refresh it.
+  window.RHFilesAPI?.invoke("networkLocations.list").catch(() => renderHomeNetworkLocations([]));
 
   _homeRecentMode = "recent";
   renderHomeRecent("recent");
@@ -2255,18 +2257,36 @@ async function renderHomeRecent(mode) {
   }
 }
 
+// Home and the sidebar use the same measured values. A shared folder may
+// advertise no capacity at all, which must not be shown as a full disk.
+function driveCapacity(d) {
+  const total = Number(d.total_bytes), free = Number(d.free_bytes);
+  if (!Number.isFinite(total) || total <= 0 || d.free_bytes == null ||
+      !Number.isFinite(free) || free < 0 || free > total) return null;
+  const used = total - free;
+  const names = String(_lang || "").startsWith("zh") ? ["已用", "可用", "总计"] : ["Used", "Free", "Total"];
+  const values = [used, free, total].map(fmtSize);
+  const percent = used / total * 100;
+  const stats = names.map((name, i) =>
+    `<span class="home-drive-stat"><span>${name}</span><span>${esc(values[i])}</span></span>`
+  ).join("");
+  return {
+    percent,
+    summary: `${names[1]} ${values[1]} / ${names[2]} ${values[2]}`,
+    html: `<div class="home-drive-bar"><div class="home-drive-bar-fill" style="width:${percent}%;background:${percent > 90 ? '#d32f2f' : percent > 70 ? '#ff9800' : '#0078d4'}"></div></div><div class="home-drive-stats">${stats}</div>`
+  };
+}
+
 async function renderHomeDrives() {
   const container = document.getElementById("home-drives");
   try {
     const drives = await call("get_drives");
     container.innerHTML = "";
     for (const d of drives) {
-      const pct = d.total_bytes ? (d.free_bytes / d.total_bytes * 100) : 0;
-      const usedPct = 100 - pct;
-      const color = usedPct > 90 ? '#d32f2f' : usedPct > 70 ? '#ff9800' : '#0078d4';
+      const space = driveCapacity(d);
       const card = document.createElement("div");
       card.className = "home-drive-card";
-      card.innerHTML = `<div class="home-drive-letter">${esc(d.letter)}</div><div class="home-drive-label">${esc(d.label)}</div><div class="home-drive-bar"><div class="home-drive-bar-fill" style="width:${usedPct}%;background:${color}"></div></div><div style="font-size:11px;color:var(--text-4);margin-top:4px">${esc(d.free)}</div>`;
+      card.innerHTML = `<div class="home-drive-letter">${esc(d.letter)}</div><div class="home-drive-label">${esc(d.label)}</div>${space?.html ?? '<div class="home-drive-info">' + esc(d.free || '') + '</div>'}`;
       RHFilesUI.listen(card,"click", () => navigateTo(d.path),undefined,"src.js.tabs.renderHomeDrives.35ed463e143e");
       container.appendChild(card);
     }
@@ -2295,24 +2315,11 @@ function _createHomeShareCard(peer, entry) {
   const isDriveLetter = /^[A-Za-z]:?$/.test(entry.name);
   const letterText = isDriveLetter ? (entry.name.endsWith(":") ? entry.name.toUpperCase() : entry.name.toUpperCase() + ":") : entry.name;
   const labelText = peer.alias ? `${peer.name} (${peer.rawName} · ${peer.groupName})` : `${peer.name} (${peer.groupName})`;
-  const total = Number(entry.total_bytes) || 0;
-  const free = Number(entry.free_bytes) || 0;
-  let barHtml = "";
-  let freeText = "";
-  if (total > 0) {
-    const pct = (free / total) * 100;
-    const usedPct = Math.max(0, Math.min(100, 100 - pct));
-    const color = usedPct > 90 ? "#d32f2f" : usedPct > 70 ? "#ff9800" : "#0078d4";
-    const freeGb = (free / (1024 * 1024 * 1024)).toFixed(1);
-    const totalGb = (total / (1024 * 1024 * 1024)).toFixed(1);
-    barHtml = `<div class="home-drive-bar"><div class="home-drive-bar-fill" style="width:${usedPct}%;background:${color}"></div></div>`;
-    freeText = `${freeGb} GB free / ${totalGb} GB`;
-  } else {
-    freeText = isDriveLetter
-      ? (String(_lang || "").startsWith("zh") ? "远端共享磁盘" : "Shared drive")
-      : (String(_lang || "").startsWith("zh") ? "远端共享文件夹" : "Shared folder");
-  }
-  card.innerHTML = `<div class="home-drive-letter">${esc(letterText)}</div><div class="home-drive-label">${esc(labelText)}</div>${barHtml}<div style="font-size:11px;color:var(--text-4);margin-top:4px">${esc(freeText)}</div>`;
+  const space = driveCapacity(entry);
+  const kind = isDriveLetter
+    ? (String(_lang || "").startsWith("zh") ? "远端共享磁盘" : "Shared drive")
+    : (String(_lang || "").startsWith("zh") ? "远端共享文件夹" : "Shared folder");
+  card.innerHTML = `<div class="home-drive-letter">${esc(letterText)}</div><div class="home-drive-label">${esc(labelText)}</div>${space?.html ?? '<div class="home-drive-info">' + kind + '</div>'}`;
   RHFilesUI.listen(card, "click", event => {
     window.RHFilesAPI.invoke("devices.open", { group: peer.group, peer: peer.peer, path: "/" + entry.name, newTab: event.ctrlKey || event.metaKey }).catch(e => showNotice(String(e)));
   }, undefined, "src.js.tabs.renderHomeDevices.shareCard");
@@ -2395,7 +2402,7 @@ async function renderHomeDevices() {
     section.hidden = true;
   }
 }
-async function renderHomeNetworkLocations() {
+function renderHomeNetworkLocations(profiles = []) {
   const section = document.getElementById("home-network-section");
   const heading = document.getElementById("home-network-heading");
   const container = document.getElementById("home-network-locations");
@@ -2403,8 +2410,6 @@ async function renderHomeNetworkLocations() {
   const zh = String(_lang || "").startsWith("zh");
   if (heading) heading.textContent = zh ? "网络位置" : "Network Locations";
   try {
-    const res = await window.RHFilesAPI.invoke("networkLocations.list");
-    const profiles = res?.profiles || [];
     if (!profiles.length) {
       section.hidden = true;
       container.replaceChildren();

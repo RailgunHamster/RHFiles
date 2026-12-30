@@ -202,6 +202,15 @@ fn toolbar(s: &mut Scene, b: Bounds, m: &Model) {
     s.fill(b.inner(0., b.h - 1., b.w, 1.), "divider");
 }
 
+fn drive_lines(c: &Command, width: f32) -> Option<(&str, &str)> {
+    c.progress?;
+    if advance(&c.sub, 11.) + 6. > width {
+        if let Some(parts) = c.sub.split_once(" / ") {
+            return Some(parts);
+        }
+    }
+    Some((&c.sub, ""))
+}
 fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
     s.fill(b, "sidebar");
     let modes = m
@@ -228,6 +237,12 @@ fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
             26.
         } else if child {
             35.
+        } else if let Some((_, second)) = drive_lines(c, b.w - 29.) {
+            if second.is_empty() {
+                49.
+            } else {
+                66.
+            }
         } else if c.sub.is_empty() {
             31.
         } else {
@@ -303,7 +318,7 @@ fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
         };
         if !c.icon.is_empty() {
             s.icon(
-                r.inner(dx, 0., 16., h)
+                r.inner(dx, 0., 16., if c.progress.is_some() { 25. } else { h })
                     .square(if child { 16. } else { 14. }),
                 &c.icon,
                 if c.color.is_empty() {
@@ -350,6 +365,35 @@ fn sidebar(s: &mut Scene, b: Bounds, m: &Model, offset: f32) {
         } else {
             "text"
         };
+        if let Some((first, second)) = drive_lines(c, r.w - 16.) {
+            let percent = format!(
+                "{}%",
+                (c.progress.unwrap_or_default() * 100.).round() as u32
+            );
+            s.left(r.inner(dx, 0., width - 36., 25.), &c.title, 12.5, ink);
+            s.text(
+                r.inner(right - 36., 0., 36., 25.),
+                &percent,
+                11.,
+                "sub",
+                1,
+                false,
+            );
+            s.left(r.inner(9., 24., r.w - 16., 17.), first, 11., "muted");
+            s.left(r.inner(9., 41., r.w - 16., 17.), second, 11., "muted");
+            let bar = r.inner(9., h - 6., r.w - 16., 3.);
+            s.round(bar, 1.5, "divider", "");
+            let part = c.progress.unwrap_or_default().clamp(0., 1.);
+            if part > 0. {
+                s.round(
+                    bar.inner(0., 0., bar.w * part, bar.h),
+                    1.5,
+                    if part > 0.9 { "danger" } else { "accent" },
+                    "",
+                );
+            }
+            continue;
+        }
         if wrap {
             let split = c
                 .title
@@ -511,6 +555,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn narrow_sidebar_wraps_between_capacity_values() {
+        let mut drive = Command::new("side:1", "Data (D:)", "drive");
+        drive.sub = "Free 265.3 GB / Total 12.7 TB".into();
+        drive.progress = Some(0.98);
+        let m = Model {
+            sidebar: vec![drive],
+            ..Default::default()
+        };
+        for width in [140., 232., 320.] {
+            let mut s = Scene::new();
+            sidebar(&mut s, rect(0., 0., width, 400.), &m, 0.);
+            s.validate().unwrap();
+            let mut amounts = Vec::new();
+            for op in &s.draw {
+                if let Paint::Text(b, size, _, value, _, _) = op {
+                    if value.contains("GB") || value.contains("TB") {
+                        assert!(b.w >= advance(value, *size));
+                        amounts.push(value.as_str());
+                    }
+                }
+            }
+            assert_eq!(amounts.join(" / "), m.sidebar[0].sub);
+            assert_eq!(amounts.len(), if width == 140. { 2 } else { 1 });
+        }
+    }
     #[test]
     fn split_uses_two_independent_slots() {
         let mut r = Request::default();

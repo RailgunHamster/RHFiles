@@ -21,6 +21,7 @@ try{
     window.__TAURI_INTERNALS__={invoke:async(cmd,p={})=>{
       if(cmd==='workspace_frame'){
         if(p.frame.model)window.fixtureImageLayer=p.frame.model.presentation;
+        if(p.frame.model?.panes?.[0]?.home)window.fixtureHome=p.frame.model;
         for(const bitmap of p.frame.images)if(bitmap.key.startsWith('photo:editor:')&&bitmap.data.startsWith('data:image/png;base64,'))
           window.fixtureEditKey=bitmap.key;
         for(const im of p.frame.images)if(im.key.startsWith('photo:')&&im.data)(window.fixtureImages??=new Set()).add(im.key);
@@ -48,7 +49,12 @@ try{
       case 'parent_path':return home;
       case 'list_i18n_files':return ['zh-CN.json','en.json'];
       case 'get_drives':return [{label:'Windows',letter:'C:',path:'C:\\',total_bytes:512000000000,free_bytes:382000000000}];
-      case 'network_location':return {profiles:[]};
+      case 'network_location':
+        if(p.action==='list'){
+          window.fixtureLocationReads=(window.fixtureLocationReads||0)+1;
+          if(window.fixtureLocationReads>12)throw Error('Recursive network locations refresh');
+        }
+        return {profiles:[]};
       case 'network_discover':case 'get_network_shares':case 'plugin_catalog':case 'load_pinned':case 'db_load_recent':case 'list_mtp_devices':case 'get_tags':return [];
       case 'component_status':return {plugins:[],status:'idle',available:[]};
       case 'load_window_state':return null;
@@ -589,6 +595,29 @@ try{
   await page.evaluate(()=>closeInspector());
   await settle(()=>RHWorkspace.active()&&!RHWorkspace.state().panels.includes('text-preview'));
   console.log('PASS native JSON, tree and fullscreen source after row 500');
+  await page.evaluate(()=>{window.fixtureLocationReads=0;return navigateTo('home://')});
+  await settle(()=>window.fixtureHome?.panes[0].cards.some(c=>c.title==='C:'&&c.progress>0));
+  const capacity=await page.evaluate(()=>{
+    const local=fixtureHome.panes[0].cards.find(c=>c.title==='C:');
+    const sidebar=fixtureHome.sidebar.find(c=>c.title.includes('Windows')&&c.progress>0);
+    const card=entry=>_createHomeShareCard({name:'QA',groupName:'Test'},entry);
+    const share=card({name:'D',path:'test',total_bytes:2**40,free_bytes:0});
+    const folder=card({name:'Shared',path:'test'});
+    return {values:local.aux.split('\n').filter((_,i)=>i%2),label:local.sub,
+      sub:sidebar?.sub,shared:[...share.querySelectorAll('.home-drive-stat > :last-child')].map(el=>el.textContent),
+      noTotal:!folder.querySelector('.home-drive-bar'),empty:driveCapacity({total_bytes:1024,free_bytes:1024}).percent,
+      weight:getComputedStyle(document.querySelector('#home-drives .home-drive-letter')).fontWeight};
+  });
+  assert.deepEqual(capacity.values,['121.1 GB','355.8 GB','476.8 GB']);
+  assert.equal(capacity.label,'Windows');
+  assert.match(capacity.sub,/355\.8 GB.*476\.8 GB/);
+  assert.deepEqual(capacity.shared,['1.0 TB','0 B','1.0 TB']);
+  assert.equal(capacity.noTotal,true);
+  assert.equal(capacity.empty,0);
+  assert.equal(capacity.weight,'400');
+  await renderer.capture('fixture-home-drives');
+  assert.equal(await page.evaluate(()=>window.fixtureLocationReads),1);
+  console.log('PASS desktop home drive values, shared folders, regular captions and sidebar');
   assert.deepEqual(errors,[]);
 }catch(e){
   console.error(e.message,JSON.stringify(errors.slice(0,6)));

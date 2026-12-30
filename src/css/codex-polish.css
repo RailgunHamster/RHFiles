@@ -1893,7 +1893,7 @@ body:has(#rh-workspace-input:not([hidden])) #settings-content { scrollbar-width:
 .home-heading {
   color: var(--text);
   font-size: 15px;
-  font-weight: 680;
+  font-weight: 400;
 }
 
 .home-card,
@@ -3177,7 +3177,7 @@ body[data-has-selection="true"] .command-bar > .cmd.cmd-danger-hover:hover {
 }
 
 .home-device-machine-name {
-  font-weight: 600;
+  font-weight: 400;
   color: var(--text-1);
 }
 
