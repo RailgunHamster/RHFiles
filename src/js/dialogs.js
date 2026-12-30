@@ -469,7 +469,18 @@ function openSettings() {
 
   const proxyParts = proxyAddressParts(G.settings.proxyUrl);
   const proxyDisabled = G.settings.proxyEnabled === true ? '' : ' disabled';
-  const updates = '<div class="settings-card">' +
+  const updates = '<div class="settings-card settings-updates-card">' +
+    '<section class="update-settings-row"><h3>' + t('settings.appUpdate') + '</h3>' +
+    '<div class="settings-update-copy">' +
+      '<span id="settings-update-status" class="settings-help" role="status">' + t('update.statusUnknown') + '</span>' +
+      '<div id="settings-update-failure" class="settings-update-failure" hidden>' +
+        '<span id="settings-update-failure-text"></span>' +
+        '<button type="button" id="settings-update-log" class="settings-text-button" hidden onclick="openUpdateFailureLog()">' + t('update.openLog') + '</button>' +
+      '</div></div>' +
+    '<button class="dialog-btn" id="settings-check-update" onclick="checkForUpdates(true,null,false)">' + t('settings.checkUpdates') + '</button></section>' +
+    '<div class="settings-update-divider" aria-hidden="true"></div>' +
+    '<section class="update-settings-row" id="component-updates"></section></div>' +
+    '<div class="settings-card">' +
     '<div class="settings-row"><label for="settings-auto-update">' + t('settings.autoUpdate') + '</label>' +
     '<input id="settings-auto-update" type="checkbox" onchange="setAutoUpdateEnabled(this.checked)"' + (G.settings.autoUpdateEnabled!==false?' checked':'') + '></div>' +
     (/Win/i.test(globalThis.navigator?.platform || '') ? '<div class="settings-row"><label for="settings-auto-install-update">' + t('settings.autoInstallUpdates') + '</label><input id="settings-auto-install-update" type="checkbox" onchange="setAutoInstallUpdates(this.checked)"' + (G.settings.autoInstallUpdates===true?' checked':'') + (G.settings.autoUpdateEnabled===false?' disabled':'') + '></div><p class="settings-card-description">' + t('settings.autoInstallUpdatesHint') + '</p>' : '') +
@@ -492,15 +503,7 @@ function openSettings() {
       '<label for="settings-proxy-host">' + t('settings.proxyHost') + '<input id="settings-proxy-host" type="text" spellcheck="false" autocapitalize="off" placeholder="127.0.0.1" value="' + esc(proxyParts.host) + '" oninput="this.setCustomValidity(\'\')" onchange="setProxyPart(\'host\',this.value,this)"' + proxyDisabled + '></label>' +
       '<label for="settings-proxy-port">' + t('settings.proxyPort') + '<input id="settings-proxy-port" type="text" inputmode="numeric" spellcheck="false" placeholder="7890" value="' + esc(proxyParts.port) + '" oninput="this.setCustomValidity(\'\')" onchange="setProxyPart(\'port\',this.value,this)"' + proxyDisabled + '></label>' +
     '</div></div>' +
-    '<div class="settings-source-help">' + t('settings.proxyHelp') + '</div>' +
-    '<div class="settings-row update-settings-row"><div class="settings-update-copy">' +
-      '<span id="settings-update-status" class="settings-help">' + t('update.statusUnknown') + '</span>' +
-      '<div id="settings-update-failure" class="settings-update-failure" hidden>' +
-        '<span id="settings-update-failure-text"></span>' +
-        '<button type="button" id="settings-update-log" class="settings-text-button" hidden onclick="openUpdateFailureLog()">' + t('update.openLog') + '</button>' +
-      '</div></div>' +
-    '<button class="dialog-btn" id="settings-check-update" onclick="checkForUpdates(true)">' + t('settings.checkUpdates') + '</button></div></div>' +
-    '<section class="settings-card" id="component-updates"></section>' +
+    '<div class="settings-source-help">' + t('settings.proxyHelp') + '</div></div>' +
     '<div class="settings-card settings-history-card"><div class="settings-card-heading"><div><div class="settings-card-title">' + t('settings.releaseHistory') + '</div><div class="settings-card-description">' + t('settings.releaseHistoryHelp') + '</div></div>' +
     '<button class="dialog-btn" id="settings-refresh-history" onclick="loadReleaseHistory(true)">' + t('settings.refreshHistory') + '</button></div>' +
     '<div id="settings-release-history" class="settings-release-history"><div class="settings-history-state">' + t('settings.historyLoading') + '</div></div></div>';

@@ -11,6 +11,10 @@ const componentUpdates = (() => {
   };
   let actions, language, root, offer, running, message, activeRevision, lastCheck=0, lastSource='', pendingRestart=false, bootConfirmed=false, rawInvoke=null;
   let liveRevision='',currentSequence=0;
+  // The hourly tick is anchored to startup, while the first request starts
+  // later. Leave room for startup and timer jitter. A slow response or a
+  // deferred install must never move the next check an extra hour away.
+  const automaticCheckCooldown=55*60*1000;
   let install=null, retry=null, settings;
   // Keep the public apply and activate actions independent. Only an install
   // requested from Settings (or by the opt-in scheduler) owns this handoff.
@@ -104,7 +108,9 @@ const componentUpdates = (() => {
     controls.className='settings-actions button-row';
     const title=document.createElement('h3');title.textContent=w.title;
     const status=document.createElement('p');status.setAttribute('role','status');
-    const verified=activeRevision===revisionOf(document)&&!needsReload();
+    // An unpinned settings window can still report the active host generation.
+    // Never label a window awaiting activation with the newer revision.
+    const verified=activeRevision&&!needsReload()&&!pendingRestart;
     status.textContent=message===w.current&&needsReload()?w.applied:
       message===w.current&&verified&&currentSequence?w.current+' · '+w.generation+' '+currentSequence:message||'';
     const button=(label,fn,site)=>{
@@ -132,10 +138,11 @@ const componentUpdates = (() => {
           return {available:true,applied:false,deferred:true,revision:expectedRevision};
         }
         const {source,proxy}=await options();
+        if(!expectedRevision){lastSource=source;lastCheck=Date.now();}
         const result=await raw('component_update',{source,proxy:proxy||null,expectedRevision});
-        lastSource=source; lastCheck=Date.now();
         offer=result.applied?null:result;
         if(result.applied){
+          currentSequence=0;
           if(result.requiresRestart){pendingRestart=true;}
           else{
             const live=result.changed?.length&&result.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-ui-(desktop|mobile|panels|files)$/.test(id));
@@ -211,7 +218,8 @@ const componentUpdates = (() => {
   }
   async function check(manual,autoApply,source){
     if(!actions||running||install)return;
-    if(!manual&&source===lastSource&&Date.now()-lastCheck<3600000){
+    const elapsed=Date.now()-lastCheck;
+    if(!manual&&source===lastSource&&elapsed>=0&&elapsed<automaticCheckCooldown){
       if(autoApply&&offer?.available)await beginInstall(offer.revision,true);
       return;
     }

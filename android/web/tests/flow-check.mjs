@@ -65,6 +65,9 @@ function fixture({denied=false,partial=false,nativeV2=false,nativeV3=false,nativ
       case 'browse_library':case 'browse_library_folders':{const entries=Object.values(m.fs).flat().filter(e=>!e.isDir&&(args.category==='recent'||e.kind===args.category)).slice(0,args.limit);return {entries,total:entries.length,totalBytes:1234,truncated:false};}
       case 'search_files':return Object.values(m.fs).flat().filter(e=>e.name.toLowerCase().includes(args.query.toLowerCase()));
       case 'app_info':return {version:'0.1.0-test',platform:'android'};
+      case 'component_status':return {revision:'b'.repeat(64),sequence:6,plugins:[]};
+      case 'component_update':return {available:false,applied:false,changed:[]};
+      case 'component_boot_ok':return true;
       case 'get_logs':return {entries:[{atMs:1712345678000,level:'info',scope:'test',message:'fixture ready'}]};
       case 'clear_logs':return;
       case 'scan_storage_sizes':return {totalBytes:1024,files:2,categories:[{name:'Images',bytes:1024,files:2}]};
@@ -114,6 +117,7 @@ function fixture({denied=false,partial=false,nativeV2=false,nativeV3=false,nativ
         case 'capabilities':return {version:nativeV3?3:2,nativeBack:nativeV3,appUpdates:nativeUpdates,nativePlayback,restoreNavigation,nearby};case 'theme':return true;case 'permission':return !m.denied;
         case 'media.play':return true;
         case 'image.wallpaper':if(m.wallpaperFail)throw Error('当前系统没有可用的壁纸设置界面');return true;
+        case 'groups.state':return {groups:[],deviceId:'0'.repeat(64),defaultDeviceName:'QA'};
         case 'update.status':return m.updates;
         case 'update.save':m.updates={...m.updates,config:a,state:'idle',release:null};return m.updates;
         case 'update.check':if(!a.manual&&!m.updates.config.autoCheck)return m.updates;m.updateRequests++;m.updates.state=m.updateFail?'failed':'available';m.updates.message=m.updateFail?'CNB 更新失败：HTTP 403，请检查公开仓库和网络':'';m.updates.release=m.updateFail?null:{version:'0.1.4',versionCode:1004,notes:'第一行\n第二行 <img onerror=alert(1)>\n\n此前版本改进 / Previous improvements (0.1.3):\n旧版不应在外层展示',size:2000};return m.updates;
@@ -450,6 +454,13 @@ try{
   {
     const {context,page:p,errors}=await pageFor({nativeV3:true,nativeUpdates:true});
     await tile(p,'settings').click();await p.click('[data-settings-section="updates"]');await p.locator('#update-check').waitFor();
+    check(await p.evaluate(()=>{
+      const card=document.querySelector('#app-updates .update-summary');
+      return card?.contains(document.getElementById('update-check'))&&
+        !!card.querySelector('section + section button')&&card.getBoundingClientRect().top<document.querySelector('.update-form').getBoundingClientRect().top;
+    }),'APK and plugin controls share one card before update configuration');
+    await p.locator('.update-summary [role=status]').filter({hasText:'插件版本 6'}).waitFor();
+    await p.screenshot({path:path.join(output,'android-updates-combined.png'),fullPage:true});
     check(await p.evaluate(()=>__model.updateRequests===0),'Disabled auto-check makes no network request at startup or opening Settings');
     check(await p.locator('[name=source]').inputValue()==='cnb'&&await p.locator('#update-cnb-field').isVisible()&&!await p.locator('#update-github-field').isVisible(),'CNB is the default provider and only its repository field is visible');
     check(await p.locator('#update-family-fields').count()===0&&await p.locator('[name=source] option').count()===2,'Home-server update selector and address fields are removed');

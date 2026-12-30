@@ -86,8 +86,9 @@ const androidUpdates=(()=>{
     const save=ui.el('button','','保存更新设置');save.id='update-save';save.type='submit';form.append(save);
     RHFilesUI.listen(form,'change',showSource,undefined,"android.web.js.updates.build.93ed1f3ca9a6");
     RHFilesUI.assign(form,"submit",async e=>{e.preventDefault();save.disabled=true;mutate();try{await saveSettings();wantInstall=false;form=null;ui.toast('更新设置已保存');await onSettings();}catch(error){app.error(error);}finally{save.disabled=false;}},"android.web.js.updates.build.8d3ac035151b");
-    node.append(form);
-    const components=ui.el('section','plugin-group');node.append(components);componentUpdates.mount(components);
+    const card=ui.el('section','update-summary');
+    const components=ui.el('section','plugin-group');
+    const appVersion=ui.el('section','plugin-group');
     const info=ui.el('p','kv');info.id='update-state';info.setAttribute('role','status');const progress=document.createElement('progress');progress.id='update-progress';progress.hidden=true;
     const pending=ui.el('section');pending.id='update-pending-notes';pending.append(ui.el('h3','','待更新版本日志'));
     const notes=ui.el('pre','update-notes');notes.id='update-notes';pending.append(notes);
@@ -97,7 +98,10 @@ const androidUpdates=(()=>{
       button('update-download','下载并安装',async()=>{mutate();wantInstall=true;try{status=await api.native('update.download');paint();schedule();}catch(e){wantInstall=false;throw e;}},true),
       button('update-install','继续安装',install,true),
       button('update-cancel','取消',async()=>{mutate();wantInstall=false;status=await api.native('update.cancel');paint();schedule();}));
-    node.append(info,progress,actions,pending);
+    appVersion.append(ui.el('h3','','主程序'),info,progress,actions);
+    card.append(appVersion,components);
+    node.append(card,pending,form);
+    componentUpdates.mount(components);
     const history=ui.el('section','installed-changelog');history.id='app-changelog';node.append(history);
     try{
       const response=await fetch('CHANGELOG.txt');if(!response.ok)throw Error('HTTP '+response.status);

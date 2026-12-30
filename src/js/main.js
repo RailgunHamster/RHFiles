@@ -646,7 +646,7 @@ async function refreshUpdateSettingsStatus() {
   if(checked&&isAutomaticUpdateInstallEnabled())return checkForUpdates(false,checked);
 }
 
-async function checkForUpdates(manual, checked) {
+async function checkForUpdates(manual, checked, checkPlugins = true) {
   if (!canCheckForUpdates(manual)) {
     updateSettingsStatusText(null, null, 'disabled');
     return;
@@ -667,7 +667,7 @@ async function checkForUpdates(manual, checked) {
   try {
     const source = getUpdateSource();
     const proxy = getUpdateProxy();
-    if(typeof componentUpdates!=='undefined')void componentUpdates.check(manual,!manual&&isAutomaticUpdateInstallEnabled(),source);
+    if(checkPlugins&&typeof componentUpdates!=='undefined')void componentUpdates.check(manual,!manual&&isAutomaticUpdateInstallEnabled(),source);
     const status = checked?.source===source&&checked.proxy===proxy ? checked.status : await call('check_updates', {source, proxy});
     G._updateStatus = status;
     updateSettingsStatusText(status);

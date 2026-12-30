@@ -92,7 +92,11 @@ body { background:var(--page); -webkit-font-smoothing:antialiased; }
 .tool-page .network-location button { background:transparent; padding:8px; }
 .network-location .network-open svg { color:var(--accent); }
 .network-location .network-more { padding:10px; }
-#update-state:not(:empty) { border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--surface); line-height:1.75; }
+.update-summary { margin:12px 0; padding:0 16px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.update-summary .plugin-group { padding:14px 0; margin:0; border:0; border-radius:0; background:transparent; }
+.update-summary .plugin-group + .plugin-group { border-top:1px solid var(--line); }
+.update-summary .plugin-group p { margin:6px 0 10px; overflow-wrap:anywhere; line-height:1.5; }
+.update-summary #update-state { padding:0; }
 .update-form>p { font-size:12px; margin:0; }
 .update-form>button[type=submit] { background:var(--selected); color:var(--accent); }
 .home-update-card { display:flex; align-items:center; gap:12px; width:100%; margin:0 0 12px; padding:14px; border:1px solid var(--line); border-radius:var(--card-radius); background:var(--bg); color:var(--text); box-shadow:var(--shadow); text-align:left; }

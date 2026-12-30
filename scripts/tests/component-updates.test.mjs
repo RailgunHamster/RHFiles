@@ -3,6 +3,40 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+for(const platform of ['src','android/web']){
+  test(platform+' checks plugins on consecutive hourly ticks despite startup and network delays',async()=>{
+    let now=5000,source='primary';
+    const calls=[],commands=new Map();
+    const api={register:(id,fn)=>commands.set(id,fn),invoke:(id,p)=>commands.get(id)(p)};
+    const context=vm.createContext({Date:{now:()=>now}});
+    const script=readFileSync(new URL('../../'+platform+'/js/component-updates.js',import.meta.url),'utf8');
+    const controller=vm.runInContext(script+';componentUpdates',context);
+    controller.register(api,async(method,{source})=>{
+      assert.equal(method,'component_update');
+      calls.push([now,source]);
+      now+=100_000; // the interval timer continues while the request is pending
+      return {available:false,applied:false};
+    },()=>({source}),()=>'zh');
+    const check=(manual=false)=>controller.check(manual,true,source);
+    await check();
+    now=5_000+55*60_000-1;
+    await check();
+    assert.equal(calls.length,1);
+    const hour=3600_000;
+    for(const tick of [hour,2*hour,3*hour]){
+      now=tick;
+      await check();
+      await check(); // opening settings after the result must reuse it
+    }
+    assert.deepEqual(calls.map(([time])=>time),[5000,hour,2*hour,3*hour]);
+    await check(true);
+    source='secondary';
+    await check();
+    assert.deepEqual(calls.slice(-2).map(([,s])=>s),['primary','secondary']);
+    assert.equal(calls.length,6);
+  });
+}
+
 for(const scenario of ['button','auto','cached opt-in','busy before','busy after','opt-out','restart','native','bad signature','revision changed','editing']){
   test('component installation and handoff / '+scenario,async()=>{
     const rev='4'.repeat(64),pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html?pane=2';

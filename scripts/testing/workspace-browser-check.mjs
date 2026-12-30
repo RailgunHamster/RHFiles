@@ -56,7 +56,8 @@ try{
         }
         return {profiles:[]};
       case 'network_discover':case 'get_network_shares':case 'plugin_catalog':case 'load_pinned':case 'db_load_recent':case 'list_mtp_devices':case 'get_tags':return [];
-      case 'component_status':return {plugins:[],status:'idle',available:[]};
+      case 'component_status':return {plugins:[],status:'idle',available:[],sequence:6,revision:'b'.repeat(64)};
+      case 'check_updates':return {managed:true,currentVersion:'0.1.181'};
       case 'component_update':return {available:false,applied:false,changed:[]};
       case 'get_release_history':return {source:'remote',currentVersion:'0.1.181',releases:Array.from({length:14},(_,i)=>({
         version:'0.1.'+(181-i), publishedAt:'2026-09-03T14:05:00Z',
@@ -339,6 +340,19 @@ try{
     if(section!=='appearance')await page.locator('#settings-nav-'+section).click({timeout:4500});
     await page.waitForFunction(k=>RHWorkspace.state().panels.includes('settings-'+k),section,{timeout:9000});
     const area=page.locator('#settings-content'),b=await area.boundingBox();
+    if(section==='updates'){
+      const card=area.locator('.settings-updates-card');
+      assert.equal(await card.locator('#settings-check-update').count(),1);
+      assert.equal(await card.locator('#component-updates button').count(),1);
+      assert.match(await card.locator('#component-updates [role=status]').textContent(),/插件版本 6/);
+      assert.ok(await card.evaluate(el=>{
+        const page=el.parentElement,viewport=page.parentElement.getBoundingClientRect();
+        const rows=[...el.querySelectorAll('.update-settings-row h3')].map(h=>h.getBoundingClientRect());
+        return el===page.querySelector('.settings-card')&&el.getBoundingClientRect().bottom<=viewport.bottom&&
+          rows.length===2&&Math.abs(rows[0].x-rows[1].x)<1;
+      }));
+      await renderer.capture('fixture-updates-combined');
+    }
     const max=await area.evaluate(el=>el.scrollHeight-el.clientHeight);
     if(max>1){
       assert.equal(await area.evaluate(el=>getComputedStyle(el).scrollbarWidth),'none',
