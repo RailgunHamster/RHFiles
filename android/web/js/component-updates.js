@@ -16,6 +16,24 @@ const componentUpdates = (() => {
   // deferred install must never move the next check an extra hour away.
   const automaticCheckCooldown=55*60*1000;
   let install=null, retry=null, settings, restartRequested=false, restartCore;
+  function liveUi(change){
+    return !!change.changed?.length&&change.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-ui-(desktop|mobile|panels|files)$/.test(id));
+  }
+  function activationHint(change){
+    const zh=language()==='zh';
+    if(change.requiresRestart)return zh?'需重启应用':'App restart required';
+    if(liveUi(change))return zh?'直接生效':'Applies live';
+    return zh?'刷新窗口生效':'Reload window to apply';
+  }
+  function updateFailure(error){
+    const detail=String(error?.message||error);
+    const isolated=detail.match(/\[plugin_quarantined\]\s*(\d+)|Plugin revision was quarantined after startup failures/i);
+    if(!isolated)return (words[language()]||words.en).failed+' · '+detail;
+    const seq=isolated[1];
+    return language()==='zh'
+      ? '启动保护已隔离'+(seq?'第 '+seq+' 代插件':'该版本')+'，请等待新版或检查应用更新。'
+      : 'Startup protection blocked '+(seq?'plugin generation '+seq:'this revision')+'. Wait for a newer revision or check for app updates.';
+  }
   // Keep the public apply and activate actions independent. Only an install
   // requested from Settings (or by the opt-in scheduler) owns this handoff.
   function editing(){
@@ -68,7 +86,7 @@ const componentUpdates = (() => {
       if(result.busy)return later();
     }catch(error){
       if(job.restart&&/\[update_(busy|deferred|other_instances)\]/.test(String(error)))return later();
-      message=(words[language()]||words.en).failed+' · '+String(error?.message||error);
+      message=updateFailure(error);
     }finally{
       if(!retry)install=null;
       paint();
@@ -157,7 +175,7 @@ const componentUpdates = (() => {
           currentSequence=0;
           if(result.requiresRestart){pendingRestart=true;}
           else{
-            const live=result.changed?.length&&result.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-ui-(desktop|mobile|panels|files)$/.test(id));
+            const live=liveUi(result);
             if(live&&!needsReload())liveRevision=result.revision;
             activeRevision=result.revision;
             // New factories are already published by the verified native host.
@@ -172,7 +190,7 @@ const componentUpdates = (() => {
         if(result.requiresRestart&&!result.available)pendingRestart=true;
         if(result.available&&!result.applied){
           const size=Intl.NumberFormat(language(),{style:'unit',unit:'kilobyte',maximumFractionDigits:1}).format(result.downloadBytes/1000);
-          message=w.available+' · '+result.changed.join(', ')+' · '+size;
+          message=w.available+' · '+activationHint(result)+' · '+size+' · '+result.changed.join(', ');
         }else if(pendingRestart)message=w.restartPending;
         else if(result.applied)message=w.applied;
         else if(result.unpublished)message=language()==='zh'?'当前更新源尚未为此底包发布插件':'No plugin release for this build on this source';
@@ -181,7 +199,7 @@ const componentUpdates = (() => {
           message=language()==='zh'?'界面插件已更新，下次绘制时生效。':'Updated interface plugins will be used on the next frame.';
         }
         return result;
-      }catch(error){offer=null;message=w.failed+' · '+String(error?.message||error);throw error;}
+      }catch(error){offer=null;message=updateFailure(error);throw error;}
       finally{running=false;paint();}
     }
     api.register('plugins.update.check',()=>request(),{params:schema(),risk:'read'});
@@ -250,7 +268,7 @@ const componentUpdates = (() => {
       activeRevision=state.revision;currentSequence=state.sequence||0;
       pendingRestart=!!state.pendingRestart;
       if(!message){
-        message=pendingRestart?w.restartPending:state.rolledBack?(state.diagnostic||w.rolledBack):state.diagnostic||(state.sequence?w.generation+' '+state.sequence:w.bundled);
+        message=pendingRestart?w.restartPending:state.rolledBack?w.rolledBack:state.diagnostic||(state.sequence?w.generation+' '+state.sequence:w.bundled);
       }
     }catch(error){if(!message)message=String(error?.message||error);}
     paint();

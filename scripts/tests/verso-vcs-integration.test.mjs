@@ -183,7 +183,9 @@ test('cmd-selection-pill[hidden] rule prevents empty oval pill when nothing is s
       }),
     },
   });
-  load(ctx, 'tabs.js', ['_createHomePeerCard', '_createHomeShareCard']);
+  load(ctx, 'common.js', ['fmtSize']);
+  load(ctx, 'filelist.js', ['sharedDrive']);
+  load(ctx, 'tabs.js', ['driveCapacity', '_createHomePeerCard', '_createHomeShareCard']);
   const peer = { group: '1'.repeat(64), groupName: 'Office', peer: '2'.repeat(64), name: 'WINSERVER', path: 'rhfiles-device://' + '1'.repeat(64) + '/' + '2'.repeat(64) + '/' };
   const shareDrive = {
     name: 'D',
@@ -197,7 +199,9 @@ test('cmd-selection-pill[hidden] rule prevents empty oval pill when nothing is s
   assert.match(card.innerHTML, /<div class="home-drive-letter">D:<\/div>/);
   assert.match(card.innerHTML, /WINSERVER \(Office\)/);
   assert.match(card.innerHTML, /home-drive-bar-fill" style="width:60%/);
-  assert.match(card.innerHTML, /400\.0 GB free \/ 1000\.0 GB/);
+  assert.match(card.innerHTML, /已用<\/span><span>600\.0 GB/);
+  assert.match(card.innerHTML, /可用<\/span><span>400\.0 GB/);
+  assert.match(card.innerHTML, /总计<\/span><span>1000\.0 GB/);
 });
 
 test('Custom device aliases sync via SharedConfig merge and Home page groups drives by machine', () => {
@@ -239,7 +243,9 @@ test('Custom device aliases sync via SharedConfig merge and Home page groups dri
       }),
     },
   });
-  load(ctx, 'tabs.js', ['_createHomePeerCard', '_createHomeShareCard', '_createHomeDeviceGroupHeader']);
+  load(ctx, 'common.js', ['fmtSize']);
+  load(ctx, 'filelist.js', ['sharedDrive']);
+  load(ctx, 'tabs.js', ['driveCapacity', '_createHomePeerCard', '_createHomeShareCard', '_createHomeDeviceGroupHeader']);
   const aliasedPeer = {
     group: '1'.repeat(64),
     groupName: 'Office',

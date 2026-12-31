@@ -273,14 +273,16 @@ test('Virtual Recycle Bin entry pins after folders, uses Recycle Bin icon, and b
   assert.equal(iconCtx.fileTypeLabel(bin),'回收站');
   assert.equal(iconBackendCalls,0);
 
-  const notices=[];let shownMenu=null;
+  const notices=[],commands=[];let shownMenu=null;
   const opsCtx=context({
+    recycleBusy:false,
+    RHFilesAPI:{invoke:(id,args)=>commands.push([id,args])},
     _lang:'zh',
     G:{dualOn:false,lastActivePane:'left',rp:{path:'home://'},tabs:[]},
     getTab:()=>({path:`rhfiles-device://${group}/${peer}/`}),
     resolveRightPane:v=>!!v,
     isRecyclePath:p=>/^recycle:\/\//i.test(String(p||'')),
-    recycleText:()=>'recycle',
+    recycleText:key=>key,
     showNotice:msg=>notices.push(msg),
     removeContextMenu:()=>{},
     getSelectedPaths:()=>[bin],
@@ -290,10 +292,14 @@ test('Virtual Recycle Bin entry pins after folders, uses Recycle Bin icon, and b
     navigateTo:()=>{},
     addTab:()=>{},
   });
+  load(opsCtx,'recycle.js',['parseRecycleDevice']);
   load(opsCtx,'ops.js',['archiveSelectionIsReadOnly','showContextMenu']);
   assert.equal(opsCtx.archiveSelectionIsReadOnly([bin]),true);
   assert.equal(notices.length,1);
   opsCtx.showContextMenu(10,20,false);
-  assert.equal(shownMenu.length,2);
-  assert.deepEqual(plain(shownMenu.map(i=>i.label)),['ctx.open','ctx.newTab']);
+  assert.deepEqual(plain(shownMenu.map(i=>i.label)),['ctx.open','ctx.newTab','-','empty']);
+  assert.equal(shownMenu[3].disabled,false);
+  assert.equal(commands.length,0);
+  shownMenu[3].action();
+  assert.deepEqual(plain(commands),[['recycle.emptyRemote',{path:bin.path}]]);
 });

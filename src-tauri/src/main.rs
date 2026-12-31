@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use rhfiles_module_abi::{
-    DesktopBootV1, Factory, BAD_ABI, DESKTOP_BOOT_V1, DESKTOP_MODE_RUN, DESKTOP_MODE_UNINSTALL,
+    BAD_ABI, DESKTOP_BOOT_V1, DESKTOP_MODE_RUN, DESKTOP_MODE_UNINSTALL, DesktopBootV1, Factory,
 };
 use std::path::{Path, PathBuf};
 
@@ -242,19 +242,86 @@ fn report_fatal(message: &str) {
     }
 }
 
+// Workers and the Explorer broker run this same executable and return before
+// the workspace is created. They can never acknowledge a UI boot.
+fn starts_workspace(mode: u32, exe: Option<&Path>, first_arg: Option<&str>) -> bool {
+    mode == DESKTOP_MODE_RUN
+        && !matches!(
+            first_arg,
+            Some(
+                "--rhfiles-network-worker"
+                    | "--rhfiles-network-worker-stdin"
+                    | "--rhfiles-shell-broker"
+                    | "--rhfiles-network-probe"
+            )
+        )
+        && !exe.and_then(Path::file_name).is_some_and(|name| {
+            name.to_string_lossy()
+                .eq_ignore_ascii_case("RHFilesShell.exe")
+        })
+}
+
+// Single-instance forwarding runs in Tauri, *after* loading the runtime.
+// Elect one owner beforehand. A crash releases this lease but leaves its
+// unconfirmed attempt intact so the next real launch still counts it.
+fn boot_lease(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let channel = dir
+        .join("cordis")
+        .join(std::env::consts::OS)
+        .join(SHELL_VERSION);
+    std::fs::create_dir_all(&channel)?;
+    let lease = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(channel.join("desktop-launch.lock"))?;
+    match lease.try_lock() {
+        Ok(()) => Ok(Some(lease)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 fn load_and_run_runtime(mode: u32) -> i32 {
     let data_dir = launcher_data_dir();
+    let workspace = starts_workspace(
+        mode,
+        std::env::current_exe().ok().as_deref(),
+        std::env::args_os()
+            .nth(1)
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str),
+    );
+    let mut bundled_only = false;
+    let lease = match data_dir.as_deref().filter(|_| workspace) {
+        Some(dir) => match boot_lease(dir) {
+            Ok(value) => value,
+            Err(err) => {
+                eprintln!("Cannot lock RHFiles plugin startup, using bundled runtime: {err}");
+                bundled_only = true;
+                None
+            }
+        },
+        None => None,
+    };
     let mut last_error = None;
     for _ in 0..4 {
-        let boot = match data_dir.as_deref() {
+        let bundled = || rhfiles_plugin_updates::host::LauncherBoot {
+            guarded: true,
+            revision: "bundled".into(),
+            ..Default::default()
+        };
+        let boot = match data_dir.as_deref().filter(|_| !bundled_only) {
             Some(dir) => rhfiles_plugin_updates::host::prepare_desktop_runtime(
                 dir,
                 std::env::consts::OS,
                 SHELL_VERSION,
                 rhfiles_plugin_updates::SIGNER,
+                lease.is_some(),
             )
-            .unwrap_or_default(),
-            None => Default::default(),
+            .unwrap_or_else(|_| bundled()),
+            None => bundled(),
         };
         let path = match boot.runtime_library.clone() {
             Some(path) => path,
@@ -304,6 +371,12 @@ fn load_and_run_runtime(mode: u32) -> i32 {
             Err(err) => {
                 last_error = Some(err);
                 if boot.runtime_library.is_some() {
+                    if lease.is_none() {
+                        // A worker's load failure must not blacklist the
+                        // generation used by the running application.
+                        bundled_only = true;
+                        continue;
+                    }
                     if let Some(dir) = data_dir.as_deref() {
                         let _ = rhfiles_plugin_updates::host::quarantine_desktop_revision(
                             dir,
@@ -344,6 +417,46 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_workspace_launches_can_own_boot_health() {
+        for flag in [
+            "--rhfiles-network-worker",
+            "--rhfiles-network-worker-stdin",
+            "--rhfiles-shell-broker",
+            "--rhfiles-network-probe",
+        ] {
+            assert!(!starts_workspace(DESKTOP_MODE_RUN, None, Some(flag)));
+        }
+        assert!(!starts_workspace(DESKTOP_MODE_UNINSTALL, None, None));
+        assert!(!starts_workspace(
+            DESKTOP_MODE_RUN,
+            Some(Path::new("RHFILESshell.exe")),
+            None
+        ));
+        for arg in [
+            None,
+            Some("--lan-service-startup=default"),
+            Some("documents"),
+        ] {
+            assert!(starts_workspace(DESKTOP_MODE_RUN, None, arg));
+        }
+    }
+
+    #[test]
+    fn second_launch_is_a_follower_until_the_owner_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = boot_lease(dir.path()).unwrap().unwrap();
+        for _ in 0..5 {
+            assert!(boot_lease(dir.path()).unwrap().is_none());
+        }
+        let other = boot_lease(&dir.path().join("second-profile"))
+            .unwrap()
+            .unwrap();
+        drop(guard);
+        assert!(boot_lease(dir.path()).unwrap().is_some());
+        drop(other);
+    }
 
     #[test]
     fn detects_only_velopack_current_directories() {

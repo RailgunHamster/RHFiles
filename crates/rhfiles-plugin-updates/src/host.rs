@@ -74,6 +74,7 @@ pub fn prepare_desktop_runtime(
     platform: &str,
     shell: &str,
     signer: &str,
+    owns_boot: bool,
 ) -> Result<LauncherBoot> {
     let digest = desktop_baseline();
     let store = Store {
@@ -109,7 +110,9 @@ pub fn prepare_desktop_runtime(
                 });
                 return Ok(None);
             }
-            if !store.record_boot_attempt(number, &verified.revision)? {
+            // Helpers and single-instance forwarders must verify the same
+            // catalog without consuming a crash attempt or clearing one.
+            if owns_boot && !store.record_boot_attempt(number, &verified.revision)? {
                 rolled_back = true;
                 diagnostic.get_or_insert_with(|| {
                     format!("Rolled back unstable plugin generation {number}")
@@ -152,7 +155,9 @@ pub fn prepare_desktop_runtime(
             }
         }
     }
-    store.clear_boot_attempt();
+    if owns_boot {
+        store.clear_boot_attempt();
+    }
     Ok(LauncherBoot {
         runtime_library: None,
         sequence: 0,
@@ -939,7 +944,7 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
     let store = handle.store.get().ok_or("Plugin cache unavailable")?;
     let verified = for_device(verify(envelope, &store.channel, signer)?);
     if store.is_quarantined(&verified.revision)? {
-        return Err("Plugin revision was quarantined after startup failures".into());
+        return Err(format!("[plugin_quarantined] {}", verified.manifest.sequence));
     }
     if expected_revision
         .as_ref()
@@ -1721,7 +1726,15 @@ mod tests {
         }
         store.commit(&verified, &envelope, &key).unwrap();
 
-        let boot = prepare_desktop_runtime(&data_dir, platform, "9.9.9", &key).unwrap();
+        let select = |owner| prepare_desktop_runtime(&data_dir, platform, "9.9.9", &key, owner).unwrap();
+        let attempt = store.root.join("boot-attempt.json");
+        for _ in 0..5 {
+            let helper = select(false);
+            assert!(helper.guarded);
+            assert_eq!(helper.sequence, 1);
+            assert!(!attempt.exists());
+        }
+        let boot = select(true);
         assert!(boot.guarded);
         assert_eq!(boot.sequence, 1);
         assert_eq!(boot.revision, verified.revision);
@@ -1730,8 +1743,18 @@ mod tests {
             b"synthetic-runtime"
         );
 
+        let pending = fs::read(&attempt).unwrap();
+        for _ in 0..5 {
+            assert_eq!(select(false).sequence, 1);
+            assert_eq!(fs::read(&attempt).unwrap(), pending);
+        }
+        assert!(store.confirm_boot_healthy(&verified.revision).unwrap());
+        assert_eq!(select(false).sequence, 1);
+        assert!(!attempt.exists());
+        assert!(!store.is_quarantined(&verified.revision).unwrap());
         quarantine_desktop_revision(&data_dir, platform, "9.9.9", &verified.revision).unwrap();
-        let fallback = prepare_desktop_runtime(&data_dir, platform, "9.9.9", &key).unwrap();
+        assert_eq!(select(false).sequence, 0);
+        let fallback = select(true);
         assert!(fallback.rolled_back);
         assert!(fallback.runtime_library.is_none());
         assert_eq!(fallback.sequence, 0);

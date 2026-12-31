@@ -3,6 +3,45 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
+test('settings explain how updates activate and never offer an isolated revision',async()=>{
+  const script=readFileSync(new URL('../../src/js/component-updates.js',import.meta.url),'utf8');
+  let status, response;
+  const installed='b'.repeat(64),incoming='a'.repeat(64);
+  const actions=new Map(),buttons=new Set();
+  const doc={baseURI:'https://tauri.localhost/__rhfiles_cordis/'+installed+'/index.html',
+    createElement:()=>({setAttribute(){},append(){}})};
+  const root={ownerDocument:doc,isConnected:true,replaceChildren(_,s,controls){status=s.textContent;}};
+  const api={register:(k,f)=>actions.set(k,f),invoke:(k,p)=>actions.get(k)(p)};
+  const controller=vm.runInNewContext(script+';componentUpdates',{document:doc,URL,
+    RHFilesUI:{listen:(_b,_event,_fn,_options,k)=>buttons.add(k)}});
+  controller.register(api,async(method,p)=>{
+    if(method==='component_status')return {revision:installed,sequence:7};
+    assert.equal(method,'component_update');
+    assert.equal(p.expectedRevision,null);
+    if(typeof response==='string')throw Error(response);
+    return {revision:incoming,available:true,downloadBytes:4022,...response};
+  },()=>({source:'test'}),()=>'zh');
+  await controller.mount(root);
+  for(const [id,requiresRestart,hint] of [
+    ['native-x64-ui-panels',false,'直接生效'],
+    ['files',false,'刷新窗口生效'],
+    ['native-x64-desktop-runtime',true,'需重启应用'],
+  ]){
+    response={changed:[id],requiresRestart};
+    await controller.check(true,false,'test');
+    assert.ok(status.includes(hint),status);
+  }
+  for(const error of ['[plugin_quarantined] 9','Plugin revision was quarantined after startup failures']){
+    response=error;
+    await controller.check(true,true,'test');
+    buttons.clear();
+    await controller.mount(root);
+    assert.match(status,/启动保护已隔离/);
+    if(error.startsWith('['))assert.match(status,/第 9 代/);
+    assert.deepEqual([...buttons],['plugins.update.check']);
+  }
+});
+
 for(const platform of ['src','android/web']){
   test(platform+' checks plugins on consecutive hourly ticks despite startup and network delays',async()=>{
     let now=5000,source='primary';
