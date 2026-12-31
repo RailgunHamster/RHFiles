@@ -12,6 +12,9 @@ param(
     [string]$ManagedPluginDirectory,
     # Root containing <arch>/<engine> trees, for example x64/vlc or arm64/sevenzip.
     [string]$RuntimeDirectory,
+    # Optional Windows CMS backup directory. The normal Tauri environment wins
+    # unless a directory was explicitly selected.
+    [string]$SigningBackupDirectory,
     [ValidateSet('CNB','GitHub')][string]$Provider='CNB',
     [switch]$PreviewOnly,
     [switch]$Publish
@@ -102,9 +105,21 @@ try {
         Write-Output "Compatible with $Platform $shellVersion. Unsigned preview: $report"
         return
     }
-    # Same locally managed signing identity as Mac updates. Keep the private key
-    # in the configured signer environment or file; distribution only needs .sig.
-    cargo tauri signer sign (Join-Path $pkg 'manifest.json')
+    # A preview never opens a signing credential. Both signers must pass the
+    # same embedded public-key and payload checks before publishing.
+    if (!$SigningBackupDirectory -and $IsWindows -and !$env:CI -and
+        !$env:TAURI_SIGNING_PRIVATE_KEY -and !$env:TAURI_SIGNING_PRIVATE_KEY_PATH -and
+        !$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+        $localSigner=Join-Path $HOME '.local/share/rhfiles-publishing'
+        if (Test-Path -LiteralPath (Join-Path $localSigner 'rhfiles-update-signing.backup.p7m') -PathType Leaf) {
+            $SigningBackupDirectory=$localSigner
+        }
+    }
+    if ($SigningBackupDirectory) {
+        & (Join-Path $PSScriptRoot 'sign-cordis-backup.ps1') -Directory $SigningBackupDirectory -Package $pkg
+    } else {
+        cargo tauri signer sign (Join-Path $pkg 'manifest.json')
+    }
     cargo run --quiet --locked --manifest-path $manifestPath -p rhfiles-plugin-updates --bin cordis-pack -- seal $pkg
     $manifest=Get-Content (Join-Path $pkg 'manifest.json') -Raw | ConvertFrom-Json
     $relative="$Platform/$shellVersion/$($manifest.baseline)"
