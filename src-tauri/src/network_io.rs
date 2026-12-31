@@ -370,6 +370,9 @@ pub fn execute<T: DeserializeOwned>(
         .enter(host, Instant::now())?;
     let _lease = Lease;
     let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    if matches!(request, Request::Shares(_)|Request::Browse) {
+        rhfiles_plugin_updates::host::configure_protocol_worker(&mut command,&crate::profile::data_dir()?);
+    }
     command
         .arg(WORKER_FLAG)
         .arg(serde_json::to_string(&request).map_err(|e| e.to_string())?);
@@ -401,6 +404,7 @@ pub fn execute_protocol(host:&str,request:Request)->Result<Value,String>{
     let timeout=Duration::from_secs(if matches!(action.as_str(),"upload"|"download"){600}else{15});
     let gate=GATE.get_or_init(Default::default);gate.lock().map_err(|e|e.to_string())?.enter(host,Instant::now())?;let _lease=Lease;
     let mut command=Command::new(std::env::current_exe().map_err(|e|e.to_string())?);command.arg(PRIVATE_WORKER_FLAG);
+    rhfiles_plugin_updates::host::configure_protocol_worker(&mut command,&crate::profile::data_dir()?);
     let bytes=serde_json::to_vec(&request).map_err(|_|"Cannot encode protocol request")?;
     if bytes.len()>128*1024{return Err("Protocol request too large".into());}
     let child=spawn_worker_input(&mut command,Some(&bytes))?;
@@ -421,8 +425,13 @@ fn send(reply: Reply) -> Result<(), String> {
 }
 
 fn dispatch(request: Request) -> Result<Value, String> {
+    if matches!(request, Request::Shares(_)|Request::Browse|Request::Protocol{..}) {
+        rhfiles_plugin_updates::host::mount_protocol_worker(env!("CARGO_PKG_VERSION"))?;
+    }
     match request {
-        Request::Protocol{config,password,pin,action,args}=>return crate::network_locations::dispatch(config,password,pin,&action,args),
+        Request::Protocol{config,password,pin,action,args}=>{
+            return crate::network_locations::dispatch(config,password,pin,&action,args);
+        },
         Request::WebdavConnect{unc,username,password}=>return crate::windows_device_access::connect_worker(&unc,&username,&password),
         Request::WebdavDisconnect{unc,username}=>return crate::windows_device_access::disconnect_worker(&unc,&username),
         Request::ListDir(path) => serde_json::to_value(crate::file_ops::list_dir_direct(path)?),

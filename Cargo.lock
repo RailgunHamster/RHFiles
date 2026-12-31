@@ -5635,12 +5635,103 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhfiles-desktop-contract"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-module-abi",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-devices"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-desktop-contract",
+ "rhfiles-service",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-files"
+version = "0.1.0"
+dependencies = [
+ "rhfiles-core",
+ "rhfiles-desktop-contract",
+ "rhfiles-service",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rhfiles-desktop-media"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rhfiles-desktop-contract",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rhfiles-desktop-permissions"
 version = "0.1.0"
 dependencies = [
  "rhfiles-module-abi",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-preferences"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rhfiles-desktop-contract",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-protocols"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "native-tls",
+ "percent-encoding",
+ "quick-xml",
+ "rhfiles-desktop-contract",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh2",
+ "suppaftp",
+ "tempfile",
+ "ureq",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rhfiles-desktop-search"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libloading 0.8.9",
+ "pinyin",
+ "regex",
+ "rhfiles-core",
+ "rhfiles-desktop-contract",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5653,6 +5744,21 @@ dependencies = [
  "rhfiles-service",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rhfiles-desktop-system"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rhfiles-core",
+ "rhfiles-desktop-contract",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.62.2",
+ "winreg",
+ "zip 2.4.2",
 ]
 
 [[package]]
@@ -5751,6 +5857,7 @@ dependencies = [
  "libloading 0.8.9",
  "minisign-verify",
  "reqwest 0.12.28",
+ "rhfiles-module-abi",
  "rhfiles-modules",
  "serde",
  "serde_json",
@@ -5799,7 +5906,7 @@ dependencies = [
 
 [[package]]
 name = "rhfiles-tauri"
-version = "0.1.182"
+version = "0.1.183"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5811,16 +5918,14 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "md-5",
- "native-tls",
  "percent-encoding",
- "pinyin",
  "plist",
  "pulldown-cmark",
  "qrcode",
- "quick-xml",
  "regex",
  "reqwest 0.12.28",
  "rhfiles-core",
+ "rhfiles-desktop-contract",
  "rhfiles-module-abi",
  "rhfiles-modules",
  "rhfiles-plugin-updates",
@@ -5832,8 +5937,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "ssh2",
- "suppaftp",
  "tar",
  "tauri",
  "tauri-build",

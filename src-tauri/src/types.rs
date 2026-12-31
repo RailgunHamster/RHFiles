@@ -1,5 +1,5 @@
 use rhfiles_core::enumerator;
-use serde::Serialize;
+pub use rhfiles_desktop_contract::*;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -21,6 +21,10 @@ impl Drop for ActiveOperation<'_> {
 }
 
 impl CancelFlag {
+    pub fn track_plugin(&self,id:&str)->Result<ActiveOperation<'_>,String>{
+        self.activate(Some(id),true)?;
+        Ok(ActiveOperation{cancel:self,id:Self::key(Some(id))})
+    }
     pub fn begin(&self, kind: &str) -> Result<ActiveOperation<'_>, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = format!("{kind}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -183,107 +187,6 @@ mod cancel_flag_tests {
     }
 }
 
-#[derive(Serialize, serde::Deserialize, Clone)]
-pub struct FileInfo {
-    pub name: String,
-    pub path: String,
-    pub extension: String,
-    pub is_dir: bool,
-    pub is_hidden: bool,
-    pub is_system: bool,
-    pub is_dot: bool,
-    pub size: u64,
-    pub size_display: String,
-    pub modified: String,
-    pub created: String,
-    pub modified_ts: i64,
-    pub created_ts: i64,
-    pub folder_size: Option<u64>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct DriveInfoSer {
-    pub letter: String,
-    pub label: String,
-    pub free: String,
-    pub path: String,
-    pub free_bytes: u64,
-    pub total_bytes: u64,
-}
-
-#[derive(Serialize, serde::Deserialize, Clone)]
-pub struct TreeEntry {
-    pub name: String,
-    pub path: String,
-    pub has_children: bool,
-    pub is_hidden: bool,
-    pub is_system: bool,
-    pub is_dot: bool,
-}
-
-#[derive(Serialize, serde::Deserialize, Clone)]
-pub struct ArchiveEntry {
-    pub name: String,
-    pub path: String,
-    pub is_dir: bool,
-    pub size: u64,
-    pub modified: String,
-    pub encrypted: bool,
-}
-
-#[derive(Serialize)]
-pub struct FilePreview {
-    pub preview_type: String,
-    pub text_content: Option<String>,
-    pub truncated: bool,
-    pub image_data: Option<String>,
-    pub size: u64,
-}
-
-#[derive(Serialize, serde::Deserialize)]
-pub struct FileDetailInfo {
-    pub name: String,
-    pub path: String,
-    pub extension: String,
-    pub is_dir: bool,
-    pub size: u64,
-    pub size_display: String,
-    pub folder_size: Option<u64>,
-    pub folder_size_display: Option<String>,
-    pub modified: String,
-    pub created: String,
-    pub readonly: bool,
-    pub attributes: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct NetworkFavorite {
-    pub id: i64,
-    pub protocol: String,
-    pub host: String,
-    pub port: i32,
-    pub path: String,
-    pub username: String,
-    pub display_name: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct RecentItem {
-    pub path: String,
-    pub name: String,
-    pub is_dir: bool,
-    pub ext: String,
-    pub access_count: i32,
-    pub last_accessed: String,
-}
-
-#[derive(Serialize)]
-pub struct I18nFileInfo {
-    pub code: String,
-    pub name: String,
-    pub url: String,
-}
-
 pub fn format_time(t: std::time::SystemTime) -> String {
     enumerator::format_time_proper(t)
 }
@@ -312,18 +215,5 @@ pub fn file_info_from_entry(e: &rhfiles_core::FileEntry) -> FileInfo {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0),
         folder_size: None,
-    }
-}
-
-pub fn format_size(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b < 1024.0 {
-        format!("{} B", bytes)
-    } else if b < 1024.0 * 1024.0 {
-        format!("{:.1} KB", b / 1024.0)
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", b / (1024.0 * 1024.0))
-    } else {
-        format!("{:.1} GB", b / (1024.0 * 1024.0 * 1024.0))
     }
 }

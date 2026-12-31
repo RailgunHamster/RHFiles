@@ -17,7 +17,7 @@ const componentUpdates = (() => {
   const automaticCheckCooldown=55*60*1000;
   let install=null, retry=null, settings, restartRequested=false, restartCore;
   function liveUi(change){
-    return !!change.changed?.length&&change.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-ui-(desktop|mobile|panels|files)$/.test(id));
+    return !change.requiresRestart&&!!change.changed?.length&&change.changed.every(id=>/^native-(?:x64|x86|arm64|arm)-(?:ui-(?:desktop|mobile|panels|files)|desktop-(?:search|protocols|preferences|files|system|devices|media|vcs|permissions|cloud)|archive-engine|nearby-transfer)$/.test(id));
   }
   function activationHint(change){
     const zh=language()==='zh';
@@ -103,6 +103,11 @@ const componentUpdates = (() => {
     return null;
   }
   const revisionOf=doc=>new URL(doc.baseURI).pathname.match(/^\/__rhfiles_cordis\/(bundled|[0-9a-f]{64})\//)?.[1];
+  function acceptDocument(state){
+    if(!Array.isArray(state.compatibleDocuments)||state.pendingRestart)return;
+    const host=workbench(),same=doc=>state.compatibleDocuments.includes(revisionOf(doc));
+    if(same(document)&&(!host||same(host.document)))liveRevision=state.revision;
+  }
   function needsReload(){
     const host=workbench(),pane=revisionOf(document);
     return !!(activeRevision && activeRevision!==liveRevision && pane &&
@@ -172,9 +177,10 @@ const componentUpdates = (() => {
         const result=await raw('component_update',{source,proxy:proxy||null,expectedRevision});
         offer=result.applied?null:result;
         if(result.applied){
-          currentSequence=0;
+          if(!result.requiresRestart)currentSequence=result.sequence||0;
           if(result.requiresRestart){pendingRestart=true;}
           else{
+            pendingRestart=false;
             const live=liveUi(result);
             if(live&&!needsReload())liveRevision=result.revision;
             activeRevision=result.revision;
@@ -196,7 +202,7 @@ const componentUpdates = (() => {
         else if(result.unpublished)message=language()==='zh'?'当前更新源尚未为此底包发布插件':'No plugin release for this build on this source';
         else message=w.current;
         if(result.applied&&!result.requiresRestart&&liveRevision===result.revision){
-          message=language()==='zh'?'界面插件已更新，下次绘制时生效。':'Updated interface plugins will be used on the next frame.';
+          message=language()==='zh'?'插件已生效，进行中的任务继续使用原版本。':'Plugins updated. Running tasks keep their original version.';
         }
         return result;
       }catch(error){offer=null;message=updateFailure(error);throw error;}
@@ -265,6 +271,7 @@ const componentUpdates = (() => {
     paint();
     try{
       const state=await actions.invoke('plugins.update.status'),w=words[language()]||words.en;
+      acceptDocument(state);
       activeRevision=state.revision;currentSequence=state.sequence||0;
       pendingRestart=!!state.pendingRestart;
       if(!message){

@@ -24,6 +24,7 @@ test('settings explain how updates activate and never offer an isolated revision
   await controller.mount(root);
   for(const [id,requiresRestart,hint] of [
     ['native-x64-ui-panels',false,'直接生效'],
+    ['native-x64-desktop-search',false,'直接生效'],
     ['files',false,'刷新窗口生效'],
     ['native-x64-desktop-runtime',true,'需重启应用'],
   ]){
@@ -76,7 +77,7 @@ for(const platform of ['src','android/web']){
   });
 }
 
-for(const scenario of ['button','auto','cached opt-in','busy before','busy after','opt-out','restart','native','bad signature','revision changed','editing']){
+for(const scenario of ['button','auto','cached opt-in','busy before','busy after','opt-out','restart','native','services','bad signature','revision changed','editing']){
   test('component installation and handoff / '+scenario,async()=>{
     const rev='4'.repeat(64),pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html?pane=2';
     const actions=new Map(),buttons=new Map(),timers=[],urls=[];
@@ -94,7 +95,7 @@ for(const scenario of ['button','auto','cached opt-in','busy before','busy after
         installed=true;
         if(scenario==='busy after')ready=false;
       }else checks++;
-      return {revision:rev,available:true,changed:[scenario==='native'?'native-x64-ui-files':'browser'],
+      return {revision:rev,available:true,changed:scenario==='services'?['native-x64-desktop-files','native-x64-desktop-devices','native-x64-desktop-protocols','native-x64-desktop-system','native-x64-desktop-preferences','native-x64-desktop-search']:[scenario==='native'?'native-x64-ui-files':'browser'],
         applied:installed,downloadBytes:1024,requiresRestart:scenario==='restart'};
     };
     const c=vm.createContext({URL,document:doc,location:{href:pinned,replace:url=>urls.push(url)},
@@ -122,7 +123,7 @@ for(const scenario of ['button','auto','cached opt-in','busy before','busy after
     assert.equal(checks,1);
     assert.equal(downloads,scenario==='opt-out'?0:1);
     assert.equal(timers.length,0);
-    const reload=!['opt-out','restart','native','bad signature','revision changed'].includes(scenario);
+    const reload=!['opt-out','restart','native','services','bad signature','revision changed'].includes(scenario);
     assert.equal(saves,reload?1:0);
     assert.deepEqual(urls,reload?['https://tauri.localhost/index.html?pane=2&rhfiles-revision='+rev]:[]);
   });
@@ -277,3 +278,21 @@ for(const scenario of ['explicit','legacy','busy','split','already active']){
     }else assert.deepEqual(nav,[]);
   });
 }
+
+test('a second window keeps its pinned document across a provider-only update',async()=>{
+  const actions=new Map(),buttons=new Set();
+  const api={register:(id,fn)=>actions.set(id,fn),invoke:(id,p)=>actions.get(id)(p)};
+  const doc={baseURI:'https://tauri.localhost/__rhfiles_cordis/bundled/index.html',createElement:()=>({append(){},setAttribute(){}})};
+  const context=vm.createContext({URL,document:doc,RHFilesUI:{listen:(_,event,fn,options,id)=>buttons.add(id)}});
+  const js=readFileSync(new URL('../../src/js/component-updates.js',import.meta.url),'utf8');
+  const controller=vm.runInContext(js+';componentUpdates',context);
+  const state={revision:'a'.repeat(64),sequence:2,compatibleDocuments:['bundled']};
+  controller.register(api,async()=>state,()=>({source:'primary'}),()=>'zh');
+  const node={ownerDocument:doc,isConnected:true,replaceChildren(){}};
+  await controller.mount(node);
+  assert.deepEqual([...buttons],['plugins.update.check']);
+  state.revision='b'.repeat(64);
+  state.compatibleDocuments=[state.revision];
+  await controller.mount(node);
+  assert.ok(buttons.has('plugins.update.activate'));
+});

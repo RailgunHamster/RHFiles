@@ -41,6 +41,47 @@ pub type Handle = Arc<Updates>;
 static ACTIVE_TOOLS: OnceLock<RwLock<BTreeMap<String, PathBuf>>> = OnceLock::new();
 type ManagedCode = BTreeMap<String, (String, Arc<[u8]>)>;
 static ACTIVE_MANAGED: OnceLock<RwLock<ManagedCode>> = OnceLock::new();
+// A helper must follow the active selection, not a newer staged generation.
+// No credentials or DLL paths are accepted from the request body.
+static PROTOCOL_REVISION: OnceLock<RwLock<Option<(u64,String)>>> = OnceLock::new();
+
+pub fn configure_protocol_worker(command: &mut std::process::Command, data: &Path) {
+    command.env_remove("RHFILES_PROTOCOL_REVISION").env_remove("RHFILES_PROTOCOL_ROOT");
+    if let Some((sequence,revision))=PROTOCOL_REVISION.get_or_init(Default::default).read().unwrap().as_ref() {
+        command.env("RHFILES_PROTOCOL_REVISION",format!("{sequence}:{revision}"))
+               .env("RHFILES_PROTOCOL_ROOT",data);
+    }
+}
+
+pub fn mount_protocol_worker(shell: &str) -> Result<()> {
+    let Some(selection)=std::env::var_os("RHFILES_PROTOCOL_REVISION") else {return Ok(())};
+    let (sequence,revision)=selection.to_str().and_then(|v|v.split_once(':')).ok_or("Invalid worker selection")?;
+    let number=sequence.parse::<u64>().map_err(|_|"Invalid worker sequence")?;
+    let data=PathBuf::from(std::env::var_os("RHFILES_PROTOCOL_ROOT").ok_or("Missing worker cache")?);
+    let platform=std::env::consts::OS;
+    let digest=desktop_baseline();
+    let store=Store{
+        root:data.join("cordis").join(platform).join(shell).join(&digest),
+        channel:Channel{platform:platform.into(),shell:shell.into(),baseline:digest}
+    };
+    mount_protocol_revision(&store,number,revision,SIGNER)
+}
+
+fn mount_protocol_revision(store:&Store,number:u64,revision:&str,signer:&str)->Result<()>{
+    let (_,path)=store.generations()?.into_iter().find(|(n,_)|*n==number).ok_or("Missing protocol generation")?;
+    let file=fs::File::open(path).map_err(|e|e.to_string())?;
+    let verified=verify(&read_limited(file,MAX_FEED)?,&store.channel,signer)?;
+    if verified.revision!=revision || verified.manifest.sequence!=number || store.is_quarantined(&verified.revision)?{
+        return Err("Protocol generation is no longer available".into());
+    }
+    let id=format!("native-{}-desktop-protocols",crate::native::architecture());
+    let package=verified.manifest.plugins.get(&id).ok_or("Missing protocol provider")?;
+    let provider=crate::native::prepare(&id,&store.read_pack(&id,package)?,&store.root)?;
+    let generation=unsafe{rhfiles_modules::native::prepare_generation(&[provider])?};
+    rhfiles_modules::native::activate_generation(generation);
+    Ok(())
+}
+
 static LAUNCHER_BOOT: OnceLock<LauncherBoot> = OnceLock::new();
 
 #[derive(Clone, Debug, Default)]
@@ -572,6 +613,9 @@ impl Updates {
             return;
         }
         // Only prepared, verified, process-lifetime providers enter this table.
+        let has_protocol=gen.native.get("desktop-protocols").is_some();
+        *PROTOCOL_REVISION.get_or_init(Default::default).write().unwrap()=
+            has_protocol.then(||(gen.sequence,verified.revision.clone()));
         rhfiles_modules::native::activate_generation(gen.native.clone());
         *ACTIVE_TOOLS.get_or_init(Default::default).write().unwrap() = gen.tools.clone();
         *ACTIVE_MANAGED
@@ -590,6 +634,8 @@ impl Updates {
             }
         }
         s.versions.insert(verified.revision.clone(), Arc::new(gen));
+        s.pending_restart=false;
+        s.staged_revision=None;
         s.active = verified.revision;
         s.diagnostic = None;
     }
@@ -734,6 +780,7 @@ impl Updates {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub revision: String,
+    pub compatible_documents: Vec<String>,
     pub sequence: u64,
     pub diagnostic: Option<String>,
     pub rolled_back: bool,
@@ -807,7 +854,20 @@ pub fn component_status(handle: tauri::State<'_, Handle>) -> Status {
             }
         })
         .collect();
+    // Other windows can still be pinned to the bundled or a retired document.
+    // Only a change to non-native assets invalidates that document. The new
+    // generation has already passed the lifecycle and restart checks.
+    let compatible_documents = s.versions.iter()
+        .map(|(revision,generation)|(revision,&generation.packages))
+        .chain(s.retired.iter())
+        .filter(|(_,packages)| {
+            let current=gen.packages.iter().filter(|(id,_)|layout::native_id(id).is_none());
+            current.eq(packages.iter().filter(|(id,_)|layout::native_id(id).is_none()))
+        })
+        .map(|(revision,_)| revision.clone())
+        .collect();
     Status {
+        compatible_documents,
         revision: s.active.clone(),
         sequence: gen.sequence,
         diagnostic: s.diagnostic.clone(),
@@ -825,6 +885,7 @@ pub fn component_boot_ok(handle: tauri::State<'_, Handle>) -> Result<bool> {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
+    pub sequence: u64,
     pub available: bool,
     pub revision: String,
     pub changed: Vec<String>,
@@ -983,6 +1044,7 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
     }
     let requires_restart = changed.iter().any(|id| is_restart_required_plugin(id));
     let mut offer = Offer {
+        sequence: verified.manifest.sequence,
         available: true,
         revision: verified.revision.clone(),
         changed,
@@ -1039,6 +1101,8 @@ async fn update_from_catalog<F: std::future::Future<Output = Result<Vec<u8>>>>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    include!("desktop_live_test.rs");
 
     const QA_KEY: &str = include_str!("../tests/fixtures/qa.pub");
     const FIRST: &[u8] = include_bytes!("../tests/fixtures/one1.json");

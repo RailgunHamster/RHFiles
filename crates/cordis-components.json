@@ -11,5 +11,12 @@
   {"id":"desktop-cloud","crate":"rhfiles-desktop-cloud","platforms":["windows","macos"]},
   {"id":"desktop-permissions","crate":"rhfiles-desktop-permissions","platforms":["windows","macos"]},
   {"id":"archive-engine","crate":"rhfiles-archive-plugin","platforms":["windows","macos"]},
-  {"id":"nearby-transfer","crate":"rhfiles-nearby-plugin","platforms":["windows","macos","android"]}
+  {"id":"nearby-transfer","crate":"rhfiles-nearby-plugin","platforms":["windows","macos","android"]},
+  {"id":"desktop-search","crate":"rhfiles-desktop-search","platforms":["windows","macos"]},
+  {"id":"desktop-protocols","crate":"rhfiles-desktop-protocols","platforms":["windows","macos"]},
+  {"id":"desktop-preferences","crate":"rhfiles-desktop-preferences","platforms":["windows","macos"]},
+  {"id":"desktop-files","crate":"rhfiles-desktop-files","platforms":["windows","macos"]},
+  {"id":"desktop-system","crate":"rhfiles-desktop-system","platforms":["windows","macos"]},
+  {"id":"desktop-devices","crate":"rhfiles-desktop-devices","platforms":["windows","macos"]},
+  {"id":"desktop-media","crate":"rhfiles-desktop-media","platforms":["windows","macos"]}
 ]

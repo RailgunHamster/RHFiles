@@ -8,56 +8,106 @@ use std::os::windows::fs::OpenOptionsExt;
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_copy_preserves_links_and_extended_attributes_without_following_a_cycle() {
-    let temp=TestDir::new("mac-links");
-    let source=temp.0.join("source"); let target=temp.0.join("copy");
-    fs::create_dir(&source).unwrap(); fs::write(source.join("data"),b"bytes").unwrap();
-    std::os::unix::fs::symlink(".",source.join("cycle")).unwrap();
-    std::os::unix::fs::symlink("missing",source.join("dangling")).unwrap();
-    assert!(std::process::Command::new("/usr/bin/xattr").args(["-w","com.rhfiles.test","kept"]).arg(source.join("data")).status().unwrap().success());
-    copy_path_to_exact(&source,&target).unwrap();
-    assert_eq!(fs::read_link(target.join("cycle")).unwrap(),PathBuf::from("."));
-    assert_eq!(fs::read_link(target.join("dangling")).unwrap(),PathBuf::from("missing"));
-    let result=std::process::Command::new("/usr/bin/xattr").args(["-p","com.rhfiles.test"]).arg(target.join("data")).output().unwrap();
-    assert!(result.status.success()); assert_eq!(String::from_utf8_lossy(&result.stdout).trim(),"kept");
+    let temp = TestDir::new("mac-links");
+    let source = temp.0.join("source");
+    let target = temp.0.join("copy");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("data"), b"bytes").unwrap();
+    std::os::unix::fs::symlink(".", source.join("cycle")).unwrap();
+    std::os::unix::fs::symlink("missing", source.join("dangling")).unwrap();
+    assert!(
+        std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.rhfiles.test", "kept"])
+            .arg(source.join("data"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    copy_path_to_exact(&source, &target).unwrap();
+    assert_eq!(
+        fs::read_link(target.join("cycle")).unwrap(),
+        PathBuf::from(".")
+    );
+    assert_eq!(
+        fs::read_link(target.join("dangling")).unwrap(),
+        PathBuf::from("missing")
+    );
+    let result = std::process::Command::new("/usr/bin/xattr")
+        .args(["-p", "com.rhfiles.test"])
+        .arg(target.join("data"))
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "kept");
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_rename_accepts_posix_names_and_rejects_traversal_before_mutation() {
-    let temp=TestDir::new("mac-names"); let source=temp.0.join("source"); fs::write(&source,b"keep").unwrap();
-    for name in ["../escape","/absolute",".","..","","a\0b"] {
-        assert!(rename_file(source.to_string_lossy().into(),name.into()).is_err());
-        assert_eq!(fs::read(&source).unwrap(),b"keep");
+    let temp = TestDir::new("mac-names");
+    let source = temp.0.join("source");
+    fs::write(&source, b"keep").unwrap();
+    for name in ["../escape", "/absolute", ".", "..", "", "a\0b"] {
+        assert!(rename_file(source.to_string_lossy().into(), name.into()).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"keep");
     }
-    rename_file(source.to_string_lossy().into(),"CON: back\\slash.".into()).unwrap();
-    assert_eq!(fs::read(temp.0.join("CON: back\\slash.")).unwrap(),b"keep");
+    rename_file(source.to_string_lossy().into(), "CON: back\\slash.".into()).unwrap();
+    assert_eq!(fs::read(temp.0.join("CON: back\\slash.")).unwrap(), b"keep");
 }
 
 #[test]
 fn batch_rename_conflict_rolls_back_without_overwriting_any_file() {
-    let temp=TestDir::new("batch-collision");
-    for (name,data) in [("a",b"a"),("b",b"b"),("taken",b"t")] { fs::write(temp.0.join(name),data).unwrap(); }
-    assert!(batch_rename(vec![(temp.0.join("a").to_string_lossy().into(),"renamed".into()),(temp.0.join("b").to_string_lossy().into(),"taken".into())]).is_err());
-    assert_eq!(fs::read(temp.0.join("a")).unwrap(),b"a");
-    assert_eq!(fs::read(temp.0.join("b")).unwrap(),b"b");
-    assert_eq!(fs::read(temp.0.join("taken")).unwrap(),b"t");
+    let temp = TestDir::new("batch-collision");
+    for (name, data) in [("a", b"a"), ("b", b"b"), ("taken", b"t")] {
+        fs::write(temp.0.join(name), data).unwrap();
+    }
+    assert!(
+        batch_rename(vec![
+            (temp.0.join("a").to_string_lossy().into(), "renamed".into()),
+            (temp.0.join("b").to_string_lossy().into(), "taken".into())
+        ])
+        .is_err()
+    );
+    assert_eq!(fs::read(temp.0.join("a")).unwrap(), b"a");
+    assert_eq!(fs::read(temp.0.join("b")).unwrap(), b"b");
+    assert_eq!(fs::read(temp.0.join("taken")).unwrap(), b"t");
     assert!(!temp.0.join("renamed").exists());
 }
 
 #[test]
 fn recovery_never_discards_backup_when_another_file_occupies_an_uncommitted_target() {
-    let temp=TestDir::new("recovery-occupied");
-    let source=temp.0.join("source"); let target=temp.0.join("target");
-    let staging=temp.0.join("staging"); let backup=temp.0.join("backup"); let record=temp.0.join("record.json");
-    for (path,data) in [(&source,b"s"),(&target,b"t"),(&staging,b"p"),(&backup,b"b")] { fs::write(path,data).unwrap(); }
-    let journal=TransferJournal {schema_version:1,operation_id:"occupied".into(),operation:"move".into(),
-        source:source.to_string_lossy().into(),target:target.to_string_lossy().into(),staging:staging.to_string_lossy().into(),
-        backup:Some(backup.to_string_lossy().into()),phase:"targetBackedUp".into()};
-    fs::write(&record,serde_json::to_vec(&journal).unwrap()).unwrap();
+    let temp = TestDir::new("recovery-occupied");
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    let staging = temp.0.join("staging");
+    let backup = temp.0.join("backup");
+    let record = temp.0.join("record.json");
+    for (path, data) in [
+        (&source, b"s"),
+        (&target, b"t"),
+        (&staging, b"p"),
+        (&backup, b"b"),
+    ] {
+        fs::write(path, data).unwrap();
+    }
+    let journal = TransferJournal {
+        schema_version: 1,
+        operation_id: "occupied".into(),
+        operation: "move".into(),
+        source: source.to_string_lossy().into(),
+        target: target.to_string_lossy().into(),
+        staging: staging.to_string_lossy().into(),
+        backup: Some(backup.to_string_lossy().into()),
+        phase: "targetBackedUp".into(),
+    };
+    fs::write(&record, serde_json::to_vec(&journal).unwrap()).unwrap();
     for _ in 0..2 {
-        let report=recover_transfer_journal(&record,&journal); assert_eq!(report.outcome,"recoveryFailed");
-        assert_eq!(fs::read(&source).unwrap(),b"s"); assert_eq!(fs::read(&target).unwrap(),b"t");
-        assert_eq!(fs::read(&backup).unwrap(),b"b"); assert!(record.exists());
+        let report = recover_transfer_journal(&record, &journal);
+        assert_eq!(report.outcome, "recoveryFailed");
+        assert_eq!(fs::read(&source).unwrap(), b"s");
+        assert_eq!(fs::read(&target).unwrap(), b"t");
+        assert_eq!(fs::read(&backup).unwrap(), b"b");
+        assert!(record.exists());
     }
 }
 
@@ -285,15 +335,22 @@ fn rename_inspection_distinguishes_merge_and_type_conflicts_without_mutating() {
     fs::create_dir(&target).unwrap();
     fs::write(source.join("new"), b"new").unwrap();
     fs::write(target.join("keep"), b"old").unwrap();
-    let inspected = inspect_rename_target(source.to_string_lossy().into(), "target".into()).unwrap();
-    assert!(inspected.exists && inspected.can_merge && inspected.is_directory && !inspected.same_entry);
+    let inspected =
+        inspect_rename_target(source.to_string_lossy().into(), "target".into()).unwrap();
+    assert!(
+        inspected.exists && inspected.can_merge && inspected.is_directory && !inspected.same_entry
+    );
     for name in ["../target", "", ".", ".."] {
         assert!(inspect_rename_target(source.to_string_lossy().into(), name.into()).is_err());
     }
     assert!(rename_file(source.to_string_lossy().into(), "target".into()).is_err());
     assert_eq!(fs::read(source.join("new")).unwrap(), b"new");
     assert_eq!(fs::read(target.join("keep")).unwrap(), b"old");
-    let info = inspect_rename_target(source.join("new").to_string_lossy().into(), "new-name".into()).unwrap();
+    let info = inspect_rename_target(
+        source.join("new").to_string_lossy().into(),
+        "new-name".into(),
+    )
+    .unwrap();
     assert!(!info.exists && !info.can_merge && !info.same_entry);
 }
 

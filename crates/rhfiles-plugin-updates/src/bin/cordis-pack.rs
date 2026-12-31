@@ -187,6 +187,11 @@ mod tests {
 
     #[test]
     fn release_classification_respects_the_platform_and_native_boundary() {
+        for name in ["media","files","protocols","search","preferences","system","devices"] {
+            let path=format!("crates/rhfiles-desktop-{name}/src/lib.rs");
+            assert!(!requires_shell("windows",&path));
+            assert_eq!(component_binary("windows",&path),Some(format!("native/native-x64-desktop-{name}.dll")));
+        }
         assert!(!requires_shell("windows", "src/pdf-viewer.html"));
         assert!(!requires_shell("windows", "src/new-feature.html"));
         assert!(!requires_shell(

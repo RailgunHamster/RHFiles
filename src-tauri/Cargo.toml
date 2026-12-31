@@ -1,6 +1,6 @@
 [package]
 name = "rhfiles-tauri"
-version = "0.1.182"
+version = "0.1.183"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -28,6 +28,7 @@ semver = "1"
 serde_json = "1"
 
 [dependencies]
+rhfiles-desktop-contract = { features = ["database"], path = "../crates/rhfiles-desktop-contract" }
 rhfiles-ui-host = { path = "../crates/rhfiles-ui-host", features = ["tauri-host"] }
 rhfiles-module-abi = { path = "../crates/rhfiles-module-abi" }
 rhfiles-plugin-updates = { path = "../crates/rhfiles-plugin-updates", features = ["host"] }
@@ -54,12 +55,8 @@ futures-util = "0.3"
 getrandom = "0.3"
 percent-encoding = "2"
 pulldown-cmark = "0.13"
-quick-xml = "=0.39.2"
 tempfile = "3"
 [target.'cfg(windows)'.dependencies]
-# Avoid libssh2 WinCNG's intermittent DH/KEX failure (upstream #804).
-# Static OpenSSL keeps modern SSH negotiation independent of installed DLLs.
-ssh2 = { version = "0.9", features = ["openssl-on-win32", "vendored-openssl"] }
 webview2-com = "=0.38.2"
 windows61 = { package = "windows", version = "0.61", features = ["Win32_Foundation"] }
 velopack = { version = "=1.2.110-ge826545", features = ["public-utils"] }
@@ -119,30 +116,13 @@ version = "0.4"
 [dependencies.libloading]
 version = "0.8"
 
-[dependencies.pinyin]
-version = "0.11"
-default-features = false
-features = ["plain", "heteronym"]
-
 [dependencies.regex]
 version = "1"
 
 [dependencies.semver]
 version = "1"
 
-[dependencies.suppaftp]
-version = "8"
-features = ["native-tls"]
-
-[dependencies.native-tls]
-version = "0.2"
-
-[dependencies.ssh2]
-version = "0.9"
-
-# Distributable .app must not depend on the build runner's Homebrew OpenSSL dylibs.
 [target.'cfg(target_os = "macos")'.dependencies]
-ssh2 = { version = "0.9", features = ["vendored-openssl"] }
 ring = "0.17"
 tauri-plugin-updater = "=2.11.0"
 flate2 = "1"
