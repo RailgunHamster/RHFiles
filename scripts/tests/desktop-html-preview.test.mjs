@@ -41,8 +41,9 @@ function loadPane() {
     document: { createElement: makeEl, addEventListener: () => {} },
     window: {},
   });
-  const source = fs.readFileSync(path.join(sourceRoot, 'src/js/pane.js'), 'utf8');
-  vm.runInContext(source, ctx);
+  for (const file of ['text-preview-pane.js','pane.js']) {
+    vm.runInContext(fs.readFileSync(path.join(sourceRoot, 'src/js', file), 'utf8'), ctx, {filename:file});
+  }
   return { ctx, makeEl, listeners };
 }
 

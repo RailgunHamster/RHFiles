@@ -5,7 +5,8 @@ import {context, load, plain} from '../testing/source.mjs';
 function harness(extra = {}) {
   const ctx = context({isFtpPath:() => false, ...extra});
   load(ctx, 'common.js', ['parentFolderPath']);
-  load(ctx, 'ops.js', ['ARCHIVE_EXTENSIONS','archiveNameInfo','archiveFolderName','isArchiveEntry','selectedArchiveGroups','windowsPathKey']);
+  load(ctx, 'ops.js', ['windowsPathKey']);
+  load(ctx, 'archive-desktop.js', ['ARCHIVE_EXTENSIONS','archiveNameInfo','archiveFolderName','isArchiveEntry','selectedArchiveGroups']);
   return ctx;
 }
 const file = (name, folder='C:\\archives') => ({name,path:folder+'\\'+name,extension:name.split('.').pop(),is_dir:false});
@@ -41,7 +42,7 @@ test('volume deduplication follows Windows and Mac case-sensitive path rules', (
 test('batch extraction receives each volume family once and retains unrelated archives', async () => {
   const calls=[];
   const ctx=harness({extractArchiveTo:async file => {calls.push(file.name);return null;},captureArchiveRefresh:()=>({}),refreshArchiveOrigin:async () => {},alert:() => {}});
-  load(ctx,'ops.js',['extractArchives']);
+  load(ctx,'archive-desktop.js',['extractArchives']);
   await ctx.extractArchives([file('a.zip.002'),file('a.zip.001'),file('b.part02.rar'),file('b.part01.rar')], entry => entry.name);
   assert.deepEqual(calls,['a.zip.002','b.part02.rar']);
 });
@@ -155,7 +156,7 @@ test('extractArchives runs multiple archives in parallel and supports applying o
       throw new Error('unexpected ' + cmd);
     },
   });
-  load(ctx, 'ops.js', [
+  load(ctx, 'archive-desktop.js', [
     'isArchivePasswordError',
     '_archivePasswordZIndex',
     '_openArchivePasswordDialogs',

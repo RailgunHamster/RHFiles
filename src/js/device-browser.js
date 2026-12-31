@@ -23,7 +23,52 @@ const deviceBrowser=(()=>{
   const P=RHFilesDevicePaths,media=new Map();let peers=[],revision=0,readTicket=0,discoverPromise=null;
   const text=(zh,en)=>String(_lang||'').startsWith('zh')?zh:en;
   const fs=(action,path,extra={})=>call('device_fs',{action,args:{path,...extra}});
-  const name=(group,peer)=>peers.find(p=>p.group===group&&p.peer===peer)?.name||('RHFiles · '+peer.slice(0,8));
+  const name=(group,peer)=>peers.find(p=>p.group===group.toLowerCase()&&p.peer===peer.toLowerCase())?.name||text('RHFiles 设备','RHFiles device');
+  // Restored tabs can paint before the device registry is ready. Bind identity
+  // to the actual root node, never to its label or to the currently active tab.
+  const roots=new WeakMap();
+  function syncBreadcrumbs(){
+    let changed=false;
+    for(const id of ['breadcrumb','right-breadcrumb']){
+      const bc=document.getElementById(id),root=bc?.firstElementChild,location=roots.get(root);
+      if(!location)continue;
+      const label=name(location.group,location.peer);
+      if(root.textContent===label)continue;
+      root.textContent=label;
+      changed=true;
+      if(!bc.hidden&&bc.style?.display!=='none')revealBreadcrumbTail(bc);
+    }
+    if(changed)window.RHWorkspace?.invalidate?.();
+  }
+  function renderBreadcrumb(bc,location,isRight,appendSeparator,recycle=false){
+    const {group,peer}=location,parts=recycle?[]:location.parts;
+    const pane=isRight?'right':'left';
+    bc.replaceChildren();
+    const segments=[name(group,peer),...parts];
+    segments.forEach((label,index)=>{
+      if(index)appendSeparator(P.make(group,peer,'/'+parts.slice(0,index-1).join('/')));
+      const item=document.createElement('span');
+      item.className='bc-item';
+      item.textContent=label;
+      item.dataset.apiAction='devices.open';
+      if(!index)roots.set(item,{group,peer});
+      const path='/'+parts.slice(0,index).join('/');
+      RHFilesUI.listen(item,'click',()=>RHFilesAPI.invoke('devices.open',{group,peer,path,pane}).catch(error=>showNotice(String(error))),undefined,'devices.breadcrumb.'+index);
+      bc.append(item);
+    });
+    if(recycle){
+      const bin=document.createElement('span');
+      bin.className='bc-item';
+      bin.textContent=t('recycle.title');
+      bin.dataset.path=location.uri;
+      bc.append(bin);
+    }
+    const spacer=document.createElement('span');
+    spacer.className='breadcrumb-spacer';
+    RHFilesUI.listen(spacer,'click',()=>enterEditMode(isRight),undefined,'devices.breadcrumb.edit');
+    bc.append(spacer);
+    revealBreadcrumbTail(bc);
+  }
   function display(path){const p=P.parse(path);return name(p.group,p.peer)+(p.path==='/'?'':p.path);}
   const address=path=>P.addressFor(path,peers);
   function copyAddress(path){
@@ -146,12 +191,18 @@ const deviceBrowser=(()=>{
     const aliases=state.deviceAliases&&typeof state.deviceAliases==='object'?state.deviceAliases:{};
     const next=[];
     for(const group of state.groups||[])for(const peer of group.members||[])if(!peer.self&&!peer.blocked&&peer.server){
-      const alias=typeof aliases[peer.id]==='string'?aliases[peer.id].trim():'';
-      const entry={group:group.id,groupName:group.name,peer:peer.id,name:alias||peer.name,path:P.make(group.id,peer.id)};
+      const saved=aliases[peer.id.toLowerCase()]??aliases[peer.id];
+      const alias=typeof saved==='string'?saved.trim():'';
+      const entry={group:group.id.toLowerCase(),groupName:group.name,peer:peer.id.toLowerCase(),name:alias||peer.name,path:P.make(group.id,peer.id)};
       if(alias){entry.alias=alias;entry.rawName=peer.name;}
       next.push(entry);
     }
-    peers=next;revision++;media.clear();paint();
+    const namesChanged=next.length!==peers.length||next.some((entry,i)=>
+      entry.path!==peers[i].path||entry.name!==peers[i].name||entry.groupName!==peers[i].groupName);
+    peers=next;revision++;media.clear();
+    syncBreadcrumbs();
+    if(namesChanged)window.dispatchEvent?.(new Event('rhfiles-device-names'));
+    paint();
     if(typeof G!=='undefined')for(const tab of [...(G.tabs||[]),...(G.rpTabs||[])])if(P.is(tab.path)){
       const location=P.parse(tab.path);if(!peers.some(p=>p.group===location.group&&p.peer===location.peer)){
         tab._loaded=false;tab.entries=[];tab.sel?.clear();
@@ -256,7 +307,7 @@ const deviceBrowser=(()=>{
       }
     };try{await paint();}catch(e){list.textContent=String(e);}return {opened:true};
   }
-  return {register,refresh,refreshForCopy,paint,display,name,address,copyAddress,resolve,suggest,source,cachedSource:path=>media.get(P.parse(path).uri)?.url||'',fs,setAlias,promptAlias,showPeerContextMenu};
+  return {register,refresh,refreshForCopy,paint,renderBreadcrumb,display,name,address,copyAddress,resolve,suggest,source,cachedSource:path=>media.get(P.parse(path).uri)?.url||'',fs,setAlias,promptAlias,showPeerContextMenu};
 })();
 deviceBrowser.register(window.RHFilesAPI);
 if(typeof window!=='undefined'&&window.__TAURI__?.event?.listen&&!window._rhfilesWorkingCopySyncListening){

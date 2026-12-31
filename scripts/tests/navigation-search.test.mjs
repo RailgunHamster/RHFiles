@@ -78,7 +78,7 @@ function searchFixture() {
     clearTypeSearchHighlights:()=>{},showTypeSearchHud:(...args)=>hud.push(args),renderFiles:(_,id)=>renders.push(id),
     scrollToVisible:()=>{},updatePreviewForSelection:()=>{},scheduleTypeSearchReset:()=>{},
   });
-  load(ctx,'keyboard.js',['TYPE_SEARCH_SEPARATORS','foldTypeSearchText','normalizeTypeSearchText','typeSearchMatchRank','typeSearchNameMatchRange','runTypeSearchSelection','cycleTypeSearchSelection']);
+  load(ctx,'search-typeahead.js',['TYPE_SEARCH_SEPARATORS','foldTypeSearchText','normalizeTypeSearchText','typeSearchMatchRank','typeSearchNameMatchRange','runTypeSearchSelection','cycleTypeSearchSelection']);
   return {ctx,left,right,hud,renders};
 }
 test('typed substring matching cycles forward/backward and wraps in the active pane',async()=>{

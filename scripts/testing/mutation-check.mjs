@@ -11,8 +11,8 @@ const cases=[
   ['keep-both collision avoidance','conflict.js','while (used.has(fileNameKey(candidate)))','while (false && used.has(fileNameKey(candidate)))'],
   ['pinned tab reorder boundary','tabs.js','if ((tabs[fromIndex].pinned === true) !== (tabs[targetIndex].pinned === true)) return false;',''],
   ['stale listing response','tabs.js','if (token !== tab._refreshToken || tab.path !== requestedPath) return;','if (false) return;'],
-  ['typed substring search','keyboard.js','if (matchOffset >= 0) return matchOffset === 0 ? 2 : 3;','if (matchOffset === 0) return 2;'],
-  ['typed exact name priority','keyboard.js','if (name === literalQuery) return 0;','if (name === literalQuery) return 2;'],
+  ['typed substring search','search-typeahead.js','if (matchOffset >= 0) return matchOffset === 0 ? 2 : 3;','if (matchOffset === 0) return 2;'],
+  ['typed exact name priority','search-typeahead.js','if (name === literalQuery) return 0;','if (name === literalQuery) return 2;'],
   ['undo serialization','undoredo.js','if (historyBusy || !undoStack.length) return;','if (!undoStack.length) return;'],
   ['overwrite must not enter undo history','ops.js','if (!overwrites) trackCopy(src, targetPath);','trackCopy(src, targetPath);'],
 ];
@@ -22,7 +22,7 @@ const run=sourceRoot=>spawnSync(process.execPath,['--test','--test-reporter=tap'
 const baseline=run(root);if(baseline.status!==0)throw Error('Baseline must pass before mutation checks\n'+baseline.stdout+baseline.stderr);
 const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'rhfiles-mutants-'));
 const scriptDir=path.join(temporary,'src/js');fs.mkdirSync(scriptDir,{recursive:true});
-for(const file of ['filelist','conflict','tabs','keyboard','undoredo','ops','remote','common','pane']){
+for(const file of ['filelist','conflict','tabs','keyboard','search-typeahead','text-preview-pane','undoredo','ops','remote','common','pane']){
   fs.copyFileSync(path.join(root,'src/js/'+file+'.js'),path.join(scriptDir,file+'.js'));
 }
 let failures=0;

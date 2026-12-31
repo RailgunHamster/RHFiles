@@ -111,7 +111,7 @@ for(const name of ['a.txt','.gitignore','archive.tar.gz','中文 (1).txt']) test
 });
 for(const [label,text] of [['long line','x'.repeat(40001)],['many lines','a\n'.repeat(1300)],['CRLF','a\r\n'.repeat(1300)],['empty','']]) {
   test('text preview has bounded output: '+label,()=>{
-    const ctx=context();load(ctx,'pane.js',['TEXT_PREVIEW_MAX_CHARS','TEXT_PREVIEW_MAX_LINES','truncatePreviewText']);
+    const ctx=context();load(ctx,'text-preview-pane.js',['TEXT_PREVIEW_MAX_CHARS','TEXT_PREVIEW_MAX_LINES','truncatePreviewText']);
     const out=ctx.truncatePreviewText(text);assert.ok(text.startsWith(out.text));assert.ok(out.text.length<=40000);
     assert.ok(out.text.split('\n').length<=1200);assert.equal(out.truncated,out.text.length<text.length);assert.equal(out.totalChars,text.length);
   });

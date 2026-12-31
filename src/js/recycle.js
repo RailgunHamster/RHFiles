@@ -104,7 +104,7 @@ async function listPathEntriesWithDeviceRecycle(path,filter=''){
 function recycleLocationLabel(path){
   const remote=parseRecycleDevice(path);
   if(!remote)return recycleText('title');
-  const devName=typeof deviceBrowser==='object'&&typeof deviceBrowser.name==='function'?deviceBrowser.name(remote.group,remote.peer):'RHFiles · '+remote.peer.slice(0,8);
+  const devName=typeof deviceBrowser==='object'&&typeof deviceBrowser.name==='function'?deviceBrowser.name(remote.group,remote.peer):(typeof _lang==='string'&&_lang.startsWith('zh')?'RHFiles 设备':'RHFiles device');
   return devName+' · '+recycleText('title');
 }
 function recyclePane(){return G.dualOn&&G.lastActivePane==='right'?G.rp:getTab();}

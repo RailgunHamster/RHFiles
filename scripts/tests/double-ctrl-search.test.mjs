@@ -10,7 +10,7 @@ function fixture() {
     window:{addEventListener:(type,fn)=>(handlers['window:'+type]??=[]).push(fn)},
     document:{activeElement:{}, getElementById:()=>input,
       addEventListener:(type,fn)=>(handlers[type]??=[]).push(fn)}});
-  load(ctx, 'tabs.js', ['initDoubleCtrlSearch']);
+  load(ctx, 'search-desktop.js', ['initDoubleCtrlSearch']);
   ctx.initDoubleCtrlSearch();
   const fire = (type, extra={}) => {
     now += 10;

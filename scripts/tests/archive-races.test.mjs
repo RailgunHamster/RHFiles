@@ -12,7 +12,7 @@ function extraction(right=false) {
     call:async cmd=>cmd==='inspect_archive_extraction'?{conflicts:[]}:cmd==='list_archive'?listing.promise:pending.promise,
   });
   load(ctx,'git.js',['archivePane','openArchive']);
-  load(ctx,'ops.js',['captureArchiveRefresh','refreshArchiveOrigin','extractArchiveTo']);
+  load(ctx,'archive-desktop.js',['captureArchiveRefresh','refreshArchiveOrigin','extractArchiveTo']);
   const pane=right?rp:left;
   const start=()=>ctx.extractArchiveTo({path:pane.path+'\\a.7z',name:'a.7z',extension:'7z'},pane.path);
   return {ctx,left,rp,pane,pending,listing,refreshes,alerts,start,switchTab:()=>{active={...left,id:3}}};

@@ -1,6 +1,17 @@
 // sidebar.js — sidebar tree, drives, tag list
 
 // --- directory tree ---
+// Preserve expanded children, drag targets and selection. No directory reads
+// are needed when the group registry first resolves a restored device name.
+RHFilesUI.listen(window,'rhfiles-device-names',()=>{
+  for(const root of document.querySelectorAll('#dir-tree > [data-tpath]')){
+    const path=root.dataset.tpath;
+    if(!isDevicePath(path)||RHFilesDevicePaths.parse(path).parts.length)continue;
+    const label=root.querySelector(':scope > .tree-row .tree-name');
+    if(label)label.textContent=pathLeaf(path);
+  }
+},undefined,'sidebar.deviceNames');
+
 async function loadTree(path, expand) {
   const tree = document.getElementById("dir-tree");
   try {

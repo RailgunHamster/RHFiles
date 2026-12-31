@@ -20,6 +20,7 @@ try{
     const entries=names.map((name,n)=>({name,path:home+'\\'+name,is_dir:n===0,isDir:n===0,kind:n?name.split('.').at(-1):'folder',extension:n?name.split('.').at(-1):'',size:n*1197,modifiedMs:1700000000000+n*1000}));
     window.__TAURI_INTERNALS__={invoke:async(cmd,p={})=>{
       if(cmd==='workspace_frame'){
+        if(p.frame.model?.panes?.[0]&&window.trackDeviceNames)window.fixtureDevicePane=p.frame.model.panes[0];
         if(p.frame.model)window.fixtureImageLayer=p.frame.model.presentation;
         if(p.frame.model?.panes?.[0]?.home)window.fixtureHome=p.frame.model;
         for(const bitmap of p.frame.images)if(bitmap.key.startsWith('photo:editor:')&&bitmap.data.startsWith('data:image/png;base64,'))
@@ -66,7 +67,7 @@ try{
       case 'load_window_state':return null;
       case 'log_error':if(/startup|workspace|navigation/.test(p.source))console.warn('[workspace]',p.message);return;
       case 'get_app_version':return '0.1.0-test';
-      case 'device_groups':return {groups:[],devices:[],enabled:false};
+      case 'device_groups':return window.fixtureDeviceState||{groups:[],devices:[],enabled:false};
       default:return null;
       }
     }};
@@ -714,9 +715,27 @@ try{
     Object.assign(tab,{path:uri,sel:new Set(),lastIdx:-1,_loaded:true,
       entries:[share('D','Data (D:)',3720,390),share('C','System (C:)',3810,250),
         share('A','',1000,500,false),makeRemoteRecycleEntry(g,peer)]});
+    window.trackDeviceNames=true;
+    renderBreadcrumb(uri);
     renderFiles(tab,'file-list',null,null,false);
     RHWorkspace.invalidate();
   });
+  await settle(()=>window.fixtureDevicePane?.crumbs?.[0]?.title==='RHFiles 设备');
+  const restored=await page.evaluate(async()=>{
+    const input=document.getElementById('path-input');
+    enterEditMode(false);
+    input.value='rh://edited/D';
+    input.setSelectionRange(3,7);
+    window.fixtureDeviceState={groups:[{id:'1'.repeat(64),name:'RH',
+      members:[{id:'2'.repeat(64),name:'Winserver',server:{}}]}]};
+    await deviceBrowser.refresh();
+    const value=[deviceBrowser.copyAddress(getTab().path),input.value,input.selectionStart,input.selectionEnd,input===document.activeElement];
+    exitEditMode(false);
+    return value;
+  });
+  assert.deepEqual(restored,['rh://Winserver/','rh://edited/D',3,7,true]);
+  await settle(()=>fixtureDevicePane?.crumbs?.[0]?.title==='Winserver'&&fixtureDevicePane.tabs.some(t=>t.title==='Winserver'));
+  console.log('PASS device name on restored GPU tab and breadcrumb, readable copy, active address selection');
   await settle(async()=>(await RHWorkspace.inspect()).some(h=>h.id==='file:0:3'));
   assert.deepEqual(await page.evaluate(()=>getTab().entries.map(entry=>sharedDrive(entry)?.name||null)),['Data (D:)','System (C:)',null,null]);
   await renderer.capture('fixture-remote-drives');

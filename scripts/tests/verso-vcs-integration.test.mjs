@@ -185,7 +185,8 @@ test('cmd-selection-pill[hidden] rule prevents empty oval pill when nothing is s
   });
   load(ctx, 'common.js', ['fmtSize']);
   load(ctx, 'filelist.js', ['sharedDrive']);
-  load(ctx, 'tabs.js', ['driveCapacity', '_createHomePeerCard', '_createHomeShareCard']);
+  load(ctx, 'tabs.js', ['driveCapacity']);
+  load(ctx, 'device-home.js', ['_createHomePeerCard', '_createHomeShareCard']);
   const peer = { group: '1'.repeat(64), groupName: 'Office', peer: '2'.repeat(64), name: 'WINSERVER', path: 'rhfiles-device://' + '1'.repeat(64) + '/' + '2'.repeat(64) + '/' };
   const shareDrive = {
     name: 'D',
@@ -245,7 +246,8 @@ test('Custom device aliases sync via SharedConfig merge and Home page groups dri
   });
   load(ctx, 'common.js', ['fmtSize']);
   load(ctx, 'filelist.js', ['sharedDrive']);
-  load(ctx, 'tabs.js', ['driveCapacity', '_createHomePeerCard', '_createHomeShareCard', '_createHomeDeviceGroupHeader']);
+  load(ctx, 'tabs.js', ['driveCapacity']);
+  load(ctx, 'device-home.js', ['_createHomePeerCard', '_createHomeShareCard', '_createHomeDeviceGroupHeader']);
   const aliasedPeer = {
     group: '1'.repeat(64),
     groupName: 'Office',
