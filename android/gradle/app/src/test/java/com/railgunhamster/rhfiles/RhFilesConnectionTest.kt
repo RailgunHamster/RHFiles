@@ -96,12 +96,15 @@ class RhFilesConnectionTest {
   }}
   @Test fun volumeShareListingAndStatPreserveTotalAndFreeBytes(){https{server,c->
     val cDrive=JSONObject().put("name","C").put("path","/C").put("isDir",true).put("size",0).put("modifiedMs",1).put("totalBytes",512000000000L).put("freeBytes",128000000000L)
-    val folder=JSONObject().put("name","Docs").put("path","/Docs").put("isDir",true).put("size",0).put("modifiedMs",1)
+    cDrive.put("isVolumeRoot",true).put("volumeName","System (C:)")
+    val folder=JSONObject().put("name","Docs").put("path","/Docs").put("isDir",true).put("size",0).put("modifiedMs",1).put("isVolumeRoot",false)
     server.enqueue(MockResponse().setBody(JSONObject().put("revision","r2").put("total",2).put("entries",org.json.JSONArray().put(cDrive).put(folder)).toString()))
     val listed=RhFilesConnection(c).list("","remote://test/")
     assertEquals(2,listed.size)
     assertEquals(512000000000L,listed[0].totalBytes);assertEquals(128000000000L,listed[0].freeBytes)
     val json=listed[0].json();assertEquals(512000000000L,json.getLong("totalBytes"));assertEquals(128000000000L,json.getLong("freeBytes"))
+    assertEquals("System (C:)",json.getString("volumeName"));assertTrue(json.getBoolean("isVolumeRoot"))
+    assertFalse(listed[1].json().getBoolean("isVolumeRoot"))
     assertNull(listed[1].totalBytes);assertNull(listed[1].freeBytes)
     assertFalse(listed[1].json().has("totalBytes"));assertFalse(listed[1].json().has("freeBytes"))
     server.enqueue(MockResponse().setBody(cDrive.toString()))

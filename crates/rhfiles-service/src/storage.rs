@@ -277,6 +277,8 @@ impl Storage {
                 link_target_available: None,
                 total_bytes: None,
                 free_bytes: None,
+                is_volume_root: None,
+                volume_name: None,
             });
         }
         self.node(path)?.stat()
@@ -705,6 +707,7 @@ fn entry_for(meta: &cap_std::fs::Metadata, virtual_path: &str, mount: Option<&Pa
         #[cfg(not(windows))]
         let attributes=0u32;
         let space = mount.and_then(|path| volume_space(path));
+        let volume_name = mount.and_then(|path| volume_root_name(path));
         Entry {
             name: virtual_path.rsplit('/').next().unwrap_or("").into(),
             path: virtual_path.into(),
@@ -724,6 +727,8 @@ fn entry_for(meta: &cap_std::fs::Metadata, virtual_path: &str, mount: Option<&Pa
             link_target_available: None,
             total_bytes: space.map(|v| v.0),
             free_bytes: space.map(|v| v.1),
+            is_volume_root: mount.map(|_| volume_name.is_some()),
+            volume_name,
         }
 }
 
@@ -780,6 +785,18 @@ pub(crate) fn metadata_revision(meta: &cap_std::fs::Metadata) -> String {
 #[cfg(test)]
 mod checked_tests{
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn drive_name_only_on_canonical_volume_roots(){
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let root = dir.ancestors().last().unwrap();
+        let label = volume_root_name(root).expect("canonical volume root");
+        assert!(label.contains(':') && !label.contains('\\'));
+        let (total,free) = volume_space(root).unwrap();
+        assert!(total > 0 && total >= free);
+        assert!(volume_root_name(&dir).is_none());
+        assert!(volume_root_name(&root.join("D")).is_none());
+    }
     fn make()->(tempfile::TempDir,PathBuf,PathBuf,Vec<ShareConfig>,Storage){
         let temp=tempfile::tempdir().unwrap();let base=temp.path().canonicalize().unwrap();let files=base.join("files");let data=base.join("data");std::fs::create_dir(&files).unwrap();std::fs::create_dir(&data).unwrap();
         let shares=vec![ShareConfig{name:"Files".into(),path:files.clone()}];let storage=Storage::protected(&shares,&data,&[]).unwrap();(temp,files,data,shares,storage)
@@ -798,6 +815,7 @@ mod checked_tests{
         let storage=Storage::protected(&[ShareConfig{name:".ExplicitShare".into(),path:files}],&data,&[]).unwrap();
         let mounts=storage.list("/").unwrap();assert_eq!(mounts.len(),1);
         assert_eq!(mounts[0].name,".ExplicitShare");assert!(mounts[0].is_dir);
+        assert_eq!(mounts[0].is_volume_root,Some(false));assert!(mounts[0].volume_name.is_none());
         assert!(!mounts[0].is_hidden&&!mounts[0].is_system);
         let mount=storage.stat("/.ExplicitShare").unwrap();assert!(!mount.is_hidden&&!mount.is_system);
         #[cfg(windows)] assert!(mount.total_bytes.unwrap_or(0) > 0 && mount.free_bytes.is_some());
@@ -1396,6 +1414,37 @@ mod long_operation_tests {
         assert!(!auth(http.get(format!("{url}{}{id}",crate::operations::PREFIX))).send().await.unwrap().status().is_success());
         assert_eq!(std::fs::read(&path).unwrap(),b"new occupant");
     }
+}
+
+/// Only the display name crosses the wire. Never expose the host share path.
+#[cfg(windows)]
+fn volume_root_name(path: &Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    let mut parts = path.components();
+    let Component::Prefix(prefix) = parts.next()? else { return None };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else { return None };
+    if parts.next() != Some(Component::RootDir) || parts.next().is_some() {
+        return None;
+    }
+    let drive = format!("{}:", char::from(letter.to_ascii_uppercase()));
+    let root: Vec<u16> = format!("{drive}\\\0").encode_utf16().collect();
+    let mut label = [0_u16; 261];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(), label.as_mut_ptr(), label.len() as u32,
+            std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
+            std::ptr::null_mut(), 0,
+        )
+    };
+    let end = label.iter().position(|&c| c == 0).unwrap_or(label.len());
+    let name = String::from_utf16_lossy(&label[..end]);
+    Some(if ok == 0 || name.trim().is_empty() { drive } else { format!("{} ({drive})", name.trim()) })
+}
+
+#[cfg(not(windows))]
+fn volume_root_name(_: &Path) -> Option<String> {
+    None
 }
 
 fn volume_space(path: &Path) -> Option<(u64, u64)> {

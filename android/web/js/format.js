@@ -132,7 +132,7 @@
 
   function sameEntries(a, b) {
     if (a.length !== b.length) return false;
-    const keys = ['path','name','isDir','size','modifiedMs','kind','parentPath','totalBytes','freeBytes'];
+    const keys = ['path','name','isDir','size','modifiedMs','kind','parentPath','totalBytes','freeBytes','isVolumeRoot','volumeName'];
     return a.every((entry, index) => keys.every(key => entry[key] === b[index][key]));
   }
 

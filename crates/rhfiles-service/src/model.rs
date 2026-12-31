@@ -39,6 +39,12 @@ pub struct Entry {
     pub total_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub free_bytes: Option<u64>,
+    /// A share can report the capacity of its backing disk without being a disk.
+    /// Only set on explicitly shared mounts, never on their descendants.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_volume_root: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

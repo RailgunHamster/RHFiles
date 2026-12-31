@@ -188,11 +188,17 @@
         return id;
       }
       function row(entry,index,initial){
-        const name=activeRoute.screen==='favorites'?app.favoriteLabel(entry):entry.name;
         const volume=app.entryVolumeSpace(entry);
-        const detail=volume?.summary||(entry.libraryAlbum?entry.count+' 项 · '+app.pathLabel(entry.path):entry.isRecycleEntry?'远程回收站':
+        const name=activeRoute.screen==='favorites'?app.favoriteLabel(entry):volume?.title||entry.name;
+        if(volume){
+          const size=volume.total==null?'':fmt.size(volume.free),kind=size?fmt.size(volume.total):'';
+          return {index,name,icon:'drive',folder:true,size,kind,detail:size?'可用 '+size+' / 共 '+kind:volume.summary,
+            badge:size?String(100*volume.used/volume.total):'',selected:state.selected.has(entry.path),
+            cut:state.clipboard?.mode==='cut'&&state.clipboard.paths.includes(entry.path)};
+        }
+        const detail=(entry.libraryAlbum?entry.count+' 项 · '+app.pathLabel(entry.path):entry.isRecycleEntry?'远程回收站':
           (entry.isDir?'文件夹':fmt.size(entry.size))+(entry.modifiedMs?' · '+fmt.date(entry.modifiedMs).split(' ')[0]:''));
-        const type=entry.isRecycleEntry?'trash':volume?'storage':icon(entry.name,entry.isDir);
+        const type=entry.isRecycleEntry?'trash':icon(entry.name,entry.isDir);
         const kind=type==='file'&&['image','video','audio','archive','code','apk'].includes(entry.kind)?entry.kind:type;
         const color=({audio:'#268d88',archive:'#ad8255',storage:'#7b8795',trash:'#7b8795'})[kind]||'file';
         const thumb=thumbnail(entry,index);

@@ -79,6 +79,11 @@ internal class RhFilesConnection(private var config:JSONObject) {
   private fun objectReply(r:Response)=r.use{JSONObject(String(it.body!!.byteStream().readBytesBounded(8*1024*1024),Charsets.UTF_8))}
   private fun optionalBytes(v:JSONObject,key:String):Long?=if(v.has(key)&&!v.isNull(key))v.optLong(key,-1L).takeIf{it>=0L}else null
   private fun entry(v:JSONObject,path:String)=NativeEntry(path,v.getString("name"),v.getBoolean("isDir"),v.getLong("size"),v.getLong("modifiedMs"),revision=v.optString("revision").takeIf{it.isNotEmpty()&&it!="null"},linkRevision=v.optString("linkRevision").takeIf{it.isNotEmpty()&&it!="null"},totalBytes=optionalBytes(v,"totalBytes")?.takeIf{it>0L},freeBytes=optionalBytes(v,"freeBytes"))
+    .apply {
+      val mount = isDir && !v.optString("path").removePrefix("/").contains('/')
+      isVolumeRoot = if (mount) v.opt("isVolumeRoot") as? Boolean else false
+      if (isVolumeRoot == true) volumeName = (v.opt("volumeName") as? String)?.take(300)
+    }
   fun list(relative:String,parent:String):List<NativeEntry> {
     val result=mutableListOf<NativeEntry>();var revision:String?=null
     do {

@@ -212,6 +212,10 @@ const desktopWorkspaceBrowser = (() => {
       busy:state._loaded===false,empty:trim(list.querySelector('.file-list-empty,.nav-error,.error,.loading')?.textContent)||t('nav.folderEmpty'),
       cards:path==='home://'?home(bind):[]};
     const results=state._searchResult;
+    // Keep IDs and the selection model tied to share paths, never to volume labels.
+    const driveView=!results&&!trash&&model.layout==='details'&&!model.groups.length&&
+      /^rhfiles-device:\/\/[^/]+\/[^/]+\/?$/i.test(path)&&entries.some(sharedDrive);
+    if(driveView)model.layout='drives';
     const failed=list.querySelector('.navigation-error');
     if(results){
       model.home=false;
@@ -276,8 +280,8 @@ const desktopWorkspaceBrowser = (() => {
         const end=Math.min(data.length,Math.max(start+160,(old?.end||0)+64),start+4096);
         const rows=Array.from({length:end-start},(_,n)=>{
           const index=start+n,file=data[index],folder=!!file.is_dir;
-          return {index,name:file.name,folder,icon:icon(file.name,folder),
-            selected:nested?nested.column===node&&nested.state.sel.has(index):node===nodes[0]&&sel.has(index)};
+          const selected=nested?nested.column===node&&nested.state.sel.has(index):node===nodes[0]&&sel.has(index);
+          return driveRow(file,index,selected)||{index,name:file.name,folder,icon:file.is_recycle_entry?'trash':icon(file.name,folder),selected};
         });
         columns.set(id,{node,start,end,focus,data,paths:data.slice(start,end).map(f=>f.path)});
         return {id,count:data.length,rows,offset:old?.offset||0,reveal,
@@ -297,13 +301,24 @@ const desktopWorkspaceBrowser = (() => {
     const current=()=>state===paneAt(i)&&tab===tabAt(i)&&path===String(state.path||'')&&token===epoch(state,i);
     const mode=getIconMode();
     const graphics=new Map(),systemRows=new Map();
+    function driveRow(file,index,selected){
+      const drive=sharedDrive(file);
+      if(!drive)return null;
+      const space=drive.space;
+      return {index,name:drive.name,icon:'drive',folder:true,selected,
+        detail:space?.summary||(_lang.startsWith('zh')?'容量未知':'Capacity unavailable'),badge:space?String(space.percent):'',
+        size:space?fmtSize(file.free_bytes):'',kind:space?fmtSize(file.total_bytes):'',
+        cut:G.clipboard?.op==='cut'&&!!G.clipboard.paths?.has(file.path)};
+    }
     function row(file,index){
+      const drive=driveRow(file,index,sel.has(order.original(index)));
+      if(drive)return drive;
       const folder=!!file.is_dir;
-      const kind=icon(file.name,folder);
+      const kind=file.is_recycle_entry?'trash':icon(file.name,folder);
       const media=folder||kind==='image'||kind==='video';
       let thumb=media&&['cards','thumbnails'].includes(model.layout)&&!state.archivePath&&
         !file.is_recycle_entry?'f:'+token+':'+index:'';
-      if(!thumb&&!trash){
+      if(!thumb&&!trash&&!file.is_recycle_entry){
         const system=mode==='system'||(mode==='mixed'&&(IS_MAC&&folder&&/\.app$/i.test(file.name)||!folder&&!_preferBuiltinOverSystem(file)));
         if(system&&!state.archivePath&&!file.is_recycle_entry){
           const key=systemIconCacheKey(file,16);

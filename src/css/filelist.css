@@ -1,4 +1,7 @@
 .main-area { flex:1; display:flex; overflow:hidden; min-width:0; }
+.file-list.shared-drives { --row-height:72px; }
+.file-row .row-name.shared-drive { grid-column:1/-1; display:block; max-width:390px; }
+.shared-drive .home-drive-bar { margin:4px 0; }
 .pane-container { flex:1; display:flex; overflow:hidden; min-width:0; }
 .pane { flex:1; display:flex; flex-direction:column; min-width:0; background:var(--bg-card); }
 .pane-divider { width:4px; background:var(--border); cursor:col-resize; flex-shrink:0; transition:background .15s; }

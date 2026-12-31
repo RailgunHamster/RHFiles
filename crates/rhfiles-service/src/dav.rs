@@ -199,6 +199,8 @@ impl GuardedFileSystem<Access> for DavFs {
                     link_target_available: None,
                     total_bytes: None,
                     free_bytes: None,
+                    is_volume_root: None,
+                    volume_name: None,
                 };
                 Ok(Box::new(File {
                     file,

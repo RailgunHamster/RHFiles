@@ -397,19 +397,31 @@ function recycleShowSidebarMenu(x,y){
     {label:recycleText('empty'),icon:'delete',disabled:recycleBusy,action:()=>RHFilesAPI.invoke('recycle.empty')},
   ]);
 }
+function recycleEmptyRemote(path){
+  const target=parseRecycleDevice(path);
+  if(!target||target.uri!==path)throw Error('[invalid_path] Invalid device recycle bin');
+  return recycleEmpty({path:target.uri});
+}
 async function recycleEmpty(sourcePane=null){
   if(recycleBusy)throw Error(recycleText('busy'));
-  const targetPath=sourcePane&&isRecyclePath(sourcePane.path)?sourcePane.path:RECYCLE_ROOT;
+  const targetPath=sourcePane===null?RECYCLE_ROOT:sourcePane.path;
   const remote=parseRecycleDevice(targetPath);
+  if(targetPath!==RECYCLE_ROOT&&!remote)throw Error('[invalid_path] Invalid recycle bin');
   // A detached snapshot keeps this global action independent of tab changes,
   // filters and selection while preserving the existing two-confirmation plan.
   const snapshotPane={path:targetPath,entries:[],sel:new Set(),lastIdx:-1};
   recycleBusy=true;
   try{
     recyclePaintAll();
+    let permissions={write:true,delete:true};
+    if(remote){
+      const cap=await deviceBrowser.fs('capabilities',remote.deviceUri);
+      if(cap?.recycleBinAccess===false||cap?.permissions?.delete!==true)throw Error(recycleText('noDeletePerm'));
+      permissions=cap.permissions;
+    }
     const snapshot=remote?await deviceBrowser.fs('recycle_list',remote.deviceUri):await call('recycle_bin_list',{});
     if(snapshot.truncated)throw Error(recycleText('partial'));
-    Object.assign(recycleModel(snapshotPane),{items:snapshot.items||[],total:snapshot.total||0,remote,permissions:sourcePane?recycleModel(sourcePane).permissions:{write:true,delete:true}});
+    Object.assign(recycleModel(snapshotPane),{items:snapshot.items||[],total:snapshot.total||0,remote,permissions});
     if(!(snapshot.items||[]).length){showNotice(recycleText('emptyTitle'));return;}
   }catch(error){showNotice(String(error));throw error;}
   finally{recycleBusy=false;recyclePaintAll();}
@@ -471,8 +483,10 @@ async function recycleDelete(all=false,pane=recyclePane()){
   let plan;recycleBusy=true;recyclePaintAll();
   try{
     plan=remote?await deviceBrowser.fs('recycle_prepare_delete',remote.deviceUri,{ids}):await call('recycle_bin_prepare_delete',{ids});
-    if(!await showConfirmDialog({title:recycleText(all?'emptyTitleConfirm':'deleteTitle'),message:recycleText('deleteMessage',{count:plan.count}),detail:recycleText('warning')+'\n\n'+plan.names.join('\n'),confirmLabel:recycleText('continue')}))return;
-    if(!await showConfirmDialog({title:recycleText('finalTitle'),message:recycleText('deleteMessage',{count:plan.count}),detail:recycleText('finalWarning'),confirmLabel:recycleText('remove')}))return;
+    const target=remote?recycleLocationLabel(remote.uri)+'\n':'';
+    const message=target+recycleText('deleteMessage',{count:plan.count});
+    if(!await showConfirmDialog({title:recycleText(all?'emptyTitleConfirm':'deleteTitle'),message,detail:recycleText('warning')+'\n\n'+plan.names.join('\n'),confirmLabel:recycleText('continue')}))return;
+    if(!await showConfirmDialog({title:recycleText('finalTitle'),message,detail:recycleText('finalWarning'),confirmLabel:recycleText('remove')}))return;
     recycleBusy=false;return await recycleRunOperation(ids,false,false,plan,pane);
   }catch(error){state.report={error:String(error)};showNotice(String(error));throw error;}
   finally{if(plan)(remote?deviceBrowser.fs('recycle_discard_plan',remote.deviceUri,{planId:plan.planId}):call('recycle_bin_discard_plan',{planId:plan.planId})).catch(()=>{});recycleBusy=false;recyclePaintAll();}

@@ -2035,9 +2035,15 @@ function showContextMenu(x, y, isRight) {
   const singleSelection = sel.length === 1;
   const hasVirtualRecycle = sel.some(file => file.is_recycle_entry || (typeof isRecyclePath === 'function' && isRecyclePath(file.path)));
   if (singleSelection && hasVirtualRecycle) {
+    const path=sel[0].path;
+    const remote=parseRecycleDevice(path);
     showMenuAt(x, y, [
       { label: t('ctx.open'), icon: 'open', shortcut: 'Enter', action: () => isRight ? rpNavigateTo(sel[0].path) : navigateTo(sel[0].path) },
       { label: t('ctx.newTab'), icon: 'tab', action: () => addTab(sel[0].path, isRight) },
+      ...(remote||path===RECYCLE_ROOT ? [{label:'-'},{
+        label:recycleText('empty'),icon:'delete',disabled:recycleBusy,
+        action:()=>remote?RHFilesAPI.invoke('recycle.emptyRemote',{path:remote.uri}):RHFilesAPI.invoke('recycle.empty')
+      }] : []),
     ]);
     return;
   }

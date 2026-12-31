@@ -495,6 +495,12 @@ fn hash_listing(entries: &[Entry]) -> String {
             Some(false) => 1,
             None => 0,
         }]);
+        if let Some(is_volume) = entry.is_volume_root {
+            let name = entry.volume_name.as_deref().unwrap_or_default();
+            hasher.update(&[is_volume as u8]);
+            hasher.update(&(name.len() as u32).to_le_bytes());
+            hasher.update(name.as_bytes());
+        }
         for space in [entry.total_bytes, entry.free_bytes] {
             match space {
                 Some(v) => {

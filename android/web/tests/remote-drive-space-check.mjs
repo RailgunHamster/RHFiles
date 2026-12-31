@@ -22,9 +22,9 @@ await context.addInitScript(() => {
     pcRoot,
     entries: [
       { name: 'C', path: pcRoot + 'C', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000, totalBytes: 512 * GiB, freeBytes: 40 * GiB },
-      { name: 'D', path: pcRoot + 'D', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000, totalBytes: 2048 * GiB, freeBytes: 400 * GiB },
+      { name: 'D', path: pcRoot + 'D', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000, totalBytes: 2048 * GiB, freeBytes: 400 * GiB, isVolumeRoot:true, volumeName:'Data (D:)' },
       { name: 'E', path: pcRoot + 'E', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000, totalBytes: 1024 * GiB, freeBytes: 600 * GiB },
-      { name: 'SharedFolder', path: pcRoot + 'SharedFolder', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000 },
+      { name: 'SharedFolder', path: pcRoot + 'SharedFolder', isDir: true, kind: 'folder', size: 0, modifiedMs: 1700000000000, totalBytes:512*GiB, freeBytes:40*GiB, isVolumeRoot:false },
     ],
   };
   window.__TAURI_INTERNALS__ = {
@@ -82,12 +82,12 @@ try {
         height: r.getBoundingClientRect().height,
       };
     };
-    return { C: info('C'), D: info('D'), E: info('E'), SharedFolder: info('SharedFolder') };
+    return { C: info('C'), D: info('Data (D:)'), E: info('E'), SharedFolder: info('SharedFolder') };
   });
   check(listSummary.C.hasVol && listSummary.C.symbol === 'storage' && listSummary.C.sub.includes('可用 40 GB / 共 512 GB') && listSummary.C.sub.includes('已用 92%') && listSummary.C.fillClass.includes('high'), 'C drive renders free/total/used% and high-usage red meter');
   check(listSummary.D.hasVol && listSummary.D.sub.includes('可用 400 GB / 共 2.0 TB') && listSummary.D.fillClass.includes('warn'), 'D drive renders free/total and warning-usage meter');
   check(listSummary.E.hasVol && listSummary.E.sub.includes('可用 600 GB / 共 1.0 TB') && listSummary.E.fillClass.includes('normal'), 'E drive renders free/total and normal usage meter');
-  check(!listSummary.SharedFolder.hasVol && listSummary.SharedFolder.symbol === 'folder' && !listSummary.SharedFolder.fillClass && listSummary.SharedFolder.sub.startsWith('文件夹'), 'ordinary shared folder without volume space keeps standard folder row');
+  check(!listSummary.SharedFolder.hasVol && listSummary.SharedFolder.symbol === 'folder' && !listSummary.SharedFolder.fillClass && listSummary.SharedFolder.sub.startsWith('文件夹'), 'ordinary shared folder with host space keeps standard folder row');
   check(Math.abs(listSummary.C.height - 64) <= 1, 'drive row keeps 64px virtualized row height');
 
   fs.mkdirSync('test-artifacts', { recursive: true });
@@ -121,6 +121,37 @@ try {
   await page.waitForFunction(() => document.querySelector('#filelist .cell.has-volume-space .sub')?.textContent.includes('256 GB'));
   check(true, 'refresh detects changed freeBytes via sameEntries and updates UI');
 
+  await page.evaluate(() => { window.__driveQA.entries[1].volumeName='Backup (D:)'; });
+  await page.locator('#btn-refresh').click();
+  await page.locator('#filelist .name').getByText('Backup (D:)',{exact:true}).waitFor();
+  check(true,'refresh detects label-only changes');
+  const flows=await page.evaluate(async()=>{
+    const saved=api.native,confirm=ui.confirm;
+    const run=async(mode)=>{
+      let confirmations=0;
+      const calls=[];
+      ui.confirm=async(title,detail)=>{
+        if(!detail.includes('WorkPC'))throw Error('missing target');
+        return ++confirmations===1||mode!=='cancel';
+      };
+      api.native=async(op,args)=>{
+        if(args.id!=='pc')throw Error('wrong device');
+        calls.push(op.split('.').at(-1));
+        if(op==='remote.recycle.list')return {permissions:{delete:mode!=='readonly'},truncated:mode==='partial',items:[{id:'one'}]};
+        if(op==='remote.recycle.prepareDelete'&&args.ids.join(',')==='one')return {count:1,names:['test.txt'],planId:'test'};
+        if(args.planId==='test'&&op==='remote.recycle.discardPlan')return {};
+        if(args.planId==='test'&&op==='remote.recycle.delete'&&args.confirmed&&confirmations===2)return {completed:['one']};
+        throw Error('bad plan');
+      };
+      try{await androidTrash.emptyRemote('pc','WorkPC',()=>true);}
+      catch(e){if(!/删除权限|部分回收站/.test(e.message))throw e;}
+      return calls.join(',');
+    };
+    try{return [await run('readonly'),await run('partial'),await run('cancel'),await run('confirmed')];}
+    finally{api.native=saved;ui.confirm=confirm;}
+  });
+  assert.deepEqual(flows,['list','list','list,prepareDelete,discardPlan','list,prepareDelete,delete']);
+  check(true,'remote empty requires full snapshot, permission and two confirmations');
   check(errors.length === 0, 'zero uncaught errors: ' + errors.join(';'));
   console.log('PASS ' + checks + ' remote drive space checks');
 } finally {

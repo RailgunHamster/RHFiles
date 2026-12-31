@@ -63,13 +63,28 @@ pub(super) fn paint(s: &mut Scene, area: Bounds, req: &Request) {
                 s.round(t.pad(1.), 5., "selected", "");
             }
             s.hit(t, format!("column:{i}:{}:{}", c.id, row.index), 5.);
-            super::file_icon(s, t.inner(8., 0., 18., t.h).square(17.), row);
-            s.left(
-                t.inner(33., 0., t.w - 55., t.h),
-                &row.name,
-                12.5,
-                if row.selected { "accent" } else { "text" },
-            );
+            if row.icon == "drive" {
+                s.icon(t.inner(4., 0., 23., t.h).square(18.), "drive", "muted");
+                let width = (t.w - 52.).max(1.);
+                s.left(t.inner(31., 0., width, 14.), &row.name, 11.5, "text");
+                if let Some(pct) = super::drive_percent(row) {
+                    super::drive_meter(s, t.inner(31., 14., width, 3.), pct);
+                    s.left(
+                        t.inner(31., 17., width, 14.),
+                        &format!("{} / {}", row.size, row.kind),
+                        10.5,
+                        "muted",
+                    );
+                }
+            } else {
+                super::file_icon(s, t.inner(8., 0., 18., t.h).square(17.), row);
+                s.left(
+                    t.inner(33., 0., t.w - 55., t.h),
+                    &row.name,
+                    12.5,
+                    if row.selected { "accent" } else { "text" },
+                );
+            }
             if row.folder {
                 s.icon(
                     t.inner(t.w - 20., 0., 14., t.h).square(11.),

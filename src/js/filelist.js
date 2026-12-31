@@ -322,6 +322,21 @@ const ROW_H = 30;
 const CARD_ROW_H = 168;
 const THUMB_ROW_H = 140;
 
+// Older RHFiles hosts supplied space for every share. Only infer a drive for
+// their conventional drive-letter mounts. A newer host's explicit flag wins.
+function sharedDrive(file) {
+  if (!file?.is_dir || file.is_recycle_entry || file.is_volume_root === false ||
+      !/^rhfiles-device:\/\/[^/]+\/[^/]+\/[^/]+\/?$/i.test(file.path)) return null;
+  const letter = /^[a-z]:?$/i.test(file.name);
+  if (file.is_volume_root !== true && !letter) return null;
+  const space = driveCapacity(file);
+  if (file.is_volume_root !== true && !space) return null;
+  const volume = String(file.volume_name || '').trim();
+  const name = volume && !letter && file.name !== volume ? file.name + ' · ' + volume
+    : volume || (letter ? file.name[0].toUpperCase() + ':' : file.name);
+  return { name, space };
+}
+
 function detailsRowHeight(list) {
   if (!list) return ROW_H;
   const cssValue = parseFloat(getComputedStyle(list).getPropertyValue('--row-height'));
@@ -399,6 +414,8 @@ function renderFiles(tabOrPane, listId, countId, selId, isRight) {
   clearFileListForRender(list);
   if (typeof renderArchiveHeader === 'function') renderArchiveHeader(tabOrPane, list, !!isRight);
   list.classList.toggle("search-results", !!tabOrPane._searchResult);
+  list.classList.toggle('shared-drives', G.layout === 'details' &&
+    /^rhfiles-device:\/\/[^/]+\/[^/]+\/?$/i.test(tabOrPane.path) && entries.some(sharedDrive));
   const header = list.closest('.content')?.querySelector('.file-header');
   const recycle=typeof isRecyclePath==='function'&&isRecyclePath(tabOrPane.path);
   list.classList.toggle('recycle-location',recycle);
@@ -551,6 +568,11 @@ function renderDetailsLayout(list, entries, sel, isRight, tabOrPane, listId) {
       pathHtml = `<span class="row-path" title="${esc(displayPath(file.path))}">${esc(displayPath(dirPath))}</span>`;
     }
 
+    const drive = sharedDrive(file);
+    if (drive) {
+      row.innerHTML = `<div class="row-name shared-drive"><span class="row-fname">${esc(drive.name)}</span>${drive.space?.html || ''}</div>`;
+      return row;
+    }
     row.innerHTML = `
       <div class="row-name">
         <span class="row-icon">${fileIcon(file)}</span>
@@ -795,6 +817,7 @@ function thumbnailCacheKey(file) {
 }
 
 function observeFileThumbnail(list, slot, file, includeVideo = false) {
+  if (sharedDrive(file)) return;
   if (!slot || file.archive_entry || file.is_recycle_entry || !file.path || /^(?:ftp|remote|recycle):\/\//i.test(file.path)) return;
   const ext = (file.extension || '').toLowerCase();
   if (!file.is_dir && !_THUMB_IMAGE_EXT.has(ext) && !(includeVideo && _THUMB_VIDEO_EXT.has(ext))) return;

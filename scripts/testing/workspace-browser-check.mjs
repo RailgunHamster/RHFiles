@@ -688,8 +688,9 @@ try{
     const local=fixtureHome.panes[0].cards.find(c=>c.title==='C:');
     const sidebar=fixtureHome.sidebar.find(c=>c.title.includes('Windows')&&c.progress>0);
     const card=entry=>_createHomeShareCard({name:'QA',groupName:'Test'},entry);
-    const share=card({name:'D',path:'test',total_bytes:2**40,free_bytes:0});
-    const folder=card({name:'Shared',path:'test'});
+    const uri=RHFilesDevicePaths.make('1'.repeat(64),'2'.repeat(64),'/');
+    const share=card({name:'D',path:uri+'D',is_dir:true,total_bytes:2**40,free_bytes:0});
+    const folder=card({name:'C',path:uri+'C',is_dir:true,is_volume_root:false,total_bytes:2**40,free_bytes:0});
     return {values:local.aux.split('\n').filter((_,i)=>i%2),label:local.sub,
       sub:sidebar?.sub,shared:[...share.querySelectorAll('.home-drive-stat > :last-child')].map(el=>el.textContent),
       noTotal:!folder.querySelector('.home-drive-bar'),empty:driveCapacity({total_bytes:1024,free_bytes:1024}).percent,
@@ -705,6 +706,53 @@ try{
   await renderer.capture('fixture-home-drives');
   assert.equal(await page.evaluate(()=>window.fixtureLocationReads),1);
   console.log('PASS desktop home drive values, shared folders, regular captions and sidebar');
+  await page.evaluate(()=>{
+    const tab=getTab(),g='1'.repeat(64),peer='2'.repeat(64),uri=RHFilesDevicePaths.make(g,peer,'/');
+    const share=(name,volume_name,total,free,is_volume_root=true)=>({name,path:uri+name,is_dir:true,
+      volume_name,is_volume_root,total_bytes:total*2**30,free_bytes:free*2**30,remote:true,size:0,extension:''});
+    G.layout='details';
+    Object.assign(tab,{path:uri,sel:new Set(),lastIdx:-1,_loaded:true,
+      entries:[share('D','Data (D:)',3720,390),share('C','System (C:)',3810,250),
+        share('A','',1000,500,false),makeRemoteRecycleEntry(g,peer)]});
+    renderFiles(tab,'file-list',null,null,false);
+    RHWorkspace.invalidate();
+  });
+  await settle(async()=>(await RHWorkspace.inspect()).some(h=>h.id==='file:0:3'));
+  assert.deepEqual(await page.evaluate(()=>getTab().entries.map(entry=>sharedDrive(entry)?.name||null)),['Data (D:)','System (C:)',null,null]);
+  await renderer.capture('fixture-remote-drives');
+  const remoteBin=await box('file:0:3');
+  await page.mouse.click(remoteBin.x+24,remoteBin.y+remoteBin.h/2,{button:'right'});
+  await settle(async()=>(await RHWorkspace.inspect()).some(h=>h.id==='menu:2'));
+  assert.match(await page.locator('.context-menu').innerText(),/清空回收站/);
+  await renderer.capture('fixture-remote-bin');
+  await page.evaluate(()=>{
+    window.binCalls=[];
+    deviceBrowser.fs=async(action,uri,args)=>{
+      binCalls.push([action,uri,args]);
+      if(action==='capabilities')return {permissions:{delete:true}};
+      if(action==='recycle_list')return {items:[{id:'a'.repeat(16)}],total:1};
+      if(action==='recycle_prepare_delete')return {count:1,names:['test.txt'],planId:'test-plan'};
+      if(action==='recycle_discard_plan')return {};
+      throw Error('Unexpected device operation '+action);
+    };
+    window.binDialogs=[];
+    showConfirmDialog=async options=>binDialogs.push(options)===1;
+  });
+  await click('menu:2');
+  await settle(()=>window.binCalls.some(([op])=>op==='recycle_discard_plan'));
+  const bin=await page.evaluate(()=>({got:binCalls.map(c=>c[0]),scoped:binCalls.every(c=>c[1]===getTab().path),dialogs:binDialogs.length}));
+  assert.deepEqual(bin,{got:['capabilities','recycle_list','recycle_prepare_delete','recycle_discard_plan'],scoped:true,dialogs:2});
+  const blocked=await page.evaluate(async()=>{
+    const uri=getTab().entries[3].path;
+    const ops=[];
+    deviceBrowser.fs=async(action,path)=>{ops.push(action);return {permissions:{delete:false}};};
+    for(const path of [uri,'recycle://device/invalid','recycle://']){
+      try{await recycleEmptyRemote(path);return false;}catch{}
+    }
+    return ops;
+  });
+  assert.deepEqual(blocked,['capabilities'],'no permission or malformed device path must not open any recycle bin');
+  console.log('PASS desktop shared drives and remote-only recycle menu with final confirmation cancelled');
   assert.deepEqual(errors,[]);
 }catch(e){
   console.error(e.message,JSON.stringify(errors.slice(0,6)));

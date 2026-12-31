@@ -665,17 +665,21 @@
     paint(); paintSelection(!shellReady);
   }
   function entryVolumeSpace(entry) {
-    if (!entry?.isDir) return null;
+    if (!entry?.isDir || entry.isRecycleEntry || entry.isVolumeRoot === false) return null;
+    const letter = /^[a-z]:?$/i.test(entry.name);
+    if (!letter && entry.isVolumeRoot !== true) return null;
+    const volume = String(entry.volumeName || '').trim();
+    const title = volume && !letter && entry.name !== volume ? entry.name + ' · ' + volume : volume || entry.name;
     const total = Number(entry.totalBytes), free = Number(entry.freeBytes);
-    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0) return null;
-    const clampedFree = Math.min(total, free);
-    const used = Math.max(0, total - clampedFree);
+    if (!Number.isFinite(total) || total <= 0 || entry.freeBytes == null || !Number.isFinite(free) || free < 0 || free > total)
+      return entry.isVolumeRoot === true ? {title,summary:'容量未知',compact:'容量未知'} : null;
+    const used = total - free;
     const usedPct = Math.min(100, Math.max(0, Math.round((used / total) * 100)));
     const level = usedPct >= 90 ? 'high' : usedPct >= 75 ? 'warn' : 'normal';
     return {
-      total, free: clampedFree, used, usedPct, level,
-      summary: '可用 ' + fmt.size(clampedFree) + ' / 共 ' + fmt.size(total) + ' · 已用 ' + usedPct + '%',
-      compact: fmt.size(clampedFree) + ' / ' + fmt.size(total),
+      title, total, free, used, usedPct, level,
+      summary: '可用 ' + fmt.size(free) + ' / 共 ' + fmt.size(total) + ' · 已用 ' + usedPct + '%',
+      compact: fmt.size(free) + ' / ' + fmt.size(total),
     };
   }
   function buildNode(entry) {
@@ -685,7 +689,7 @@
     node.classList.toggle('has-volume-space', !!volumeSpace);
     const locationInfo = state.route.screen === 'favorites' ? pathLabel(entry.path) : state.route.screen !== 'folder' ? pathLabel(fmt.parentOf(entry.path)) : '';
     node.dataset.signature = rowSignature(entry, locationInfo);
-    const displayName=state.route.screen==='favorites'?favoriteLabel(entry):entry.name;
+    const displayName=state.route.screen==='favorites'?favoriteLabel(entry):volumeSpace?.title||entry.name;
     node.tabIndex = 0; node.setAttribute('role', 'option'); node.setAttribute('aria-label', volumeSpace ? displayName + '，' + volumeSpace.summary : displayName);
     node.classList.toggle('selected',state.selected.has(entry.path));node.setAttribute('aria-selected',String(state.selected.has(entry.path)));
     if (state.clipboard?.mode === 'cut' && state.clipboard.paths.includes(entry.path)) node.classList.add('pending-cut');
@@ -698,6 +702,8 @@
     const meta = ui.el('div', 'meta'); meta.append(ui.el('div', 'name', displayName));
     if (entry.isRecycleEntry) {
       if (state.view !== 'grid') meta.append(ui.el('div', 'sub', '远程回收站'));
+    } else if (volumeSpace && volumeSpace.total == null) {
+      meta.append(ui.el('div', 'sub', volumeSpace.summary));
     } else if (volumeSpace) {
       meta.append(ui.el('div', 'sub', state.view === 'grid' ? volumeSpace.compact : volumeSpace.summary));
       const meter = ui.el('div', 'entry-volume-meter');
@@ -818,7 +824,11 @@
     ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, entryActions(entry), note);
   }
   function entryActions(entry){
-    if(entry.isRecycleEntry)return [action('打开回收站','trash',()=>activate(entry))];
+    if(entry.isRecycleEntry){
+      const route=state.route;
+      return [action('打开回收站','trash',()=>activate(entry)),
+        action('清空回收站','trash',()=>androidTrash.emptyRemote(entry.remoteId,entry.remoteName,()=>state.route===route),true)];
+    }
     if(entry.libraryAlbum)return [action('查看此分类','folder',()=>activate(entry)),action('瀑布流预览此文件夹','waterfall',()=>openWaterfall(entry.path,entry.name)),action('打开实际文件夹','open',()=>go({screen:'folder',path:entry.path})),action('复制路径','copy',async()=>{await ui.copyText(copyablePath(entry.path));ui.toast('路径已复制');})];
     const remoteDownloads = api.featuresAvailable() ? androidFeatures.remoteDownloadActions([entry.path]) : [];
     return [
@@ -841,7 +851,7 @@
       ...(state.route.screen === 'folder' || (api.isVirtual(entry.path)&&!entry.parentPath) ? [] : [action('打开所在文件夹', 'folder', () => go(folderRoute(entry.parentPath || fmt.parentOf(entry.path))))]),
       action('属性', 'info', () => {
         const vol = entryVolumeSpace(entry);
-        const sizeInfo = vol
+        const sizeInfo = vol && vol.total == null ? vol.summary : vol
           ? '容量：已用 ' + fmt.size(vol.used) + ' / 共 ' + fmt.size(vol.total) + '（可用 ' + fmt.size(vol.free) + '，已用 ' + vol.usedPct + '%）'
           : '大小：' + fmt.size(entry.size);
         ui.openSheet(state.route.screen === 'favorites' ? favoriteLabel(entry) : entry.name, [action('关闭','close',()=>{})], '位置：' + pathLabel(entry.path) + '\n类型：' + (vol ? '共享磁盘' : entry.isDir ? '文件夹' : entry.kind) + '\n' + sizeInfo + '\n修改时间：' + fmt.date(entry.modifiedMs));

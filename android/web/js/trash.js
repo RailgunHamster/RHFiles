@@ -3,6 +3,37 @@
 const androidTrash = (() => {
   const active=j=>['queued','scanning','running','paused','canceling'].includes(j.state);
   let current=null;
+  const pending=new Set();
+  async function deleteRemote(id,name,ids,all,valid){
+    const plan=await api.native('remote.recycle.prepareDelete',{id,ids});
+    let submitted=false;
+    try{
+      const target=(name||'远程设备')+' · 回收站\n';
+      const preview=(plan.names||[]).join('\n');
+      if(!valid()||!await ui.confirm(all?'清空远程回收站？':'永久删除所选内容？',target+'将永久删除 '+plan.count+' 项文件或文件夹，无法恢复。'+(preview?'\n\n'+preview:''),'继续'))return;
+      if(!valid()||!await ui.confirm('最后确认',target+'只删除本次确认的回收站内容，操作不可撤销。','永久删除')||!valid())return;
+      submitted=true;
+      return await api.native('remote.recycle.delete',{id,planId:plan.planId,confirmed:true});
+    }finally{
+      if(!submitted)await api.native('remote.recycle.discardPlan',{id,planId:plan.planId}).catch(()=>{});
+    }
+  }
+  async function emptyRemote(id,name,valid){
+    if(!id||pending.has(id)||!valid())return;
+    pending.add(id);
+    try{
+      const snap=await api.native('remote.recycle.list',{id});
+      if(!valid())return;
+      if(snap.permissions?.delete!==true)throw Error('设备组未授予删除权限，无法清空回收站');
+      if(snap.truncated)throw Error('仅获取了部分回收站项目，无法清空');
+      if(!snap.items?.length)return ui.toast('回收站为空');
+      const result=await deleteRemote(id,name,snap.items.map(item=>item.id),true,valid);
+      if(!result)return;
+      const failed=[...(result.failed||[]),...(result.skipped||[])];
+      if(failed.length)throw Error(failed.slice(0,5).map(f=>(f.name||f.id)+'：'+f.message).join('\n'));
+      ui.toast('已永久删除 '+(result.completed||[]).length+' 项');
+    }finally{pending.delete(id);}
+  }
   function back(){if(!current?.valid()||!current.selected.size)return false;current.selected.clear();current.paint();return true;}
   async function enter(node,app,valid) {
     const remoteId=app?.state?.route?.remoteId||null;
@@ -109,18 +140,12 @@ const androidTrash = (() => {
     async function submit(op,ids,all=false){
       if(!valid()||view.busy||running().length||!ids.length)return;
       const snapshot=[...new Set(ids)];view.busy=true;paint();
-      let plan=null;
       try{
         if(view.remoteId){
           if(op==='trash-delete'){
             if(!canDelete())throw Error('设备组未授予删除权限，无法永久删除或清空');
-            plan=await api.native('remote.recycle.prepareDelete',{id:view.remoteId,ids:snapshot});
-            if(!valid())return;
-            const preview=(plan.names||[]).join('\n');
-            if(!await ui.confirm(all?'清空远程回收站？':'永久删除所选内容？','将永久删除 '+plan.count+' 项文件或文件夹，无法恢复。'+(preview?'\n\n'+preview:''),'继续'))return;
-            if(!valid()||!await ui.confirm('最后确认','只删除本次确认的回收站内容；此操作不可撤销。','永久删除'))return;
-            const confirmedPlan=plan;plan=null;
-            const outcome=await api.native('remote.recycle.delete',{id:view.remoteId,planId:confirmedPlan.planId,confirmed:true});
+            const outcome=await deleteRemote(view.remoteId,view.remoteName,snapshot,all,valid);
+            if(!outcome)return;
             const failed=[...(outcome.failed||[]),...(outcome.skipped||[])];
             if(failed.length)view.error=failed.slice(0,5).map(f=>(f.name||f.id)+'：'+f.message).join('\n');
             else ui.toast('已永久删除 '+(outcome.completed||[]).length+' 项');
@@ -146,11 +171,10 @@ const androidTrash = (() => {
         ui.toast('已加入文件任务');await refreshView();
       }catch(error){if(valid())view.error=error.message||String(error);}
       finally{
-        if(plan&&view.remoteId)await api.native('remote.recycle.discardPlan',{id:view.remoteId,planId:plan.planId}).catch(()=>{});
         view.busy=false;paint();
       }
     }
     await refreshView();
   }
-  return {enter,back};
+  return {enter,back,emptyRemote};
 })();

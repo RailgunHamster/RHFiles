@@ -57,7 +57,9 @@ fn header(s: &mut Scene, b: Bounds, r: &Request) {
     s.fill(b.inner(0., b.h - 1., b.w, 1.), "divider");
 }
 fn file_icon(s: &mut Scene, b: Bounds, row: &Row) {
-    let icon = if row.folder {
+    let icon = if matches!(row.icon.as_str(), "drive" | "trash") {
+        row.icon.as_str()
+    } else if row.folder {
         "folder"
     } else if row.icon.is_empty() {
         "file"
@@ -78,11 +80,101 @@ fn file_icon(s: &mut Scene, b: Bounds, row: &Row) {
         );
     }
 }
+// Keep the existing Row wire format for hot updates. Drive rows use badge for
+// used percent, size/kind for free/total and detail for the localized summary.
+fn drive_percent(row: &Row) -> Option<f32> {
+    row.badge
+        .parse::<f32>()
+        .ok()
+        .filter(|x| (0.0..=100.0).contains(x))
+}
+fn drive_meter(s: &mut Scene, bar: Bounds, pct: f32) {
+    let r = bar.h / 2.;
+    s.round(bar, r, "border", "");
+    if pct > 0. {
+        let fill = (bar.w * pct / 100.).max(1.);
+        s.round(
+            bar.inner(0., 0., fill, bar.h),
+            r.min(fill / 2.),
+            if pct >= 90. { "danger" } else { "accent" },
+            "",
+        );
+    }
+}
+fn drive(s: &mut Scene, b: Bounds, row: &Row, main: &str, vertical: bool) {
+    let narrow = b.w < 214.;
+    let lead = if vertical {
+        6.
+    } else if narrow {
+        36.
+    } else {
+        56.
+    };
+    let w = (b.w - lead - 8.).clamp(1., 380.);
+    let icon = if vertical {
+        b.inner(0., 4., b.w, (b.h - 76.).clamp(14., 48.))
+            .square(34_f32.min((b.h - 76.).max(14.)))
+    } else {
+        b.inner(0., 0., lead, b.h)
+            .square(if narrow { 23. } else { 35. })
+    };
+    s.icon(icon, "drive", "muted");
+    let align = if vertical { 0 } else { -1 };
+    let top = if vertical {
+        b.h - 71.
+    } else {
+        (b.h - 57.) * 0.5
+    };
+    let pct = drive_percent(row);
+    let title = b.inner(lead, top, w, 23.);
+    s.text(
+        title,
+        &row.name,
+        if narrow { 12.5 } else { 14. },
+        main,
+        align,
+        false,
+    );
+    if let Some(pct) = pct {
+        drive_meter(s, b.inner(lead, top + 26., w, 6.), pct);
+    }
+    let compact = format!("{} / {}", row.size, row.kind);
+    let label = if pct.is_none() || advance(&row.detail, 12.) + 6. <= w {
+        &row.detail
+    } else {
+        &compact
+    };
+    if vertical && pct.is_some() && advance(label, 11.) + 4. > w {
+        s.center(b.inner(lead, top + 34., w, 16.), &row.size, 11., "muted");
+        s.center(
+            b.inner(lead, top + 50., w, 16.),
+            &format!("/ {}", row.kind),
+            11.,
+            "muted",
+        );
+    } else {
+        s.text(
+            b.inner(lead, top + 34., w, 22.),
+            label,
+            if narrow { 11. } else { 12. },
+            "muted",
+            align,
+            false,
+        );
+    }
+}
 fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str, result: bool) {
+    if row.icon == "drive" && b.h >= 58. {
+        return drive(s, b, row, main, false);
+    }
     let c = columns(b);
     let leading = c[0];
     file_icon(s, leading.inner(6., 0., 16., b.h).square(16.), row);
-    let badge = if row.badge.is_empty() { 0. } else { 24. };
+    let badge = if row.badge.is_empty() || row.icon == "drive" {
+        0.
+    } else {
+        24.
+    };
     let width = leading.w - 38. - badge;
     let name_height = if result { b.h - 20. } else { b.h };
     s.text(
@@ -131,33 +223,37 @@ fn detail(s: &mut Scene, b: Bounds, row: &Row, main: &str, result: bool) {
 fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize, scrollable: bool) {
     let narrow = b.w < 235.;
     let leading = if narrow { 43. } else { 68. };
-    file_icon(
-        s,
-        b.inner(if narrow { 0. } else { 2. }, 0., leading, b.h)
-            .square(if narrow { 23. } else { 34. }),
-        row,
-    );
     let inset = if scrollable && !narrow { 56. } else { 0. };
-    let content = (b.w - leading - 46. - inset).max(1.);
-    s.text(
-        b.inner(leading, 9., content, 25.),
-        &row.name,
-        if narrow { 13. } else { 16. },
-        main,
-        -1,
-        false,
-    );
-    let description = if row.detail.is_empty() {
-        &row.kind
+    if row.icon == "drive" {
+        drive(s, b.inner(0., 0., b.w - 46. - inset, b.h), row, main, false);
     } else {
-        &row.detail
-    };
-    s.left(
-        b.inner(leading, 34., content, 21.),
-        description,
-        12.,
-        "muted",
-    );
+        file_icon(
+            s,
+            b.inner(if narrow { 0. } else { 2. }, 0., leading, b.h)
+                .square(if narrow { 23. } else { 34. }),
+            row,
+        );
+        let content = (b.w - leading - 46. - inset).max(1.);
+        s.text(
+            b.inner(leading, 9., content, 25.),
+            &row.name,
+            if narrow { 13. } else { 16. },
+            main,
+            -1,
+            false,
+        );
+        let description = if row.detail.is_empty() {
+            &row.kind
+        } else {
+            &row.detail
+        };
+        s.left(
+            b.inner(leading, 34., content, 21.),
+            description,
+            12.,
+            "muted",
+        );
+    }
     let menu = b.inner(b.w - 48. - inset, 2., 48., b.h - 4.);
     s.hit(menu, format!("rowmenu:{pane}:{}", row.index), 9.);
     s.icon(
@@ -176,6 +272,13 @@ fn mobile_row(s: &mut Scene, b: Bounds, row: &Row, main: &str, pane: usize, scro
     );
 }
 fn tile(s: &mut Scene, b: Bounds, row: &Row, main: &str, card: bool, phone: bool, result: bool) {
+    if row.icon == "drive" {
+        drive(s, b, row, main, true);
+        if row.selected {
+            s.icon(b.inner(6., 6., 19., 19.), "checked", "accent");
+        }
+        return;
+    }
     let label = if card { 50. } else { 32. };
     let frame = b.inner(7., 5., b.w - 14., b.h - label - 5.);
     let large = if row.thumb.is_empty() {
@@ -216,7 +319,8 @@ pub fn layout(req: &Request) -> Scene {
     let phone = req.model.phone;
     let mut b = req.slot.rect;
     s.fill(b, "card");
-    let tiles = matches!(p.layout.as_str(), "grid" | "cards" | "thumbnails");
+    let drives = !phone && p.layout == "drives";
+    let tiles = drives || matches!(p.layout.as_str(), "grid" | "cards" | "thumbnails");
     let result = !phone && req.model.labels.contains_key(&format!("results-{i}"));
     let card = p.layout == "cards";
     let miller = p.layout == "columns";
@@ -228,7 +332,7 @@ pub fn layout(req: &Request) -> Scene {
     let trash = p.layout == "recycle";
     if trash {
         b = recycle::heading(&mut s, b, req);
-    } else if !phone && !miller {
+    } else if !phone && !miller && !drives {
         header(&mut s, b.inner(0., 0., b.w, 32.), req);
         b = b.inner(0., 32., b.w, b.h - 32.);
     }
@@ -255,7 +359,9 @@ pub fn layout(req: &Request) -> Scene {
         0.
     };
     let area = b.pad(padding);
-    let cell = if tiles {
+    let cell = if drives {
+        306.
+    } else if tiles {
         if p.tile_size > 0. {
             p.tile_size.clamp(60., 450.)
         } else if phone {
@@ -268,7 +374,9 @@ pub fn layout(req: &Request) -> Scene {
     } else {
         area.w
     };
-    let height = if tiles {
+    let height = if drives {
+        82.
+    } else if tiles {
         if card {
             158.
         } else if phone {
@@ -392,6 +500,13 @@ pub fn layout(req: &Request) -> Scene {
         };
         if trash {
             recycle::row(&mut s, row_bounds, row, main, i)
+        } else if drives {
+            if row.icon == "drive" {
+                drive(&mut s, row_bounds.pad(6.), row, main, false);
+            } else {
+                file_icon(&mut s, row_bounds.inner(6., 0., 56., h).square(33.), row);
+                s.left(row_bounds.inner(62., 0., w - 72., h), &row.name, 14., main);
+            }
         } else if tiles {
             tile(&mut s, row_bounds, row, main, card || result, phone, result);
             if phone {
@@ -481,7 +596,14 @@ mod tests {
     }
     #[test]
     fn every_layout_is_bounded_and_reveals_last_item() {
-        for mode in ["details", "thumbnails", "cards", "grid", "columns"] {
+        for mode in [
+            "details",
+            "thumbnails",
+            "cards",
+            "grid",
+            "columns",
+            "drives",
+        ] {
             let mut r = request(mode, 100_000);
             r.model.panes[0].reveal = Some(99_999);
             r.items.push(Row {
@@ -503,6 +625,66 @@ mod tests {
         }
     }
     #[test]
+    fn drive_meter_preserves_folder_actions_on_desktop_and_phone() {
+        for (mode, phone) in [
+            ("drives", false),
+            ("cards", false),
+            ("details", true),
+            ("grid", true),
+        ] {
+            for (pct, color) in [("94", "danger"), ("72", "accent"), ("", ""), ("0", "")] {
+                let mut r = request(mode, 2);
+                r.model.phone = phone;
+                if phone {
+                    r.slot.rect.w = 360.;
+                }
+                r.items.push(Row {
+                    index: 0,
+                    folder: true,
+                    name: "System (C:)".into(),
+                    icon: "drive".into(),
+                    badge: pct.into(),
+                    detail: "可用 12 GB / 共 200 GB".into(),
+                    size: "12 GB".into(),
+                    kind: "200 GB".into(),
+                    ..Default::default()
+                });
+                r.items.push(Row {
+                    index: 1,
+                    folder: true,
+                    name: "Docs".into(),
+                    ..Default::default()
+                });
+                let scene = layout(&r);
+                scene.validate().unwrap();
+                assert!(scene
+                    .draw
+                    .iter()
+                    .any(|p| matches!(p, Paint::Icon(_,icon,_) if icon=="drive")));
+                assert!(scene
+                    .draw
+                    .iter()
+                    .any(|p| matches!(p, Paint::Icon(_,icon,_) if icon=="folder")));
+                assert!(scene
+                    .draw
+                    .iter()
+                    .any(|p| matches!(p, Paint::Hit(_,id,_) if id=="file:0:0")));
+                assert_eq!(
+                    scene
+                        .draw
+                        .iter()
+                        .any(|p| matches!(p, Paint::Hit(_,id,_) if id=="rowmenu:0:0")),
+                    phone
+                );
+                let fill = scene.draw.iter().find_map(|p| match p {
+                    Paint::Box(b, _, ink, _) if b.h == 6. && ink != "border" => Some(ink.as_str()),
+                    _ => None,
+                });
+                assert_eq!(fill.unwrap_or(""), color);
+            }
+        }
+    }
+    #[test]
     fn desktop_folder_names_keep_regular_weight_and_folder_colour() {
         for mode in ["details", "thumbnails", "cards"] {
             let mut r = request(mode, 2);
@@ -518,8 +700,14 @@ mod tests {
             let scene = layout(&r);
             scene.validate().unwrap();
             for (name, colour) in [("工作流", "text"), ("示例.txt", "sub")] {
-                assert!(scene.draw.iter().any(|op| matches!(op, Paint::Text(_, size, ink, label, _, false)
-                    if label == name && ink == colour && *size == 12.5)), "{mode}: {name}");
+                assert!(
+                    scene
+                        .draw
+                        .iter()
+                        .any(|op| matches!(op, Paint::Text(_, size, ink, label, _, false)
+                    if label == name && ink == colour && *size == 12.5)),
+                    "{mode}: {name}"
+                );
             }
         }
     }

@@ -2312,11 +2312,11 @@ function _createHomeShareCard(peer, entry) {
   const card = document.createElement("div");
   card.className = "home-drive-card";
   card.dataset.path = entry.path;
-  const isDriveLetter = /^[A-Za-z]:?$/.test(entry.name);
-  const letterText = isDriveLetter ? (entry.name.endsWith(":") ? entry.name.toUpperCase() : entry.name.toUpperCase() + ":") : entry.name;
+  const drive = sharedDrive(entry);
+  const letterText = drive?.name || entry.name;
   const labelText = peer.alias ? `${peer.name} (${peer.rawName} · ${peer.groupName})` : `${peer.name} (${peer.groupName})`;
-  const space = driveCapacity(entry);
-  const kind = isDriveLetter
+  const space = drive?.space;
+  const kind = drive
     ? (String(_lang || "").startsWith("zh") ? "远端共享磁盘" : "Shared drive")
     : (String(_lang || "").startsWith("zh") ? "远端共享文件夹" : "Shared folder");
   card.innerHTML = `<div class="home-drive-letter">${esc(letterText)}</div><div class="home-drive-label">${esc(labelText)}</div>${space?.html ?? '<div class="home-drive-info">' + kind + '</div>'}`;
