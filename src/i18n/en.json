@@ -286,7 +286,7 @@
   "settings.autoUpdate": "Automatically check for updates",
   "settings.autoInstallUpdates": "Automatically download updates and restart",
   "update.waitingForTasks": "Waiting for file tasks and server transfers to finish, followed by 30 idle seconds, before updating and restarting",
-  "settings.autoInstallUpdatesHint": "Download and restart when automatic checks find a new version. Defer during local file tasks, WebDAV and RHFiles device transfers, then wait for 30 idle seconds. Requires automatic checks to be enabled.",
+  "settings.autoInstallUpdatesHint": "Check plugins every 15 minutes and the app hourly. Apply plugins live when possible. Restarts wait for 30 idle seconds after local tasks, WebDAV and device transfers finish. Requires automatic checks.",
   "settings.proxyEnabled": "Use network proxy",
   "settings.deviceDownloads": "Device file transfers",
   "settings.downloadStreams": "Parallel downloads per file",

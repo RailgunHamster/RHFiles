@@ -84,7 +84,20 @@ pub fn module_catalog(catalog: tauri::State<'_, CatalogProvider>) -> Catalog {
 }
 
 #[tauri::command]
-pub fn component_restart(app: tauri::AppHandle) -> Result<(), String> {
+pub fn component_restart(app: tauri::AppHandle, automatic: Option<bool>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let automatic = automatic.unwrap_or(false);
+        if automatic && app.webview_windows().iter().any(|(label, window)| {
+            label != "main" && window.is_visible().unwrap_or(true)
+        }) {
+            return Err("[update_busy] Another RHFiles window is open".into());
+        }
+        crate::updates::reserve_component_restart(&app.state::<crate::types::CancelFlag>(), automatic)?;
+    }
+    #[cfg(not(windows))]
+    let _ = automatic;
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;

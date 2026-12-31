@@ -322,6 +322,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     };
     setTimeout(runAutomaticUpdateCheck, UPDATE_CHECK_STARTUP_DELAY_MS);
     setInterval(runAutomaticUpdateCheck, UPDATE_CHECK_INTERVAL_MS);
+    if (/Win/i.test(globalThis.navigator?.platform || '')) {
+      setInterval(runAutomaticPluginCheck, PLUGIN_CHECK_INTERVAL_MS);
+    }
   }
   applyToolbarConfig();
   syncVisibilityToggleUI();
@@ -396,6 +399,15 @@ function getGithubUpdateSource() {
 
 const UPDATE_CHECK_STARTUP_DELAY_MS = 5000;
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const PLUGIN_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+
+function runAutomaticPluginCheck(){
+  if(typeof componentUpdates==='undefined'||!isAutomaticUpdateInstallEnabled())return;
+  if(G.settings.proxyEnabled===true&&!getUpdateProxy())return;
+  // An hourly shell check, opening Settings, and a plugin tick can coincide.
+  // Share cached results without letting timer jitter skip the following tick.
+  return componentUpdates.check(false,true,getUpdateSource(),PLUGIN_CHECK_INTERVAL_MS-60_000);
+}
 
 function isAutomaticUpdateCheckEnabled() {
   return G.settings.autoUpdateEnabled !== false;

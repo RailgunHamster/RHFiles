@@ -578,6 +578,7 @@ function setAutoInstallUpdates(enabled) {
   if(!G.settings.autoInstallUpdates)clearAutomaticUpdateDefer();
   saveSettings();
   if(!enabled)G._automaticUpdatePending=false;
+  if(enabled)void runAutomaticPluginCheck();
   refreshUpdateSettingsStatus();
 }
 

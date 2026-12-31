@@ -286,7 +286,7 @@
   "settings.autoUpdate": "自动检查更新",
   "settings.autoInstallUpdates": "自动下载更新并重启",
   "update.waitingForTasks": "等待文件任务和服务器传输结束，持续空闲 30 秒后自动更新并重启",
-  "settings.autoInstallUpdatesHint": "自动检查发现新版本后，下载并重启完成更新。本机文件任务、WebDAV 和 RHFiles 设备传输期间延后，结束后持续空闲 30 秒再更新。关闭自动检查后此选项不生效。",
+  "settings.autoInstallUpdatesHint": "每 15 分钟检查插件，每小时检查应用。插件能直接生效时无需重启。需要重启时，等待本机文件任务、WebDAV 和设备传输结束并空闲 30 秒。需开启自动检查。",
   "settings.proxyEnabled": "使用网络代理",
   "settings.deviceDownloads": "设备文件传输",
   "settings.downloadStreams": "单文件并行下载数",

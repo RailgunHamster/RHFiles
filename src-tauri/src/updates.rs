@@ -99,6 +99,21 @@ static UPDATE_OPERATION: Mutex<()> = Mutex::new(());
 static UPDATE_WINDOW: LazyLock<Mutex<Option<crate::update_splash::Session>>> = LazyLock::new(|| Mutex::new(None));
 static APPLY_FILE: Mutex<Option<File>> = Mutex::new(None);
 static APPLY_SERVICE:Mutex<Option<crate::lan_service::UpdateReservation>>=Mutex::new(None);
+
+// Close the race between the last WebView idle check and process exit. Hold
+// both transfer reservations until the process ends, just as for Velopack.
+#[cfg(windows)]
+pub(crate) fn reserve_component_restart(cancel: &crate::types::CancelFlag, automatic: bool) -> Result<(), String> {
+    let _operation = UPDATE_OPERATION.try_lock().map_err(|_| "[update_busy] Update in progress")?;
+    let quiet = if automatic { crate::types::UPDATE_QUIET } else { Duration::ZERO };
+    let service = crate::lan_service::reserve_update(quiet)?;
+    cancel.begin_update_with_quiet(quiet)?;
+    *APPLY_SERVICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(service);
+    // Tauri starts its replacement before the original process exits. Allow
+    // the new process a shared instance lease, retaining the operations lock.
+    crate::profile::release_update();
+    Ok(())
+}
 fn emit_update(app: &tauri::AppHandle, progress: UpdateProgress) {
     let _ = app.emit("update-progress", &progress);
     if let Ok(window) = UPDATE_WINDOW.lock() { if let Some(window) = window.as_ref() { window.send(&progress); } }

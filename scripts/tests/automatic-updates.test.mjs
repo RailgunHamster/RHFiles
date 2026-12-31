@@ -26,6 +26,21 @@ function fixture({automatic=true,enabled=true,platform='Win32',confirm=false,dow
   return {c,calls,prompts,progress,tasks,status,memory,timers,readinessCalls,get deferrals(){return deferrals;}};
 }
 
+test('Windows automatic plugin tick is independent of the hourly shell check and honors both settings',async()=>{
+  const f=fixture(),calls=[];
+  Object.assign(f.c,{PLUGIN_CHECK_INTERVAL_MS:900000,componentUpdates:{check:(...args)=>calls.push(args)}});
+  load(f.c,'main.js',['runAutomaticPluginCheck']);
+  await f.c.runAutomaticPluginCheck();
+  assert.deepEqual(calls,[[false,true,f.c.getUpdateSource(),840000]]);
+  f.c.G.settings.autoInstallUpdates=false;
+  await f.c.runAutomaticPluginCheck();
+  f.c.G.settings.autoInstallUpdates=true;
+  f.c.G.settings.autoUpdateEnabled=false;
+  await f.c.runAutomaticPluginCheck();
+  assert.equal(calls.length,1);
+  assert.equal(f.calls.length,0);
+});
+
 test('Windows opt-in automatically downloads, preserves state and applies the exact offered version',async()=>{
   const f=fixture();f.memory.set('rhfiles-update-notified','0.1.110');
   await f.c.checkForUpdates(false);

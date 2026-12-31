@@ -119,6 +119,58 @@ test('plugin updates use the selected source, defer busy files and reload only t
   assert.deepEqual(navigation,['https://tauri.localhost/index.html?pane=second&rhfiles-revision='+revision]);
 });
 
+for(const scenario of ['fresh','staged','busy','race','opt-out','different source','rollback','other platform','manual-only','in-flight opt-in','manual check']){
+  test('Windows Cordis restart handoff / '+scenario,async()=>{
+    const revision='b'.repeat(64),source='cnb';
+    const commands=new Map(),buttons=new Map(),timers=[],events=[];
+    const api={register:(k,f)=>commands.set(k,f),invoke:(k,p)=>commands.get(k)(p)};
+    const options={source,autoInstall:true,autoRestart:true,shellBusy:false};
+    if(scenario==='manual-only'||scenario==='in-flight opt-in')options.autoInstall=options.autoRestart=false;
+    if(scenario==='other platform')delete options.autoRestart;
+    let pending=scenario==='staged',attempts=0,ready=true,downloads=0;
+    const document={baseURI:'https://tauri.localhost/__rhfiles_cordis/bundled/index.html',createElement:()=>({append(){},setAttribute(){}})};
+    const scope=vm.createContext({document,URL,
+      setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length;},
+      RHFilesUI:{listen:(el,event,fn,opts,site)=>buttons.set(site,fn)}});
+    const controller=vm.runInContext(readFileSync(new URL('../../src/js/component-updates.js',import.meta.url),'utf8')+';componentUpdates',scope);
+    const raw=async(method,args)=>{
+      if(method==='component_status')return {pendingRestart:pending,rolledBack:scenario==='rollback',revision:'bundled'};
+      if(method==='component_update'){
+        if(pending)return {available:false,applied:false,requiresRestart:true};
+        if(scenario==='in-flight opt-in')options.autoInstall=options.autoRestart=true;
+        if(args.expectedRevision){
+          downloads++;pending=true;
+          if(scenario==='busy')ready=false;
+        }
+        return {revision,available:true,applied:pending,requiresRestart:true,downloadBytes:1,changed:['native-x64-desktop-runtime']};
+      }
+      if(method!=='component_restart'||!args.automatic)throw Error('unexpected command');
+      if(scenario==='race'&&++attempts===1)throw Error('[update_deferred] WebDAV request started');
+      events.push('restart');
+    };
+    controller.register(api,raw,()=>options,()=>'zh',automatic=>automatic&&ready,async()=>{
+      await Promise.resolve();events.push('saved');
+      if(scenario==='opt-out')options.autoInstall=options.autoRestart=false;
+      if(scenario==='different source')options.source='github';
+    });
+    const root={isConnected:true,ownerDocument:document,replaceChildren(){}};
+    await controller.mount(root);
+    if(scenario==='manual check')await buttons.get('plugins.update.check')();
+    else await controller.check(false,options.autoInstall,source);
+    if(['busy','race'].includes(scenario)){
+      assert.equal(timers.length,1);assert.equal(timers[0].delay,5000);
+      assert.ok(!events.includes('restart'));
+      ready=true;await timers.shift().fn();
+    }
+    const success=['fresh','staged','busy','race','in-flight opt-in','manual check'].includes(scenario);
+    if(success)await controller.check(true,true,source);
+    assert.equal(events.filter(e=>e==='restart').length,success?1:0);
+    if(success)assert.deepEqual(events.slice(-2),['saved','restart']);
+    assert.equal(downloads,['staged','manual-only'].includes(scenario)?0:1);
+    assert.equal(timers.length,0);
+  });
+}
+
 test('boot confirmation is idempotent and restart-required updates wait for idle file tasks',async()=>{
   const revision='a'.repeat(64);
   const pinned='https://tauri.localhost/__rhfiles_cordis/bundled/index.html';
